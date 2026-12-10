@@ -30,6 +30,28 @@ This document is intentionally conservative. “Feasible” means a credible imp
 
 The most important architectural consequence is unchanged: **Tapo and Hive can and should work with the optional bridge switched off. Ring is the only ecosystem where the bridge is technically justified for full functionality.**
 
+
+## Home Assistant core as the primary implementation reference
+
+Per the project direction, the primary behavioural reference for the three difficult ecosystems is now **Home Assistant core itself**, not just the upstream protocol libraries. The inspected tree is [`home-assistant/core`](https://github.com/home-assistant/core) at commit `0d4b17d2527c431d554a4afa99515e45317500d4` (10 December 2026). HOMEos must **not** run or embed Home Assistant; the Swift adapters should port the integration behaviour.
+
+Exact dependency pins read from the integration manifests:
+
+| HA integration | Manifest classification | Exact library requirement | Upstream licence | HOMEos use |
+|---|---|---|---|---|
+| `homeassistant/components/tplink` | `local_polling`, platinum quality | `python-kasa[speedups]==0.13.0` | GPL-3.0 | Behavioural source of truth for discovery, transport selection, polling, error handling and feature mapping. Reference only; clean-room Swift implementation. |
+| `homeassistant/components/hive` | `cloud_polling` | `pyhive-integration==1.0.10` | MIT | Behavioural source of truth for Beekeeper endpoints, Cognito SRP/device auth, token refresh, polling throttling and state mappings. |
+| `homeassistant/components/ring` | `cloud_polling`, bronze quality | `ring-doorbell==0.11.0` | LGPL-3.0-or-later | Behavioural source of truth for OAuth/session refresh, polling/event indexing, capability mapping and WebRTC signalling. The Node bridge should still use MIT `ring-client-api` where practical. |
+
+Cross-integration implementation lessons that apply everywhere:
+
+- authentication failure is a distinct user-actionable state, not a generic offline error;
+- command execution is followed by a coordinated refresh because cloud/device state propagation is not instantaneous;
+- transport errors, authentication errors and malformed/unexpected device state are surfaced differently;
+- capabilities are derived from device-reported modules/features/capability lists rather than product names;
+- polling is centralised per device/account and writes do not blindly spawn unlimited concurrent device requests;
+- entity availability is explicitly based on both transport success and device-reported online state.
+
 ---
 
 # 1. TP-Link Tapo
@@ -65,7 +87,7 @@ Therefore Tapo support in HOMEos is classified as **community integration built 
 - the modern query is a versioned binary header containing an ephemeral RSA-2048 public key;
 - encrypted discovery responses contain an AES key/IV encrypted to that public key;
 - decrypted discovery metadata includes fields such as `device_type`, `device_model`, `mgt_encrypt_schm`, `encrypt_info`, `encrypt_type`, HTTPS support, HTTP port and login/protocol version;
-- python-kasa uses that metadata to select XOR, AES/`securePassthrough`, KLAP or TPAP rather than guessing from model number.
+- python-kasa uses that metadata to select XOR, AES/`securePassthrough` or KLAP rather than guessing from model number; unsupported/newer encryption types are rejected explicitly instead of being misidentified.
 
 This is a critical design lesson: **HOMEos should negotiate transport from discovery/login metadata, not hard-code one transport per model.**
 
@@ -107,7 +129,25 @@ Verified in `tapo-rs` source:
 
 **Scope decision:** implement TPAP detection and explicit unsupported-device diagnostics initially, but do not make full TPAP support part of the first working adapter. SPAKE2+/AES-CCM is substantially more work than KLAP and cannot be validated without a TPAP-only device. The user-facing workaround for affected firmware is TP-Link's Third-Party Compatibility option where available. TPAP can be a later adapter milestone if the user owns such a device.
 
-## 1.4 Tapo feature feasibility
+
+## 1.4 Home Assistant TP-Link behaviour to port
+
+The exact HA integration behaviour is more specific than the earlier library-only notes:
+
+- Discovery runs at startup and then every **15 minutes** across IPv4 broadcast addresses, with 5-second discovery/connect timeouts.
+- Normal device polling is every **5 seconds**. Battery-powered cameras are polled every **10 minutes** because every poll can wake them. HS300 power-strip child energy coordinators use 60 seconds to avoid flooding the device.
+- HA persists the discovered connection parameters (`device_family`, encryption type, login version, HTTPS flag and HTTP port) and reuses them on restart. Discovery updates them when they change.
+- The stable identity is the device MAC. If the device found at a cached IP has a different MAC from the configured unique ID, HA does **not** control it; it waits for rediscovery because the DHCP lease may have moved.
+- Shared TP-Link cloud credentials are tried first; credential hashes are persisted where possible. If a stored hash stops authenticating, HA removes it and starts reauthentication.
+- `AuthenticationError` starts reauth. Other `KasaException`/timeout failures make the coordinator update fail without conflating them with bad credentials.
+- Commands are followed by a refresh debounced by **0.35 seconds**, because devices need a short time to reflect state changes.
+- `SmartProtocol` batches independent reads through `multipleRequest` in batches of five, retries connection/retryable/timeout failures with a one-second backoff, disables batching for devices that mishandle it, and falls back to individual methods for missing responses.
+- Capability mapping is module/feature-driven. `component_nego` plus device-info keys decides whether brightness, colour, colour temperature, effects, energy, child devices and camera modules exist.
+- Internal light brightness is 0–100. HA scales UI brightness 0–255 to/from percent. Brightness 0 is treated as off. Colour temperature is clamped to the device-reported range; hue is integer 0–360 and saturation 0–100. Setting HSV explicitly sends `color_temp: 0` because colour temperature otherwise takes precedence.
+- Camera live-view credentials are separate Tapo camera-account credentials. Live view is opt-in; HA validates RTSP first through its HLS stream path and falls back to an ffmpeg snapshot for models that do not work with HLS.
+- In pinned `python-kasa==0.13.0`, protocol selection is: legacy `IOT.XOR` → XOR, `IOT.KLAP` → KLAP v1 or v2 depending on login version, `SMART.AES` → AES/`securePassthrough`, `SMART.KLAP` → KLAP v2, and camera HTTPS AES → the smart-camera SSL AES transport. TPAP/SPAKE2+ is **not** part of this HA-supported matrix, so initial HOMEos behaviour should match HA: detect unsupported encryption clearly rather than pretending TPAP is implemented.
+
+## 1.5 Tapo feature feasibility
 
 | Feature | Classification | Native feasibility | Decision for first implementation | Notes |
 |---|---|---:|---|---|
@@ -127,7 +167,7 @@ Verified in `tapo-rs` source:
 | TPAP-only newest devices | Reverse-engineered | Medium but high effort | Detect/report unsupported initially | Needs SPAKE2+/AES-CCM implementation and real hardware. |
 | Cloud Tapo control | Reverse-engineered/partner-gated | Low priority | Do not implement | Violates local-first goal and duplicates local control. |
 
-## 1.5 Model/capability facts useful for fixtures
+## 1.6 Model/capability facts useful for fixtures
 
 The inspected fixture corpus shows why capabilities must be negotiated rather than inferred only from product family:
 
@@ -138,7 +178,7 @@ The inspected fixture corpus shows why capabilities must be negotiated rather th
 - **P110** exposes energy monitoring components such as `get_current_power`, `get_energy_usage` and protection features.
 - Component lists use identifiers such as `brightness`, `color`, `color_temperature`, `light_effect`, `energy_monitoring`, `power_protection`, `preset`, `segment_effect` and `tpap`.
 
-## 1.6 Tapo licensing and fixture policy
+## 1.7 Tapo licensing and fixture policy
 
 `python-kasa` and `plugp100` are GPL-3.0. They are excellent references but copying their code or large fixture corpus into this repository could create licensing obligations/incompatibility. Policy:
 
@@ -221,7 +261,26 @@ pyhive's polling layer is informative:
 
 HOMEos should use a conservative default (30-60 seconds unless user-triggered) and always distinguish fresh cloud state from cached state.
 
-## 2.4 Hive feature feasibility
+
+## 2.4 Home Assistant Hive behaviour to port
+
+Pinned HA behaviour (`pyhive-integration==1.0.10`) is more nuanced than “poll every 15 seconds”:
+
+- HA entity `SCAN_INTERVAL` is 15 seconds, but pyhive's own session gate defaults to **120 seconds** and HA does not pass an options override in the current setup path. The practical cloud fetch cadence is therefore normally no more often than two minutes; pyhive enforces a minimum of 15 seconds if configured lower.
+- Every entity can call `updateData`, but pyhive single-flights the whole-home fetch with a lock and re-checks the timestamp after acquiring it. Slow or concurrent polls reuse per-entity cached state rather than issuing duplicate requests.
+- After a failed network/API poll, pyhive schedules the next retry approximately **30 seconds later** by rewinding `lastUpdate`; a timeout marks the poll as slow and keeps cached state.
+- A successful write is followed immediately by a full `getDevices` refresh in pyhive, then HA's `refresh_system` dispatcher updates entities. This is the correct command-feedback pattern for HOMEos.
+- Beekeeper requests use a 5-second timeout, `content-type: application/json`, `Accept: */*`, the mobile-like user agent `Hive/12.04.0 iOS/18.3.1 Apple`, and the Cognito **ID token directly** in the `Authorization` header for normal node APIs.
+- Tokens refresh at **90% of lifetime**, inside a lock with a double-check after acquiring it. Refresh uses `REFRESH_TOKEN_AUTH` and includes `DEVICE_KEY` when present. Refresh expiry/failure falls back to login attempts at 0, 5 and 10 seconds. SMS challenge, invalid credentials or exhausted retries become a user-actionable reauthentication state.
+- If `/nodes/all` returns 401/403 even after token refresh, pyhive performs device re-login and retries the API call at 0, 5 and 10 seconds before requiring user reauth.
+- HA lowercases the username before login because the Cognito pool treats email case sensitively.
+- HA stores tokens/device metadata in its config entry and keeps the password there for reauthentication. HOMEos should **not** copy that storage choice literally: tokens, device keys and any retained password belong in Keychain, never in SQLite or plain files.
+- Heating mapping: `SCHEDULE` → auto/schedule, `MANUAL` → heat/on, `OFF` → off. Action is heating when the device-reported heating boolean is true, idle when false. HA's quick boost preset is 30 minutes at current temperature rounded to the nearest 0.5 °C plus 0.5 °C. pyhive validates positive minutes and target within min/max, and boost-off restores `props.previous.mode` plus target for previous manual/off states.
+- Hot-water mapping: `SCHEDULE`, `MANUAL`/`ON`, `OFF`; boost uses `mode: "BOOST"` with minutes and boost-off restores `props.previous.mode`.
+- Light mapping: warm-white brightness only; tuneable colour temperature; colour-tuneable either colour temperature or HS depending on device mode. HA brightness 0–255 converts to a percentage rounded to the nearest 5%, minimum 5% when nonzero. Colour temperature is exchanged with Hive in mireds and converted to Kelvin for user-facing state (roughly 2700–6500 K in HA). Colour writes send `(hue, saturation, 100)`.
+- Hive has no realtime push path in HA; all state is cloud polling. HOMEos must expose staleness rather than pretending events are instantaneous.
+
+## 2.5 Hive feature feasibility
 
 | Feature | Classification | Native feasibility | Decision | Notes |
 |---|---|---:|---|---|
@@ -239,15 +298,15 @@ HOMEos should use a conservative default (30-60 seconds unless user-triggered) a
 | Real-time push events | Not realistically available | Low | Do not design around it | Hive integration is cloud polling; no public push channel found. |
 | Local control of heating | Not realistically available | Low | Do not implement | Hive hub protocol is not documented; cloud dependency remains. |
 
-## 2.5 Hive fixture facts
+## 2.6 Hive fixture facts
 
-The inspected anonymised pyhive fixture (`src/data/data.json`) has:
+The pinned pyhive 1.0.10 anonymised fixture (`src/data/data.json`) has:
 
 - top-level `original` and `parsed` sections;
-- parsed keys including `user`, `status`, `alerts`, `media`, `products`, `devices`, `holidayMode`, `security`, `actions`, `homes`;
-- 17 products, 18 devices and 4 actions;
-- product types including `activeplug`, `colourtuneablelight`, `contactsensor`, `heating`, `hotwater`, `motionsensor`, `sense`, `trvcontrol`, `tuneablelight`, `warmwhitelight`;
-- device types including `hub`, `thermostatui`, `boilermodule`, `trv`, plugs, lights and sensors.
+- parsed keys `user`, `products`, `devices` and `actions`;
+- 19 products, 19 devices and 5 actions;
+- product types including `activeplug`, `colourtuneablelight`, `contactsensor`, `heating`, `hivecamera`, `hotwater`, `motionsensor`, `nathermostat`, `sense`, `trvcontrol`, `tuneablelight` and `warmwhitelight`;
+- device types including `hub`, `thermostatui`, `boilermodule`, `trv`, plugs, lights, sensors and camera.
 
 The MIT licence makes this fixture much safer to use as a reference than the Tapo GPL corpus. If copied/adapted, include attribution and the MIT licence text.
 
@@ -358,7 +417,24 @@ The mature `StreamingSession` pipes RTP packets into FFmpeg through SDP/UDP loop
 
 `ring-mqtt` independently validates this architecture: it uses `ring-client-api` plus `go2rtc` as a streaming engine, exposes live streams and event playback through RTSP, supports on-demand startup/shutdown, snapshots and low-latency viewing, and has a changelog full of real-world streaming reliability work.
 
-## 3.4 Ring feature feasibility matrix
+
+## 3.4 Home Assistant Ring behaviour to port
+
+Pinned HA behaviour (`ring-doorbell==0.11.0`) supplies the concrete implementation baseline:
+
+- HA creates a stable random hardware UUID once and reuses it for reauth; reconfiguration deliberately creates a new authorised-device entry. Tokens are persisted and updated whenever the library refreshes them. Passwords are not stored after token acquisition.
+- OAuth token endpoint is `https://oauth.ring.com/oauth/token`; the unofficial client identity is `ring_official_android`, scope `client`, using the password grant for first login and refresh-token grant thereafter. Initial login sends `User-Agent` and `hardware_id`; 2FA uses `2fa-support: true` and `2fa-code`. HTTP 412 means 2FA is required.
+- Ring API requests carry `User-Agent` and `hardware_id`; access-token expiry triggers a locked refresh with protection against duplicate concurrent refreshes and one retry after a 401.
+- Session creation posts hardware id, API version 11, device model and Android OS metadata to `/clients_api/session`. The first HA coordinator refresh performs full session/devices/dings/groups initialisation; subsequent one-minute coordinator refreshes primarily update devices. Health data and the latest 10 history items are fetched only for devices with subscribed entities.
+- HA's Ring polling interval is **1 minute**. Realtime behaviour comes from the push listener, not polling.
+- The push listener starts lazily only when event entities have listeners and stops when none remain. Startup timeout is 10 seconds. It registers an FCM token back to Ring with `pn_service: fcm`, checks receiver state every 60 seconds, refreshes the Ring session every 12 hours, retries failed maintenance after 300 seconds, and treats repeated notification keys as updates rather than new events. Ring events expire after 180 seconds in this implementation.
+- Event capabilities are explicit: ding events require ding capability, motion events motion-detection capability, and intercom unlock events open capability.
+- Ring camera support is split into live view and last-recording entities. Last recording exists only for doorbells with subscription. Snapshot capture first tries Ring's snapshot endpoint with a short wait; if that fails, HA may fall back to extracting a frame from the latest ready recording through ffmpeg. No-subscription is a distinct user-facing error.
+- HA uses ffmpeg for recording frame extraction/MJPEG and delegates live view to WebRTC. The pinned library requests a signalling ticket from `https://prd-api-us.prd.rings.solutions/api/v1/clap/ticket/request/signalsocket`, connects to Ring's signalling websocket, sends a `live_view` SDP offer, forwards ICE candidates, activates the session and sends websocket pings every five seconds. This confirms HOMEos should not casually reimplement live video in Swift on A8.
+- Commands such as light/siren/settings writes are capability-gated. Ring light entities suppress incoming coordinator state for five seconds after a write because Ring cloud state lags behind the command.
+- Intercom open is a sensitive write using a JSON-RPC-shaped `unlock_door` command; this belongs behind HOMEos confirmation gates.
+
+## 3.5 Ring feature feasibility matrix
 
 | Feature | Unofficial/native classification | Official API classification | Native Swift feasibility | HOMEos baseline decision |
 |---|---|---|---:|---|
@@ -375,7 +451,7 @@ The mature `StreamingSession` pipes RTP packets into FFmpeg through SDP/UDP loop
 | Motion/settings writes | Reverse-engineered | Mostly read-only official configurations | Medium | Defer; not core brief requirement. |
 | End-to-end encrypted video | Not realistically available | Officially acknowledged unreadable | Low | Detect/report unsupported rather than failing mysteriously. |
 
-## 3.5 Recommended Ring baseline architecture
+## 3.6 Recommended Ring baseline architecture
 
 The research-backed baseline is:
 
@@ -632,8 +708,8 @@ For CI, the honest validation target is:
 
 | Dependency | Purpose | iOS 15 compatible? | Licence | Recommendation |
 |---|---|---:|---|---|
-| GRDB.swift | SQLite persistence | Yes; current docs state iOS 13+ | MIT | Use, pinning a stable version at implementation time. |
-| attaswift/BigInt | Hive Cognito SRP modular arithmetic | Yes; iOS 12+ per package metadata | MIT | Use. Small and focused. |
+| GRDB.swift | SQLite persistence | Yes; current docs state iOS 13+ | MIT | Use, pinned exactly. Version 7.x supports iOS 13+ but requires Swift 6.1/Xcode 16.3+, which the local Xcode 26 toolchain satisfies. |
+| attaswift/BigInt | Hive Cognito SRP modular arithmetic | Yes; iOS 12+ per package metadata | MIT | Use, pinned exactly (v6.0.1 or a verified compatible release). Provides modular exponentiation needed for SRP. |
 | CryptoKit/CommonCrypto/Security | Hashes, AES, RSA, randomness, Keychain | Yes | system | Use system APIs behind protocols. Validate MD5/AES-CBC/RSA details on both macOS and iOS builds. |
 | stasel/WebRTC | Native WebRTC | claims iOS 15+ | BSD-like | Do not use initially; heavy dependency and poor fit for A8/bridge-first design. Revisit only if direct WHEP becomes necessary. |
 | MobileVLCKit | RTSP playback | broad legacy support | LGPL/VLC ecosystem | Frontend choice later, not a HomeCore dependency. Binary size/linking burden is significant. |
@@ -677,9 +753,9 @@ These are not final implementation details, but they should constrain `docs/arch
 
 1. **Adapter isolation is mandatory.** Tapo, Hive, Ring and Home Assistant must fail independently. No shared mutable auth/session state.
 2. **Capabilities are evidence-driven.** Use component negotiation, fixture data and real model metadata; do not infer energy monitoring, colour or effects from product family alone.
-3. **Tapo is direct/local.** Implement discovery + manual IP, KLAP first, legacy securePassthrough fallback, TPAP detection only in milestone 1.
-4. **Hive is direct/cloud.** Implement Cognito SRP and token lifecycle natively. Poll conservatively and expose cloud staleness.
-5. **Ring is split honestly.** Native REST/auth/media metadata where feasible; bridge for push/live view and missed events. Official private-app API is an optional future backend mode, not a prerequisite.
+3. **Tapo is direct/local.** Follow HA/python-kasa 0.13.0: discovery + manual IP, KLAP v1/v2 and AES `securePassthrough`; TPAP-only devices are detected and reported unsupported in milestone 1.
+4. **Hive is direct/cloud.** Implement HA/pyhive 1.0.10 Cognito SRP, remembered-device login and token lifecycle natively. Use pyhive's effective conservative polling/retry behaviour and expose cloud staleness.
+5. **Ring is split honestly.** Follow HA/ring-doorbell 0.11.0 for native auth/session/device/media metadata; use the MIT Node client in the bridge for push/live view and missed events. Official private-app API is an optional future backend mode, not a prerequisite.
 6. **Home Assistant is optional and official.** Implement after the direct adapters or in parallel once the adapter protocol stabilises.
 7. **Bridge scope stays tiny.** LAN-only token-auth HTTP/WebSocket API, ring auth/event ingestion, snapshots, HLS live stream lifecycle. It is not a general home automation server.
 8. **The app is foreground-centred.** Persistence and refresh-on-resume are first-class. No promise of background execution on iPad.
@@ -713,11 +789,15 @@ Research clones were shallow and temporary under `/tmp/homeos-research/`; they m
 
 | Repository | Short commit inspected | Licence observed |
 |---|---|---|
-| `python-kasa` | `2f14d26` | GPL-3.0 |
+| `home-assistant/core` | `0d4b17d` (full `0d4b17d2527c431d554a4afa99515e45317500d4`) | Apache-2.0 |
+| `python-kasa` main reference | `2f14d26` | GPL-3.0 |
+| `python-kasa` pinned release | `0.13.0`, commit `0580eacc3e9433c69cbf733427ddb14140b46b41` | GPL-3.0 |
 | `plugp100` | `ff6732a` | GPL-3.0 |
 | `tapo-rs` | `d97dc99` | MIT |
-| `pyhive` / `pyhive-integration` | `2cba27f` | MIT |
+| `pyhive` / `pyhive-integration` main reference | `2cba27f` | MIT |
+| `pyhive-integration` pinned release | `1.0.10`, commit `f2412f28293e1abb6d93053f41d04ac72f6cbacf` | MIT |
 | `dgreif/ring` | `356655a` | MIT |
+| `python-ring-doorbell` pinned release | `0.11.0`, commit `e71ae39f77bff9a9b969eff398eaa2900ac0b179` | LGPL-3.0-or-later |
 | `ring-mqtt` | `59aab41` | MIT |
 | `attaswift/BigInt` | `96fb3b1` | MIT |
 
