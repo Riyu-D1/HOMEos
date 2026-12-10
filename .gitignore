@@ -1,0 +1,40 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.mobileprovision
+
+# Swift / Xcode
+.build/
+.swiftpm/
+DerivedData/
+build/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+xcuserdata/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Node / TypeScript bridge
+node_modules/
+bridge/node_modules/
+bridge/dist/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS/editor noise
+.DS_Store
+.vscode/
+.idea/
+
+# Runtime data and logs
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.db
+*.log

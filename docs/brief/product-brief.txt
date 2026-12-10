@@ -1,0 +1,306 @@
+Project Handover: Native AI-Powered Smart Home Controller for iPad Mini 4
+1. Project overview
+I want to turn an old Apple iPad mini 4 (the model with the physical Home button) into a dedicated, intelligent smart-home control panel.
+The idea is to build something significantly more capable than a conventional smart-home dashboard or an Amazon Alexa interface.
+Think of it as a personal smart-home command centre: one application that brings all my smart-home devices and ecosystems together, provides detailed controls for each device, monitors what's happening around the home, and uses AI to make the overall experience much more intelligent.
+The iPad will be permanently mounted or positioned somewhere convenient in the house, ideally in a custom-designed enclosure. It should feel like a purpose-built appliance rather than an ordinary iPad running an app.
+The goal is to build something genuinely useful, polished and technically impressive — not just a collection of device on/off buttons.
+2. Hardware and development resources
+Target device:
+	•	Apple iPad mini 4.
+	•	Physical Home button.
+	•	Maximum supported operating system: iPadOS 15.8.x.
+	•	It cannot run iPadOS 16 or later.
+	•	It cannot use the current TestFlight app because of its minimum OS requirement.
+Development resources:
+	•	Devin Max subscription.
+	•	SWE 2.1 Max coding capability.
+	•	Access to AI coding tools and development agents.
+	•	A Mac available for Xcode development and deployment.
+	•	Willing to use an existing GitHub repository if appropriate, or create a new one.
+I want to make good use of Devin's capabilities. It should be able to research, plan, implement, test and iterate on the application, rather than simply generating a basic prototype.
+3. Critical requirement: genuine native application
+This is one of the most important decisions.
+I do NOT want:
+	•	A website running in Safari.
+	•	A PWA.
+	•	A web dashboard wrapped inside a native shell.
+	•	An application that fundamentally depends on a browser to function.
+I want a genuine native iPad application, preferably written in Swift and SwiftUI.
+The application should:
+	•	Install directly onto the iPad.
+	•	Have its own app icon.
+	•	Launch like a normal iPad application.
+	•	Run full-screen without Safari or browser controls.
+	•	Have a native-feeling interface and interactions.
+	•	Be optimised for the iPad mini 4's display and hardware.
+	•	Be designed for iPadOS 15 compatibility.
+Installation and distribution
+TestFlight is not compatible with the iPad mini 4 because the current TestFlight app requires a newer iPadOS version.
+However, this does not prevent native development.
+The initial installation route should be:
+	1	Develop the app using Xcode.
+	2	Connect the iPad to the Mac.
+	3	Build and install the application directly onto the iPad.
+	4	Test it on the actual hardware.
+	5	Establish a sustainable signing and update arrangement.
+Free Apple Account provisioning can expire after seven days, so investigate the best longer-term distribution and signing options.
+Do not change the project into a web app simply to make installation easier.
+4. Smart-home ecosystem integration
+The application should bring together multiple manufacturers and ecosystems through their APIs, local interfaces or supported integrations.
+The initial ecosystems I want to support include:
+	•	Ring: Cameras, doorbells, motion events and camera viewing.
+	•	TP-Link Tapo: Smart bulbs, plugs, cameras and other supported devices.
+	•	Hive: Heating, thermostats and other compatible smart-home products.
+	•	Other ecosystems and manufacturers should be supported through a modular architecture.
+The application should ideally allow me to connect multiple accounts and discover the devices associated with them.
+Important integration requirement
+I do not want every device reduced to a generic on/off button.
+The application should expose as much of the actual functionality of each device as technically possible.
+For example, a Tapo smart bulb should ideally support:
+	•	Power on/off.
+	•	Brightness adjustment.
+	•	Colour selection through a colour wheel.
+	•	Colour temperature adjustment.
+	•	Presets and scenes.
+	•	Lighting effects, where supported.
+	•	Other device-specific settings.
+Similarly, Ring should provide more than a simple camera status indicator. It should ideally support:
+	•	Camera viewing.
+	•	Doorbell and motion-event information.
+	•	Device status.
+	•	Available camera settings and supported controls.
+	•	Relevant notifications.
+Hive should expose its available heating controls and settings rather than just displaying whether the heating is on.
+The principle: device interfaces should be capability-driven. Each device should expose controls based on its actual model and supported features.
+Do not invent functionality that an API does not expose.
+5. Ring camera integration and events
+Ring integration is particularly important.
+I want the dashboard to be able to display Ring cameras directly inside the native application.
+A particularly useful feature would be:
+	•	A Ring camera detects motion.
+	•	The application receives the event.
+	•	The dashboard can automatically display the relevant camera feed or an event preview.
+	•	I can interact with the feed and access further camera controls.
+I also want the option to open the official Ring application if a particular feature cannot be implemented reliably within our application.
+Investigate the actual availability of Ring's supported APIs, camera streams, event notifications and authentication mechanisms. Do not assume every feature is accessible through a public API.
+6. AI and intelligence
+The application should be significantly smarter than a conventional smart-home controller.
+I want AI to be a core feature, not just a chatbot placed inside the dashboard.
+Potential functionality includes:
+	•	Natural-language control of connected devices.
+	•	Understanding requests involving multiple devices.
+	•	Context-aware assistance.
+	•	Understanding the current state of the home.
+	•	Helping manage routines and automations.
+	•	Summarising important events.
+	•	Making useful suggestions based on device activity.
+	•	Providing an intelligent interface for interacting with the smart home.
+For example, I should eventually be able to make a request in natural language that involves multiple ecosystems, rather than navigating through several separate manufacturer applications.
+AI should operate through a controlled system of device capabilities and permissions. It must not execute arbitrary actions or change important settings without appropriate confirmation.
+The AI architecture should be modular, allowing different model providers or APIs to be used.
+7. Interface and user experience
+The interface is just as important as the underlying integrations.
+I want an extremely polished, modern and premium-looking dashboard.
+The application should feel like a dedicated smart-home appliance.
+General requirements
+	•	Full-screen interface.
+	•	Optimised for the iPad mini 4's relatively small screen.
+	•	Fast loading and responsive interactions.
+	•	Clear visual hierarchy.
+	•	Smooth but restrained animations.
+	•	Good use of space.
+	•	Native-feeling navigation and controls.
+	•	A dashboard that is immediately understandable.
+	•	No unnecessary menus or complicated navigation.
+The interface should prioritise important information and controls.
+Potential dashboard elements:
+	•	Home overview.
+	•	Current temperature and heating status.
+	•	Lighting controls.
+	•	Camera previews.
+	•	Security and motion-event information.
+	•	Device status.
+	•	Quick actions and scenes.
+	•	AI assistant interface.
+	•	Notifications and recent activity.
+These are initial ideas, not a fixed layout. Research and propose the best interface architecture.
+Device-specific interfaces
+A major requirement is that each device should have an appropriate control interface.
+For example, opening a Tapo bulb should display a proper lighting control panel with a colour wheel, brightness slider, temperature controls and presets where supported.
+Opening a camera should display its feed and available controls.
+Avoid making every device look like an identical generic card.
+8. Always-on display and dedicated-appliance behaviour
+The iPad should function as a dedicated control panel.
+Ideally, the application launches into its dashboard and remains there.
+The application should:
+	•	Keep the display active while the dashboard is in use.
+	•	Avoid automatically sleeping during normal operation.
+	•	Provide a dark, low-distraction ambient display mode.
+	•	Allow interaction to return immediately to the full dashboard.
+	•	Recover gracefully after network interruptions or application restarts.
+	•	Refresh device information when the application resumes.
+Apple provides UIApplication.isIdleTimerDisabled, which can prevent normal idle-screen sleep while the application is active.
+The iPad mini 4 does not have native tap-to-wake, so do not assume that it can wake from a genuinely sleeping display through a screen tap.
+The preferred initial approach is to keep the application active and implement a visually dimmed ambient mode.
+The device will likely remain connected to power when used as a permanent controller.
+9. Backend and architecture decisions
+I questioned whether a separate always-on server is actually necessary.
+My preference is to avoid unnecessary infrastructure.
+The iPad should communicate directly with manufacturer APIs or local devices wherever technically possible.
+Do not introduce a mandatory Home Assistant server simply because it is a common smart-home architecture.
+However, investigate whether certain integrations genuinely require an intermediary.
+For example:
+	•	Some ecosystems may only expose useful functionality through cloud APIs.
+	•	Some integrations may be easier through Home Assistant.
+	•	Background event processing may require an external service.
+	•	iPadOS suspends applications when they are backgrounded, so the iPad cannot act as an unrestricted permanent background listener.
+	•	Remote notifications and event processing may require a supported push-notification or server-side mechanism.
+The architecture should distinguish between:
+	1	Direct iPad-to-device communication.
+	2	Direct iPad-to-manufacturer-cloud communication.
+	3	Optional integration bridges such as Home Assistant.
+	4	Optional backend services for notifications, event processing or AI.
+Only introduce infrastructure where there is a genuine technical reason.
+I want a modular architecture where individual integrations can be added, changed or removed without rewriting the entire application.
+10. Suggested technical direction
+Investigate and validate the following technologies rather than blindly adopting them:
+Area
+Initial direction
+Application
+Swift
+UI
+SwiftUI
+Platform
+iPadOS 15
+Networking
+URLSession
+Live communication
+WebSockets where appropriate
+Credentials
+Apple Keychain
+Local persistence
+SQLite or Core Data
+Video
+Native video rendering compatible with the device
+Notifications
+UserNotifications and supported push mechanisms
+Integrations
+Modular manufacturer-specific adapters
+AI
+Provider-independent AI service abstraction
+Check every framework and dependency for compatibility with iPadOS 15 and the iPad mini 4.
+The application must be tested on the actual device, not just in a modern iPad simulator.
+11. Security and reliability
+This application will have access to important household devices, so security is essential.
+Requirements:
+	•	Secure credential storage.
+	•	Never hardcode account passwords or API keys.
+	•	Use Keychain for sensitive credentials.
+	•	Handle token expiry and authentication renewal.
+	•	Use encrypted network communication wherever available.
+	•	Keep integrations isolated.
+	•	Implement sensible permissions and confirmation for sensitive actions.
+	•	Recover gracefully from network failures.
+	•	Avoid exposing device credentials to AI providers.
+	•	Do not rely on undocumented APIs without clearly identifying the risks.
+The application should remain useful even if one manufacturer integration stops working.
+12. What I expect from the development agent
+I want you to take ownership of helping develop this project from this point onwards.
+Do not immediately start generating hundreds of files or building a superficial prototype.
+Start by understanding the requirements and researching the technical feasibility.
+Phase 1 — Research and feasibility
+Investigate:
+	•	iPad mini 4 hardware and iPadOS 15 limitations.
+	•	Native SwiftUI compatibility.
+	•	Current Xcode and signing requirements.
+	•	Ring integration possibilities.
+	•	Tapo integration possibilities.
+	•	Hive integration possibilities.
+	•	API authentication and device discovery.
+	•	Camera streaming compatibility.
+	•	Background event and notification limitations.
+	•	AI integration options.
+	•	Whether direct integrations or optional Home Assistant bridges are best.
+For every ecosystem, clearly distinguish between:
+	•	Officially supported APIs.
+	•	Supported local protocols.
+	•	Existing community integrations.
+	•	Undocumented or reverse-engineered methods.
+	•	Features that are not realistically available.
+Phase 2 — Architecture
+Design the overall architecture before implementation.
+Produce:
+	•	System architecture diagram.
+	•	Integration architecture.
+	•	Device capability model.
+	•	Data-flow diagram.
+	•	Authentication approach.
+	•	AI architecture.
+	•	Notification and event architecture.
+	•	Local storage approach.
+	•	Deployment and update strategy.
+Explain why each major decision is being made.
+Phase 3 — UI/UX design
+Design the actual application experience.
+Produce:
+	•	Dashboard concept.
+	•	Navigation structure.
+	•	Device detail interfaces.
+	•	Camera interface.
+	•	AI assistant interface.
+	•	Ambient display.
+	•	Responsive layout for the mini 4.
+Do not settle for a generic smart-home dashboard. Aim for a premium, coherent product.
+Phase 4 — Implementation
+Build incrementally:
+	1	Native application foundation.
+	2	Dashboard and navigation.
+	3	Device and capability model.
+	4	First working ecosystem integration.
+	5	Device-specific control interfaces.
+	6	Additional integrations.
+	7	Ring camera and event functionality.
+	8	AI assistant.
+	9	Ambient mode.
+	10	Reliability, security and optimisation.
+Test each stage on actual hardware.
+Phase 5 — Refinement
+Optimise:
+	•	Launch speed.
+	•	Memory usage.
+	•	Battery and thermal behaviour.
+	•	Network reliability.
+	•	Animation performance.
+	•	Camera playback.
+	•	UI responsiveness.
+	•	Recovery from interruptions.
+The iPad mini 4 is old hardware, so performance must be considered throughout development.
+13. Important development principles
+	1	Build a genuine native application. No web app or Safari-based solution.
+	2	Keep iPadOS 15 compatibility as a hard requirement.
+	3	Do not assume TestFlight works on the mini 4.
+	4	Do not introduce a mandatory server without a clear technical justification.
+	5	Maximise actual device-specific functionality.
+	6	Research API limitations before promising features.
+	7	Use a modular integration architecture.
+	8	Prioritise a polished interface and genuinely useful intelligence.
+	9	Avoid unnecessary complexity and overengineering.
+	10	Test on the real iPad mini 4.
+	11	Explain major architectural decisions before committing to them.
+	12	Be honest about technical limitations instead of pretending every integration is possible.
+14. First task
+Start by acknowledging and analysing the project requirements.
+Then conduct a serious technical feasibility investigation.
+I want you to identify the biggest technical risks and answer these questions:
+	•	Can we build a genuinely native SwiftUI application for the iPad mini 4?
+	•	What is the best sustainable installation and update method?
+	•	How much of Ring, Tapo and Hive functionality can realistically be accessed?
+	•	Can Ring camera feeds and motion events be integrated reliably?
+	•	Which integrations can communicate directly with the iPad?
+	•	Where would an intermediary server genuinely be necessary?
+	•	What is the best way to implement AI without making the application dependent on a large backend?
+	•	What are the hardware limitations of the mini 4?
+	•	What should the first working version contain?
+Do not begin full implementation until the feasibility research and architecture have been reviewed.
+The overall objective is to create a genuinely intelligent, premium, native smart-home control system that makes an old iPad mini 4 feel like a purpose-built home automation appliance.
