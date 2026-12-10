@@ -41,6 +41,7 @@ public struct HTTPResponse: Sendable {
 
 public enum HTTPClientError: Error, Equatable, Sendable {
     case invalidURLResponse
+    case timeout(String)
     case transport(String)
 }
 
@@ -75,6 +76,11 @@ public struct URLSessionHTTPClient: HTTPClient {
             return HTTPResponse(statusCode: httpResponse.statusCode, headers: headers, body: data)
         } catch let error as HTTPClientError {
             throw error
+        } catch let error as URLError {
+            if error.code == .timedOut {
+                throw HTTPClientError.timeout(error.localizedDescription)
+            }
+            throw HTTPClientError.transport(error.localizedDescription)
         } catch {
             throw HTTPClientError.transport(error.localizedDescription)
         }

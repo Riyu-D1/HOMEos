@@ -183,6 +183,9 @@ public actor HomeController {
         for id in deviceCache.keys {
             deviceCache[id]?.state.isStale = true
         }
+        for adapter in adapters.values {
+            try? await adapter.start()
+        }
         await refreshAll()
     }
 

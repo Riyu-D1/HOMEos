@@ -1,0 +1,539 @@
+import Foundation
+
+struct TapoDeviceContext: Sendable {
+    var endpoint: TapoDiscoveredDevice
+    var smartProtocol: TapoSmartProtocol
+    var device: Device
+    var components: [String: Int]
+    var lightEffectRules: JSONValue?
+    var energyUsage: JSONValue?
+    var currentPower: JSONValue?
+    var emeterData: JSONValue?
+    var identityMismatch: Bool = false
+}
+
+public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
+    public typealias DiscoveryProvider = @Sendable () async throws -> [TapoDiscoveredDevice]
+
+    public let integrationID: IntegrationID
+    public let kind: IntegrationKind = .tapo
+
+    private let instance: IntegrationInstance
+    private let credentialStore: any CredentialStore
+    private let httpClient: any HTTPClient
+    private let discoveryProvider: DiscoveryProvider
+    private let eventBroadcaster = AdapterEventBroadcaster()
+    private let healthBroadcaster = AdapterHealthBroadcaster(initial: .notConfigured)
+
+    private var contexts: [DeviceID: TapoDeviceContext] = [:]
+    private var pollingTask: Task<Void, Never>?
+    private var credentials: TapoCredentials?
+    private var started = false
+    private var lastDiscoveryAt: Date?
+
+    public init(
+        instance: IntegrationInstance,
+        credentialStore: any CredentialStore,
+        httpClient: any HTTPClient = URLSessionHTTPClient(),
+        discoveryProvider: DiscoveryProvider? = nil
+    ) {
+        self.instance = instance
+        self.integrationID = instance.id
+        self.credentialStore = credentialStore
+        self.httpClient = httpClient
+        self.discoveryProvider = discoveryProvider ?? {
+            try await TapoDiscoveryService().discover()
+        }
+    }
+
+    public nonisolated func eventStream() -> AsyncStream<AdapterEvent> {
+        eventBroadcaster.stream()
+    }
+
+    public nonisolated func healthStream() -> AsyncStream<AdapterHealth> {
+        healthBroadcaster.stream()
+    }
+
+    public func start() async throws {
+        guard !started else { return }
+        started = true
+        credentials = try await loadCredentials()
+        guard credentials != nil else {
+            publishHealth(AdapterHealth(state: .needsAuthentication, message: "Tapo username and password are required"))
+            return
+        }
+        publishHealth(AdapterHealth(state: .authenticating, message: "Connecting to local Tapo devices"))
+        do {
+            _ = try await discoverDevices()
+            publishHealth(AdapterHealth(state: .ready, message: nil))
+            startPollingIfNeeded()
+        } catch {
+            let state: AdapterHealthState = isAuthenticationError(error) ? .needsAuthentication : .offline
+            publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? Date().addingTimeInterval(30) : nil))
+            throw error
+        }
+    }
+
+    public func stop() async {
+        started = false
+        pollingTask?.cancel()
+        pollingTask = nil
+        for context in contexts.values {
+            await context.smartProtocol.reset()
+        }
+    }
+
+    public func discoverDevices() async throws -> [Device] {
+        guard let credentials else {
+            publishHealth(AdapterHealth(state: .needsAuthentication, message: "Tapo username and password are required"))
+            throw HomeCoreError.notConfigured("Tapo credentials are missing")
+        }
+
+        let endpoints = try await discoverEndpoints(credentials: credentials)
+        var devices: [Device] = []
+        var failures: [String] = []
+        var unsupported = 0
+
+        for endpoint in endpoints {
+            do {
+                var context = try await initializeContext(endpoint: endpoint, credentials: credentials)
+                if let existingRoomID = contexts[context.device.id]?.device.roomID {
+                    context.device.roomID = existingRoomID
+                }
+                contexts[context.device.id] = context
+                devices.append(context.device)
+            } catch TapoTransportError.unsupported(let message) {
+                unsupported += 1
+                failures.append(message)
+            } catch {
+                failures.append("\(endpoint.host): \(redactedErrorMessage(error))")
+            }
+        }
+
+        lastDiscoveryAt = Date()
+        if !devices.isEmpty {
+            eventBroadcaster.publish(.devicesChanged(devices))
+            if unsupported > 0 || !failures.isEmpty {
+                publishHealth(AdapterHealth(state: .degraded, message: failures.first ?? "Some Tapo devices are unsupported"))
+            } else {
+                publishHealth(AdapterHealth(state: .ready))
+            }
+            return devices
+        }
+
+        if let first = failures.first {
+            throw TapoTransportError.transport(first)
+        }
+        throw TapoTransportError.transport("No supported Tapo devices discovered")
+    }
+
+    public func refreshAll() async throws {
+        if contexts.isEmpty {
+            _ = try await discoverDevices()
+            return
+        }
+
+        var errors: [Error] = []
+        var refreshed = 0
+        for id in contexts.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
+            do {
+                try await refresh(deviceID: id)
+                refreshed += 1
+            } catch {
+                errors.append(error)
+                markDeviceUnavailable(id, error: error)
+            }
+        }
+
+        if refreshed == contexts.count {
+            publishHealth(AdapterHealth(state: .ready))
+        } else if refreshed > 0 {
+            publishHealth(AdapterHealth(state: .degraded, message: errors.first.map(redactedErrorMessage)))
+        } else if let first = errors.first {
+            let state: AdapterHealthState = isAuthenticationError(first) ? .needsAuthentication : .offline
+            publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(first), retryAt: state == .offline ? Date().addingTimeInterval(30) : nil))
+            throw first
+        }
+    }
+
+    public func refresh(deviceID: DeviceID) async throws {
+        guard var context = contexts[deviceID] else {
+            throw HomeCoreError.deviceUnavailable("Unknown Tapo device \(deviceID.rawValue)")
+        }
+        guard !context.identityMismatch else {
+            throw HomeCoreError.deviceUnavailable("Tapo device identity mismatch at \(context.endpoint.host); waiting for rediscovery")
+        }
+
+        var requests: [String: JSONValue] = ["get_device_info": .null]
+        if context.components["energy_monitoring"] != nil {
+            requests["get_energy_usage"] = .null
+            if (context.components["energy_monitoring"] ?? 1) > 1 {
+                requests["get_current_power"] = .null
+                requests["get_emeter_data"] = .null
+            }
+        }
+        let responses = try await context.smartProtocol.query(requests)
+        guard let info = optionalValue(responses["get_device_info"]) else {
+            throw TapoTransportError.invalidResponse("Refresh did not return get_device_info")
+        }
+        if let reportedID = TapoDeviceMapper.nativeID(from: info, endpoint: context.endpoint), reportedID != context.device.nativeID {
+            context.identityMismatch = true
+            contexts[deviceID] = context
+            throw HomeCoreError.deviceUnavailable("Tapo host \(context.endpoint.host) now reports a different device identity")
+        }
+
+        let energyUsage = optionalValue(responses["get_energy_usage"]) ?? context.energyUsage
+        let currentPower = optionalValue(responses["get_current_power"]) ?? context.currentPower
+        let emeterData = optionalValue(responses["get_emeter_data"]) ?? context.emeterData
+        let snapshot = TapoDeviceSnapshot(
+            integrationID: integrationID,
+            endpoint: context.endpoint,
+            info: info,
+            components: context.components,
+            lightEffectRules: context.lightEffectRules,
+            energyUsage: energyUsage,
+            currentPower: currentPower,
+            emeterData: emeterData
+        )
+        var device = try TapoDeviceMapper.device(from: snapshot)
+        device.roomID = context.device.roomID
+        context.device = device
+        context.energyUsage = energyUsage
+        context.currentPower = currentPower
+        context.emeterData = emeterData
+        contexts[deviceID] = context
+        eventBroadcaster.publish(.deviceStateChanged(device))
+    }
+
+    public func execute(_ command: DeviceCommand, on deviceID: DeviceID) async throws -> CommandResult {
+        guard let context = contexts[deviceID] else {
+            throw HomeCoreError.deviceUnavailable("Unknown Tapo device \(deviceID.rawValue)")
+        }
+        guard !context.identityMismatch else {
+            throw HomeCoreError.deviceUnavailable("Tapo device identity mismatch at \(context.endpoint.host); waiting for rediscovery")
+        }
+        try context.device.validate(command)
+
+        let request = try commandRequest(command, context: context)
+        _ = try await context.smartProtocol.query(method: request.method, params: request.params)
+        try? await Task.sleep(nanoseconds: 350_000_000)
+
+        var refreshed = false
+        var message: String?
+        do {
+            try await refresh(deviceID: deviceID)
+            refreshed = true
+        } catch {
+            message = "Command accepted but verification refresh failed: \(redactedErrorMessage(error))"
+        }
+        return CommandResult(deviceID: deviceID, command: command, status: .completed, refreshPerformed: refreshed, message: message)
+    }
+
+    public func beginAuthentication(_ input: AuthenticationInput) async throws -> AuthenticationContinuation {
+        guard case .usernamePassword(let username, let password) = input else {
+            return .needsPassword(prompt: "Enter the TP-Link/Tapo account username and password")
+        }
+        let credentials = TapoCredentials(username: username, password: password)
+        let previousCredentials = self.credentials
+        self.credentials = credentials
+        publishHealth(AdapterHealth(state: .authenticating, message: "Validating Tapo credentials locally"))
+        do {
+            _ = try await discoverDevices()
+            try await storeCredentials(credentials)
+            publishHealth(AdapterHealth(state: .ready))
+            if started {
+                startPollingIfNeeded()
+            }
+            return .authenticated
+        } catch {
+            let message = redactedErrorMessage(error)
+            self.credentials = previousCredentials
+            publishHealth(AdapterHealth(state: .degraded, message: message))
+            return .failed(message: message)
+        }
+    }
+
+    public func continueAuthentication(_ input: AuthenticationInput) async throws -> AuthenticationContinuation {
+        try await beginAuthentication(input)
+    }
+
+    public func cancelAuthentication() async {
+        publishHealth(AdapterHealth(state: .needsAuthentication, message: "Tapo authentication was cancelled"))
+    }
+
+    private func initializeContext(endpoint: TapoDiscoveredDevice, credentials: TapoCredentials) async throws -> TapoDeviceContext {
+        guard TapoDeviceMapper.isSupportedControllableDevice(endpoint.deviceType) else {
+            throw TapoTransportError.unsupported("Tapo device type \(endpoint.deviceType) at \(endpoint.host) is not in the initial plug/bulb/switch adapter scope")
+        }
+        let transport = try makeTransport(endpoint: endpoint, credentials: credentials)
+        let smartProtocol = TapoSmartProtocol(transport: transport)
+        let initial = try await smartProtocol.query([
+            "component_nego": .null,
+            "get_device_info": .null
+        ])
+        guard let componentResponse = optionalValue(initial["component_nego"]) else {
+            throw TapoTransportError.invalidResponse("Initial Tapo update did not return component_nego")
+        }
+        guard let info = optionalValue(initial["get_device_info"]) else {
+            throw TapoTransportError.invalidResponse("Initial Tapo update did not return get_device_info")
+        }
+        let components = TapoDeviceMapper.components(from: componentResponse)
+
+        var effectRules: JSONValue?
+        if components["light_effect"] != nil {
+            effectRules = try? await smartProtocol.query(method: "get_dynamic_light_effect_rules") ?? nil
+        }
+        var energyUsage: JSONValue?
+        var currentPower: JSONValue?
+        var emeterData: JSONValue?
+        if let energyVersion = components["energy_monitoring"] {
+            if energyVersion > 1 {
+                let energyResponses = try? await smartProtocol.query([
+                    "get_energy_usage": .null,
+                    "get_current_power": .null,
+                    "get_emeter_data": .null
+                ])
+                energyUsage = energyResponses?["get_energy_usage"] ?? nil
+                currentPower = energyResponses?["get_current_power"] ?? nil
+                emeterData = energyResponses?["get_emeter_data"] ?? nil
+            } else {
+                energyUsage = try? await smartProtocol.query(method: "get_energy_usage") ?? nil
+            }
+        }
+
+        var resolvedEndpoint = endpoint
+        if let type = info["type"]?.stringValue {
+            resolvedEndpoint.deviceType = type
+        }
+        if let model = info["model"]?.stringValue {
+            resolvedEndpoint.deviceModel = model
+        }
+        if let deviceID = info["device_id"]?.stringValue {
+            resolvedEndpoint.deviceID = deviceID
+        }
+        if let mac = info["mac"]?.stringValue {
+            resolvedEndpoint.mac = mac
+        }
+
+        let snapshot = TapoDeviceSnapshot(
+            integrationID: integrationID,
+            endpoint: resolvedEndpoint,
+            info: info,
+            components: components,
+            lightEffectRules: effectRules,
+            energyUsage: energyUsage,
+            currentPower: currentPower,
+            emeterData: emeterData
+        )
+        let device = try TapoDeviceMapper.device(from: snapshot)
+        return TapoDeviceContext(
+            endpoint: resolvedEndpoint,
+            smartProtocol: smartProtocol,
+            device: device,
+            components: components,
+            lightEffectRules: effectRules,
+            energyUsage: energyUsage,
+            currentPower: currentPower,
+            emeterData: emeterData
+        )
+    }
+
+    private func discoverEndpoints(credentials: TapoCredentials) async throws -> [TapoDiscoveredDevice] {
+        var endpoints = try await discoveryProvider()
+        let manualHosts = manualHosts()
+        for host in manualHosts where !endpoints.contains(where: { $0.host == host }) {
+            let targetedService = TapoDiscoveryService(target: host, timeout: 2, packetCount: 2)
+            if let targeted = try? await targetedService.discover().first(where: { $0.host == host }) {
+                endpoints.append(targeted)
+            } else if let probed = try? await probeManualHost(host, credentials: credentials) {
+                endpoints.append(probed)
+            }
+        }
+
+        var unique: [String: TapoDiscoveredDevice] = [:]
+        for endpoint in endpoints {
+            let key = endpoint.deviceID ?? endpoint.mac ?? endpoint.host
+            unique[key] = endpoint
+        }
+        return Array(unique.values).sorted { $0.host < $1.host }
+    }
+
+    private func probeManualHost(_ host: String, credentials: TapoCredentials) async throws -> TapoDiscoveredDevice? {
+        let candidates: [(TapoEncryptionType, Int)] = [(.klap, 2), (.klap, 1), (.aes, 1), (.aes, 2)]
+        var lastError: Error?
+        for (encryption, loginVersion) in candidates {
+            let endpoint = TapoDiscoveredDevice(
+                host: host,
+                discoveryPort: 0,
+                deviceType: "SMART.TAPOPLUG",
+                encryptionType: encryption,
+                loginVersion: loginVersion,
+                supportsHTTPS: false,
+                httpPort: 80
+            )
+            do {
+                let transport = try makeTransport(endpoint: endpoint, credentials: credentials)
+                let smartProtocol = TapoSmartProtocol(transport: transport)
+                guard let info = try await smartProtocol.query(method: "get_device_info") ?? nil else {
+                    continue
+                }
+                var resolved = endpoint
+                resolved.deviceType = info["type"]?.stringValue ?? endpoint.deviceType
+                resolved.deviceModel = info["model"]?.stringValue
+                resolved.deviceID = info["device_id"]?.stringValue
+                resolved.mac = info["mac"]?.stringValue
+                return resolved
+            } catch {
+                lastError = error
+            }
+        }
+        if let lastError {
+            throw lastError
+        }
+        return nil
+    }
+
+    private func makeTransport(endpoint: TapoDiscoveredDevice, credentials: TapoCredentials) throws -> any TapoTransport {
+        guard let encryption = endpoint.encryptionType else {
+            throw TapoTransportError.unsupported("Tapo device at \(endpoint.host) did not report an encryption type")
+        }
+        switch encryption {
+        case .klap:
+            return KlapTransport(
+                host: endpoint.host,
+                port: endpoint.httpPort,
+                version: endpoint.loginVersion >= 2 ? .v2 : .v1,
+                credentials: credentials,
+                httpClient: httpClient,
+                timeout: 5
+            )
+        case .aes:
+            guard !endpoint.supportsHTTPS else {
+                throw TapoTransportError.unsupported("Tapo HTTPS AES camera transport is deferred")
+            }
+            return AesTransport(
+                host: endpoint.host,
+                port: endpoint.httpPort,
+                loginVersion: endpoint.loginVersion,
+                credentials: credentials,
+                httpClient: httpClient,
+                timeout: 5
+            )
+        case .xor:
+            throw TapoTransportError.unsupported("Legacy XOR transport is not implemented in the first SMART Tapo milestone")
+        }
+    }
+
+    private func commandRequest(_ command: DeviceCommand, context: TapoDeviceContext) throws -> (method: String, params: JSONValue) {
+        switch command {
+        case .setPower(let on):
+            return ("set_device_info", .object(["device_on": .bool(on)]))
+        case .setBrightness(let percent):
+            if percent == 0 {
+                return ("set_device_info", .object(["device_on": .bool(false)]))
+            }
+            return ("set_device_info", .object(["brightness": .number(Double(percent))]))
+        case .setColorHSV(let hue, let saturation, let brightness):
+            var params: [String: JSONValue] = [
+                "color_temp": .number(0),
+                "hue": .number(Double(hue)),
+                "saturation": .number(Double(saturation))
+            ]
+            if let brightness {
+                params["brightness"] = .number(Double(brightness))
+            }
+            return ("set_device_info", .object(params))
+        case .setColorTemperature(let kelvin, let brightness):
+            var params: [String: JSONValue] = ["color_temp": .number(Double(kelvin))]
+            if let brightness, brightness != 0 {
+                params["brightness"] = .number(Double(brightness))
+            }
+            return ("set_device_info", .object(params))
+        case .setLightEffect(let effectID):
+            return ("set_dynamic_light_effect_rule_enable", .object([
+                "enable": .bool(true),
+                "id": .string(effectID)
+            ]))
+        case .clearLightEffect:
+            return ("set_dynamic_light_effect_rule_enable", .object(["enable": .bool(false)]))
+        default:
+            throw CommandValidationError.unsupportedCapability(command.capabilityKind)
+        }
+    }
+
+    private func startPollingIfNeeded() {
+        pollingTask?.cancel()
+        pollingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard !Task.isCancelled, let self else { return }
+                await self.pollTick()
+            }
+        }
+    }
+
+    private func pollTick() async {
+        guard started else { return }
+        if let lastDiscoveryAt, Date().timeIntervalSince(lastDiscoveryAt) < 900 {
+            try? await refreshAll()
+        } else {
+            _ = try? await discoverDevices()
+        }
+    }
+
+    private func markDeviceUnavailable(_ deviceID: DeviceID, error: Error) {
+        guard var context = contexts[deviceID] else { return }
+        context.device.connectivity = .offline
+        context.device.state.isReachable = false
+        context.device.state.isStale = true
+        contexts[deviceID] = context
+        eventBroadcaster.publish(.deviceStateChanged(context.device))
+    }
+
+    private func manualHosts() -> [String] {
+        (instance.config["manualHosts"] ?? "")
+            .split { $0 == "," || $0 == ";" || $0 == " " || $0 == "\n" }
+            .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private func credentialKey() -> CredentialKey {
+        let account = instance.config["account"] ?? "default"
+        return .integration(.tapo, account: account, kind: "cloud-credentials")
+    }
+
+    private func loadCredentials() async throws -> TapoCredentials? {
+        try await credentialStore.value(for: credentialKey(), as: TapoCredentials.self)
+    }
+
+    private func storeCredentials(_ credentials: TapoCredentials) async throws {
+        try await credentialStore.setValue(credentials, for: credentialKey())
+    }
+
+    private func publishHealth(_ health: AdapterHealth) {
+        healthBroadcaster.publish(health)
+    }
+
+    private func optionalValue(_ value: JSONValue??) -> JSONValue? {
+        value ?? nil
+    }
+
+
+    private func isAuthenticationError(_ error: Error) -> Bool {
+        if case TapoTransportError.authentication = error {
+            return true
+        }
+        return false
+    }
+
+    private func redactedErrorMessage(_ error: Error) -> String {
+        var message = String(describing: error)
+        if let password = credentials?.password, !password.isEmpty {
+            message = message.replacingOccurrences(of: password, with: "<redacted>")
+        }
+        if let username = credentials?.username, !username.isEmpty {
+            message = message.replacingOccurrences(of: username, with: "<redacted>")
+        }
+        return message
+    }
+}

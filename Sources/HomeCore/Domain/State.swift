@@ -21,8 +21,11 @@ public struct StateKey: RawRepresentable, Hashable, Codable, Sendable, Expressib
     public static let online: StateKey = "online"
     public static let signalStrength: StateKey = "signalStrength"
     public static let energyWatts: StateKey = "energyWatts"
+    public static let todayEnergyKWh: StateKey = "todayEnergyKWh"
+    public static let monthEnergyKWh: StateKey = "monthEnergyKWh"
     public static let motionDetected: StateKey = "motionDetected"
     public static let contactOpen: StateKey = "contactOpen"
+    public static let lightEffectID: StateKey = "lightEffectID"
 }
 
 public enum StateValue: Hashable, Codable, Sendable {
