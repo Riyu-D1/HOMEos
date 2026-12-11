@@ -30,6 +30,10 @@ final class DiagnosticsViewController: UIViewController {
     private var stateChangeCount = 0
     private var commandCompletedCount = 0
     private var commandFailedCount = 0
+    private var peakMemoryBytes: UInt64 = 0
+    private var initialBatteryPercent: Int?
+    private var lowestBatteryPercent: Int?
+    private var worstThermalState: ProcessInfo.ThermalState = .nominal
 
     private let scrollView = UIScrollView()
     private let rootStack = UIStackView()
@@ -286,13 +290,35 @@ final class DiagnosticsViewController: UIViewController {
             "loading: \(loading.isBusy ? "busy" : "idle") · refreshing \(loading.refreshingIntegrationIDs.count) · executing \(loading.executingDeviceIDs.count)"
         ]
         if let memory = residentMemoryBytes() {
-            lines.append("memory \(String(format: "%.1f", Double(memory) / 1_048_576)) MB resident")
+            peakMemoryBytes = max(peakMemoryBytes, memory)
+            lines.append("memory \(String(format: "%.1f", Double(memory) / 1_048_576)) MB resident · peak \(String(format: "%.1f", Double(peakMemoryBytes) / 1_048_576)) MB")
         }
+        let thermalState = ProcessInfo.processInfo.thermalState
+        if thermalRank(thermalState) > thermalRank(worstThermalState) {
+            worstThermalState = thermalState
+        }
+        var batteryThermalLine: String
         if UIDevice.current.batteryLevel >= 0 {
-            lines.append("battery \(Int(UIDevice.current.batteryLevel * 100))% · thermal \(thermalStateDescription())")
+            let batteryPercent = Int(UIDevice.current.batteryLevel * 100)
+            if initialBatteryPercent == nil {
+                initialBatteryPercent = batteryPercent
+            }
+            lowestBatteryPercent = min(lowestBatteryPercent ?? batteryPercent, batteryPercent)
+            batteryThermalLine = "battery \(batteryPercent)%"
+            if let initialBatteryPercent {
+                batteryThermalLine += " · start \(initialBatteryPercent)%"
+            }
+            if let lowestBatteryPercent {
+                batteryThermalLine += " · lowest \(lowestBatteryPercent)%"
+            }
+            batteryThermalLine += " · thermal \(thermalStateDescription(thermalState))"
         } else {
-            lines.append("thermal \(thermalStateDescription())")
+            batteryThermalLine = "thermal \(thermalStateDescription(thermalState))"
         }
+        if worstThermalState != thermalState {
+            batteryThermalLine += " · worst \(thermalStateDescription(worstThermalState))"
+        }
+        lines.append(batteryThermalLine)
         statusLabel.text = lines.joined(separator: "\n")
     }
 
@@ -694,13 +720,23 @@ final class DiagnosticsViewController: UIViewController {
         }
     }
 
-    private func thermalStateDescription() -> String {
-        switch ProcessInfo.processInfo.thermalState {
+    private func thermalStateDescription(_ state: ProcessInfo.ThermalState) -> String {
+        switch state {
         case .nominal: return "nominal"
         case .fair: return "fair"
         case .serious: return "serious"
         case .critical: return "critical"
         @unknown default: return "unknown"
+        }
+    }
+
+    private func thermalRank(_ state: ProcessInfo.ThermalState) -> Int {
+        switch state {
+        case .nominal: return 0
+        case .fair: return 1
+        case .serious: return 2
+        case .critical: return 3
+        @unknown default: return -1
         }
     }
 
