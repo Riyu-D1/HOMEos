@@ -459,6 +459,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             storedSession = try await loadSession()
         }
         guard let session = storedSession else {
+            suspendPollingForReauthentication()
             publishHealth(AdapterHealth(state: .needsAuthentication, message: "Ring username/password or refresh token is required"))
             throw HomeCoreError.notConfigured("Ring credentials are missing")
         }
@@ -494,6 +495,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 sessionCreated = false
                 sessionCreatedAt = nil
             } catch RingError.reauthenticationRequired {
+                suspendPollingForReauthentication()
                 publishHealth(AdapterHealth(state: .needsAuthentication, message: RingError.reauthenticationRequired.description))
                 throw RingError.reauthenticationRequired
             }
@@ -541,6 +543,9 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         } catch {
             let retryDelay = scheduleNextPollRetry(after: retryDelay(for: [error]))
             let state: AdapterHealthState = isAuthenticationFailure(error) ? .needsAuthentication : .offline
+            if state == .needsAuthentication {
+                suspendPollingForReauthentication()
+            }
             publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? nextPollNotBefore : nil))
             return retryDelay
         }
@@ -559,6 +564,9 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         let retryDelay = scheduleNextPollRetry(after: retryDelay(for: outcome.failures))
         let authenticationFailure = outcome.failures.contains(where: isAuthenticationFailure)
         let state: AdapterHealthState = authenticationFailure ? .needsAuthentication : .degraded
+        if authenticationFailure {
+            suspendPollingForReauthentication()
+        }
         let scope = outcome.failures.count == outcome.eligibleCount ? "Ring event history is unavailable" : "Some Ring event history failed"
         publishHealth(AdapterHealth(
             state: state,
@@ -594,11 +602,12 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         ))
     }
 
+    private func suspendPollingForReauthentication() {
+        pollingTask?.cancel()
+        pollingTask = nil
+    }
+
     private func publishHealth(_ health: AdapterHealth) {
-        if health.state == .needsAuthentication {
-            pollingTask?.cancel()
-            pollingTask = nil
-        }
         healthBroadcaster.publish(health)
     }
 

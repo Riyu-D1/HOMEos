@@ -204,6 +204,28 @@ struct RingAdapterTests {
         await adapter.stop()
     }
 
+    @Test func cancelledReplacementVerificationDoesNotSuspendWorkingRingPolling() async throws {
+        let cloud = RingFixtureCloud(require2FA: true)
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        try await adapter.start()
+        #expect(await adapter.isPollingActive)
+
+        let continuation = try await adapter.beginAuthentication(.usernamePassword(username: "fixture@example.invalid", password: "replacement-password"))
+        guard case .needsOneTimeCode = continuation else {
+            Issue.record("Expected Ring verification continuation, got \(continuation)")
+            return
+        }
+        await adapter.cancelAuthentication()
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        #expect(await adapter.isPollingActive)
+        await adapter.stop()
+    }
+
     @Test func startupAuthenticationFailureDoesNotStartRingPolling() async throws {
         let cloud = RingFixtureCloud()
         await cloud.setUnauthorizedEventHistory(true)
