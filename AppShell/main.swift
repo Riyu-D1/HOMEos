@@ -147,6 +147,7 @@ final class DiagnosticsViewController: UIViewController {
                 let smokeMessage = try await runSecuritySmokeChecks()
                 appendEventLine("startup \(smokeMessage)")
                 if CommandLine.arguments.contains("--self-test-and-exit") {
+                    writeSelfTestResult("HOMEOS_SIMULATOR_TEST: PASS")
                     print("HOMEOS_SIMULATOR_TEST: PASS")
                     fflush(stdout)
                     exit(0)
@@ -154,7 +155,9 @@ final class DiagnosticsViewController: UIViewController {
                 await refreshSnapshot()
             } catch {
                 if CommandLine.arguments.contains("--self-test-and-exit") {
-                    print("HOMEOS_SIMULATOR_TEST: FAIL \(String(reflecting: error))")
+                    let result = "HOMEOS_SIMULATOR_TEST: FAIL \(String(reflecting: error))"
+                    writeSelfTestResult(result)
+                    print(result)
                     fflush(stdout)
                     exit(1)
                 }
@@ -162,6 +165,11 @@ final class DiagnosticsViewController: UIViewController {
                 appendEventLine("startup failed: \(error.localizedDescription)")
             }
         }
+    }
+
+    private func writeSelfTestResult(_ result: String) {
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        try? result.write(to: documents.appendingPathComponent("self-test-result.txt"), atomically: true, encoding: .utf8)
     }
 
     private func runSecuritySmokeChecks() async throws -> String {

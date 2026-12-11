@@ -97,9 +97,15 @@ xcrun simctl bootstatus "$DEVICE_UDID" -b >/dev/null
 xcrun simctl uninstall "$DEVICE_UDID" com.riyud1.homeos >/dev/null 2>&1 || true
 xcrun simctl install "$DEVICE_UDID" "$APP_ROOT"
 
+DATA_CONTAINER="$(xcrun simctl get_app_container "$DEVICE_UDID" com.riyud1.homeos data 2>/dev/null || true)"
+RESULT_FILE=""
+if [[ -n "$DATA_CONTAINER" ]]; then
+    RESULT_FILE="$DATA_CONTAINER/Documents/self-test-result.txt"
+    rm -f "$RESULT_FILE"
+fi
+
 set +e
 xcrun simctl launch \
-    --console \
     --terminate-running-process \
     "$DEVICE_UDID" \
     com.riyud1.homeos \
@@ -116,7 +122,30 @@ if [[ $LAUNCH_STATUS -ne 0 ]]; then
     echo "error: simulator app did not launch" >&2
     exit 1
 fi
-if ! grep -q 'HOMEOS_SIMULATOR_TEST: PASS' "$OUT_FILE"; then
+if [[ -z "$RESULT_FILE" ]]; then
+    echo "error: simulator application data container is unavailable" >&2
+    exit 1
+fi
+
+RESULT_SEEN=false
+for _ in $(seq 1 90); do
+    if [[ -f "$RESULT_FILE" ]] && grep -Eq 'HOMEOS_SIMULATOR_TEST: (PASS|FAIL)' "$RESULT_FILE"; then
+        RESULT_SEEN=true
+        break
+    fi
+    sleep 0.5
+done
+
+if [[ -f "$RESULT_FILE" ]]; then
+    cat "$RESULT_FILE"
+    printf '\n'
+fi
+xcrun simctl terminate "$DEVICE_UDID" com.riyud1.homeos >/dev/null 2>&1 || true
+if [[ "$RESULT_SEEN" == false ]]; then
+    echo "error: simulator HomeCore/Keychain/Security smoke test timed out" >&2
+    exit 1
+fi
+if ! grep -q 'HOMEOS_SIMULATOR_TEST: PASS' "$RESULT_FILE"; then
     echo "error: simulator HomeCore/Keychain/Security smoke test did not pass" >&2
     exit 1
 fi
