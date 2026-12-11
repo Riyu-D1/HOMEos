@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- TrollStore uses TROLLTROLL as the fake team prefix when preserving/re-signing entitlements. -->
+<dict>
+    <key>application-identifier</key>
+    <string>TROLLTROLL.com.riyud1.homeos</string>
+    <key>com.apple.developer.team-identifier</key>
+    <string>TROLLTROLL</string>
+    <key>com.apple.developer.networking.multicast</key>
+    <true/>
+    <key>keychain-access-groups</key>
+    <array>
+        <string>TROLLTROLL.com.riyud1.homeos</string>
+    </array>
+</dict>
+</plist>
