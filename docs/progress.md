@@ -37,7 +37,7 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | Area | Status | Evidence |
 |---|---|---|
 | HomeCore foundation | macOS `swift build` passes | domain model, adapter protocol, persistence, credential-store abstraction, event bus, `HomeController` facade |
-| Complete HomeCore test suite | **92 tests in 16 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac after the frontend-contract milestone |
+| Complete HomeCore test suite | **94 tests in 17 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac after the frontend-contract milestone |
 | Tapo KLAP v1/v2 crypto | fixture/reference-vector tested | exact upstream-derived vectors for auth hashes, handshake digests, AES-CBC payloads, sequence/signature validation |
 | Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough |
 | Tapo UDP discovery framing | reference-vector tested | XOR algorithm, CRC32, modern discovery header/CRC framing, RSA OAEP-SHA1 round trip |
@@ -62,6 +62,9 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | Frontend integration lifecycle facade | unit tested with in-memory persistence/fake adapters | canonical integration factory, configure/restore/lookup, persistent production database path, adapter-health persistence |
 | Lossy rediscovery safety | unit tested | `.devicesChanged` refreshes preserve missing cached/persisted devices and room assignments while marking them stale/unreachable |
 | Frontend contract/licensing documentation | documentation complete, not runtime evidence | `docs/frontend-contract.md` and `docs/licenses.md` now exist and describe implemented APIs/gaps/provenance |
+| Unsigned TrollStore IPA script | built and structurally validated locally | `scripts/build-unsigned-ipa.sh` produced `build/unsigned-ipa/HOMEos-unsigned.ipa`; arm64 executable reports minimum iOS 15.0; ad-hoc signature embeds TrollStore keychain entitlements |
+| iOS simulator smoke test | passed on an available modern iPad simulator | `scripts/test-ios-simulator.sh` installed/launched the smoke shell and observed `HOMEOS_SIMULATOR_TEST: PASS` for HomeCore startup, Keychain CRUD and Security RSA key generation |
+| Keychain/Security unit tests | pass on macOS | two focused Swift Testing tests cover Keychain CRUD/update/delete and Security RSA key generation |
 | Foreground resume | unit tested | adapters are restarted before refresh after backgrounding |
 
 ## Implemented but not yet proven against real devices or live accounts

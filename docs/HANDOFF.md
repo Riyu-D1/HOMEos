@@ -149,7 +149,21 @@ Implemented the missing facade lifecycle needed by the future SwiftUI phase:
 - `docs/frontend-contract.md` defines startup, lifecycle, onboarding/authentication, snapshots, events, commands, capability/state interpretation, adapter health, Ring media helpers, security rules and unimplemented gaps;
 - `docs/licenses.md` records direct dependency licences, reference-only upstream licences and fixture provenance.
 
-Facade behaviour is unit-tested with in-memory persistence/fake adapters. No UI work has been started.
+Facade behaviour is unit-tested with in-memory persistence/fake adapters. No product UI work has been started.
+
+### Unsigned IPA and simulator smoke milestone
+
+Implemented a minimal native `AppShell/` packaging smoke container. It is deliberately not the product UI: it starts `HomeController`, performs a Keychain round trip, performs Security.framework RSA key generation, and reports the result on one diagnostic label/stdout line.
+
+Implemented scripts:
+
+- `scripts/build-unsigned-ipa.sh` builds HomeCore/HomeCoreCLI for generic iOS, links the arm64 iOS 15 smoke-shell executable without an Apple signing identity, embeds minimal TrollStore keychain and multicast entitlementss, ad-hoc/fake signs the bundle with `codesign --sign -`, validates the Mach-O/deployment target/plist/ZIP members, and writes `build/unsigned-ipa/HOMEos-unsigned.ipa`.
+- `scripts/test-ios-simulator.sh` builds a simulator variant, embeds a simulator-only application-identifier entitlement section, installs it on an available iPad simulator, launches it with `--self-test-and-exit`, and requires `HOMEOS_SIMULATOR_TEST: PASS`.
+- `.github/workflows/ci.yml` now runs the IPA build and simulator smoke test after `swift build`/`swift test`.
+
+“Unsigned IPA” means no Apple signing identity/provisioning profile, not a completely signatureless binary. This matches the documented TrollStore requirement to preserve keychain entitlements; TrollStore may re-sign the app during installation.
+
+Verified locally on the cloud Mac: the IPA script completed and produced `build/unsigned-ipa/HOMEos-unsigned.ipa` (about 2.3 MB compressed), and the simulator smoke script printed `HOMEOS_SIMULATOR_TEST: PASS` on an available modern iPad simulator. No iPadOS 15 simulator runtime exists in the cloud image, and no physical iPad mini 4/TrollStore installation has been performed. Local-network permission, multicast/broadcast behaviour, Keychain entitlements and memory use still require physical-device validation.
 
 ## 3. In-progress work and next concrete steps
 
@@ -183,10 +197,9 @@ Relevant file:
 
 Next concrete steps:
 
-1. Inspect the first GitHub Actions run after the handoff push/PR.
-2. If scheme resolution fails, inspect the `Resolve SwiftPM package scheme` step output and correct the scheme selection.
-3. Confirm `swift build`, `swift test` and the generic iOS destination build all pass on the macOS runner.
-4. If the iOS destination build surfaces iOS-only compile errors, fix those before starting Ring/AI features.
+1. Make the repository public or otherwise restore GitHub Actions runner availability.
+2. Confirm `swift build`, `swift test`, `scripts/build-unsigned-ipa.sh` and `scripts/test-ios-simulator.sh` pass on the macOS runner.
+3. If the runner's older Xcode/simulator image exposes compatibility problems, pin an appropriate newer macOS/Xcode runner image rather than weakening the iOS 15 deployment target.
 
 ### 3.3 Tapo live-device validation
 
@@ -204,8 +217,7 @@ Next concrete steps:
 
 ## 4. Work not started, in the original plan order
 
-1. **Unsigned TrollStore IPA build script and iOS app validation** — not started. There is no app target and no IPA script yet.
-2. **Final definition-of-done audit** — not complete because the IPA item is absent and no real devices have been tested.
+1. **Final definition-of-done audit** — not complete because CI is not green and no real devices/TrollStore installation have been tested.
 
 The older research plan's optional Ring/Home Assistant bridge work is **not** a next step under the user's current hard constraint: no server or bridge of any kind is to be built.
 
@@ -216,7 +228,7 @@ The older research plan's optional Ring/Home Assistant bridge work is **not** a 
 - Local plain `swift test` fails before running tests with `no such module 'Testing'` because of the machine's Command Line Tools/Xcode licence state. Use `./scripts/test-local.sh` locally.
 - Local iOS `xcodebuild` exits 69 until the user accepts the Xcode licence with `sudo xcodebuild -license`.
 - The user's Mac had severe disk pressure earlier. Space is sufficient at handoff time, but avoid clean builds and large unnecessary artifacts.
-- The exact GitHub-hosted SwiftPM scheme name for the iOS build is not locally proven; the workflow contains dynamic scheme resolution but its steps have not started because macOS runner startup is blocked by GitHub account billing/spending-limit state.
+- GitHub Actions macOS jobs fail before useful logs are available. The most consistent evidence remains private-repository Actions billing/spending-limit state; exact failure logs cannot be retrieved through the available tooling.
 
 ### Platform/portability
 
@@ -288,12 +300,11 @@ swift test
 # Show CLI usage. Login/list/control commands are implemented for Tapo, Hive and Ring.
 swift run homecore-cli help
 
-# Intended iOS package build check, currently blocked by the unaccepted Xcode licence.
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
-  /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild \
-  -scheme HOMEos-Package \
-  -destination 'generic/platform=iOS' \
-  build CODE_SIGNING_ALLOWED=NO
+# Build the unsigned TrollStore IPA smoke package.
+./scripts/build-unsigned-ipa.sh
+
+# Run the iOS-simulator HomeCore/Keychain/Security smoke test.
+./scripts/test-ios-simulator.sh
 ```
 
 If the user has accepted the licence and selected Xcode, plain `swift test` may work without `scripts/test-local.sh`.
