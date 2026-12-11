@@ -175,6 +175,11 @@ struct HiveAdapterTests {
         })
     }
 
+
+    private func isoDate(_ string: String) -> Date {
+        ISO8601DateFormatter().date(from: string)!
+    }
+
     private func heatingSchedule(targetCelsius: Double, starts: [Int] = [300, 960]) throws -> HiveWeeklySchedule {
         let slots = starts.map { HiveScheduleSlot(startMinute: $0, value: .heating(targetCelsius: targetCelsius)) }
         return try HiveWeeklySchedule(
@@ -193,6 +198,47 @@ struct HiveAdapterTests {
         )
     }
 
+
+
+    @Test func scheduleNowNextLaterUsesLocalWeekSlotsAndExactBoundaries() throws {
+        let schedule = try heatingSchedule(targetCelsius: 20)
+
+        let midday = try #require(schedule.nowNextLater(at: isoDate("2025-01-06T12:00:00Z")))
+        #expect(midday.now.day == .monday)
+        #expect(midday.now.slot.startMinute == 300)
+        #expect(midday.now.startsAt == isoDate("2025-01-06T05:00:00Z"))
+        #expect(midday.now.endsAt == isoDate("2025-01-06T16:00:00Z"))
+        #expect(midday.next.day == .monday)
+        #expect(midday.next.slot.startMinute == 960)
+        #expect(midday.next.endsAt == isoDate("2025-01-07T05:00:00Z"))
+        #expect(midday.later.day == .tuesday)
+        #expect(midday.later.startsAt == isoDate("2025-01-07T05:00:00Z"))
+        #expect(midday.later.endsAt == isoDate("2025-01-07T16:00:00Z"))
+
+        let boundary = try #require(schedule.nowNextLater(at: isoDate("2025-01-06T16:00:00Z")))
+        #expect(boundary.now.slot.startMinute == 960)
+        #expect(boundary.now.startsAt == isoDate("2025-01-06T16:00:00Z"))
+        #expect(boundary.next.day == .tuesday)
+        #expect(boundary.next.startsAt == isoDate("2025-01-07T05:00:00Z"))
+    }
+
+    @Test func scheduleNowNextLaterWrapsAcrossMidnightAndWeeks() throws {
+        let schedule = try heatingSchedule(targetCelsius: 20)
+
+        let earlyMonday = try #require(schedule.nowNextLater(at: isoDate("2025-01-06T04:00:00Z")))
+        #expect(earlyMonday.now.day == .sunday)
+        #expect(earlyMonday.now.slot.startMinute == 960)
+        #expect(earlyMonday.now.startsAt == isoDate("2025-01-05T16:00:00Z"))
+        #expect(earlyMonday.now.endsAt == isoDate("2025-01-06T05:00:00Z"))
+        #expect(earlyMonday.next.day == .monday)
+        #expect(earlyMonday.next.startsAt == isoDate("2025-01-06T05:00:00Z"))
+
+        let earlySunday = try #require(schedule.nowNextLater(at: isoDate("2025-01-12T04:00:00Z")))
+        #expect(earlySunday.now.day == .saturday)
+        #expect(earlySunday.now.startsAt == isoDate("2025-01-11T16:00:00Z"))
+        #expect(earlySunday.next.day == .sunday)
+        #expect(earlySunday.next.startsAt == isoDate("2025-01-12T05:00:00Z"))
+    }
 
     @Test func heatingScheduleReadsCanonicalCelsiusAndAccountTimezone() async throws {
         let server = try HiveFixtureCloud()

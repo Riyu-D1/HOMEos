@@ -443,7 +443,17 @@ Important semantics:
 - The adapter sends the nested weekly JSON Hive expects, performs an immediate forced whole-home refresh, and compares the stored normalized week exactly. If Hive accepts the write but does not store it, the call throws instead of claiming success.
 - Require explicit user confirmation before replacing either schedule. These are sensitive household-behaviour changes even though they are outside the generic sensitive-command model.
 - Empty/missing upstream schedule objects are reported as unsupported/malformed rather than inventing a week.
-- A pyhive-style now/next/later derivation is not implemented yet; the frontend currently receives the full week and must not show a derived active-slot presentation as backend-verified.
+- A pyhive-style now/next/later derivation is available as pure backend model logic:
+
+```swift
+if let progression = heating.nowNextLater() {
+    progression.now    // active slot, including exact start-minute boundaries
+    progression.next   // next future slot
+    progression.later  // the slot after next
+}
+```
+
+  Each `HiveScheduleOccurrence` contains the weekday, original slot, absolute `startsAt` and `endsAt`. The week is interpreted in `timeZoneIdentifier` (falling back to the device timezone only if that identifier is invalid); `Date` values remain absolute instants for UI formatting. A slot starting exactly at the current minute is already `now`. `nowNextLater(at:)` returns `nil` only if calendar construction fails for an otherwise validated week; treat nil as unavailable rather than inventing a slot. DST/clock-change behaviour follows `Calendar` in the account timezone and needs real-device validation. The derivation is pure schedule arithmetic: it does not imply the product is currently in schedule mode, so the UI must still inspect the thermostat/hot-water mode before presenting it as active behaviour.
 
 For file interchange and `homecore-cli schedule hive ... --set-file`, use the JSON emitted by `homecore-cli schedule hive ... --json`. It is the `Codable` form of `HiveWeeklySchedule`; slot values use keys such as:
 

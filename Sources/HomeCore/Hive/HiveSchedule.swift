@@ -37,6 +37,32 @@ public struct HiveScheduleSlot: Hashable, Codable, Sendable {
     }
 }
 
+public struct HiveScheduleOccurrence: Hashable, Codable, Sendable {
+    public var day: HiveScheduleDay
+    public var slot: HiveScheduleSlot
+    public var startsAt: Date
+    public var endsAt: Date
+
+    public init(day: HiveScheduleDay, slot: HiveScheduleSlot, startsAt: Date, endsAt: Date) {
+        self.day = day
+        self.slot = slot
+        self.startsAt = startsAt
+        self.endsAt = endsAt
+    }
+}
+
+public struct HiveScheduleNowNextLater: Hashable, Codable, Sendable {
+    public var now: HiveScheduleOccurrence
+    public var next: HiveScheduleOccurrence
+    public var later: HiveScheduleOccurrence
+
+    public init(now: HiveScheduleOccurrence, next: HiveScheduleOccurrence, later: HiveScheduleOccurrence) {
+        self.now = now
+        self.next = next
+        self.later = later
+    }
+}
+
 public enum HiveScheduleValidationError: Error, Equatable, Sendable, CustomStringConvertible {
     case missingDay(HiveScheduleDay)
     case emptyDay(HiveScheduleDay)
@@ -121,6 +147,48 @@ public struct HiveWeeklySchedule: Hashable, Codable, Sendable {
         try container.encode(friday, forKey: .friday)
         try container.encode(saturday, forKey: .saturday)
         try container.encode(sunday, forKey: .sunday)
+    }
+
+    public func nowNextLater(at date: Date = Date()) -> HiveScheduleNowNextLater? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: timeZoneIdentifier) ?? .current
+        let orderedDays = HiveScheduleDay.allCases
+        let todayIndex = (calendar.component(.weekday, from: date) + 5) % 7
+        let startOfToday = calendar.startOfDay(for: date)
+        var futureSlots: [(day: HiveScheduleDay, slot: HiveScheduleSlot, startsAt: Date)] = []
+
+        for dayOffset in 0..<7 {
+            let day = orderedDays[(todayIndex + dayOffset) % 7]
+            guard let slots = days[day],
+                  let dayStart = calendar.date(byAdding: .day, value: dayOffset, to: startOfToday) else { continue }
+            for slot in slots {
+                var components = calendar.dateComponents([.year, .month, .day], from: dayStart)
+                components.hour = slot.startMinute / 60
+                components.minute = slot.startMinute % 60
+                components.second = 0
+                guard var startsAt = calendar.date(from: components) else { continue }
+                if startsAt <= date {
+                    guard let nextWeek = calendar.date(byAdding: .day, value: 7, to: startsAt) else { continue }
+                    startsAt = nextWeek
+                }
+                futureSlots.append((day, slot, startsAt))
+            }
+        }
+
+        let sorted = futureSlots.sorted { $0.startsAt < $1.startsAt }
+        guard sorted.count >= 3,
+              let latestFuture = sorted.last,
+              let nowStart = calendar.date(byAdding: .day, value: -7, to: latestFuture.startsAt) else {
+            return nil
+        }
+        let next = sorted[0]
+        let later = sorted[1]
+        let laterEnd = sorted[2]
+        return HiveScheduleNowNextLater(
+            now: HiveScheduleOccurrence(day: latestFuture.day, slot: latestFuture.slot, startsAt: nowStart, endsAt: next.startsAt),
+            next: HiveScheduleOccurrence(day: next.day, slot: next.slot, startsAt: next.startsAt, endsAt: later.startsAt),
+            later: HiveScheduleOccurrence(day: later.day, slot: later.slot, startsAt: later.startsAt, endsAt: laterEnd.startsAt)
+        )
     }
 
     public func validated() throws -> HiveWeeklySchedule {
