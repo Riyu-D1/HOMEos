@@ -105,16 +105,28 @@ actor HiveFixtureCloud {
         nodesResponse["products"]?.arrayValue?.first { $0["id"]?.stringValue == productID }?["state"]?[key]
     }
 
+    func productProps(productID: String, key: String) -> JSONValue? {
+        nodesResponse["products"]?.arrayValue?.first { $0["id"]?.stringValue == productID }?["props"]?[key]
+    }
+
     private func setProductState(productID: String, key: String, value: JSONValue) {
         guard var root = nodesResponse.objectValue,
               var products = root["products"]?.arrayValue,
               let index = products.firstIndex(where: { $0["id"]?.stringValue == productID }),
-              var product = products[index].objectValue,
-              var state = product["state"]?.objectValue else {
+              var product = products[index].objectValue else {
             return
         }
-        state[key] = value
-        product["state"] = .object(state)
+        if key == "autoBoost" {
+            guard var props = product["props"]?.objectValue else { return }
+            var autoBoost = props["autoBoost"]?.objectValue ?? [:]
+            autoBoost["active"] = .bool(value.stringValue == "ENABLED")
+            props["autoBoost"] = .object(autoBoost)
+            product["props"] = .object(props)
+        } else {
+            guard var state = product["state"]?.objectValue else { return }
+            state[key] = value
+            product["state"] = .object(state)
+        }
         products[index] = .object(product)
         root["products"] = .array(products)
         nodesResponse = .object(root)
@@ -661,6 +673,35 @@ struct HiveAdapterTests {
         let stopBody = try JSONValue.decode(data: try #require(posts[3].body))
         #expect(stopBody.objectValue == ["mode": .string("SCHEDULE")])
         #expect(await server.writeCount == 4)
+        await adapter.stop()
+    }
+
+    @Test func heatOnDemandCommandsUseAutoBoostWireFieldAndVerifiedState() async throws {
+        let server = try HiveFixtureCloud()
+        let (adapter, client, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+        #expect(heating.supports(.heatOnDemand))
+        #expect(heating.state[.heatOnDemandEnabled]?.boolValue == false)
+
+        let enableResult = try await adapter.execute(.setHeatOnDemand(true), on: heating.id)
+        #expect(enableResult.status == .completed)
+        #expect(enableResult.refreshPerformed)
+        let enabledAutoBoost = try #require(await server.productProps(productID: "heating-synthetic-1", key: "autoBoost"))
+        #expect(enabledAutoBoost["active"]?.boolValue == true)
+
+        _ = try await adapter.execute(.setHeatOnDemand(false), on: heating.id)
+        let disabledAutoBoost = try #require(await server.productProps(productID: "heating-synthetic-1", key: "autoBoost"))
+        #expect(disabledAutoBoost["active"]?.boolValue == false)
+
+        let posts = await client.requests().filter { $0.method == .post && $0.url.path == "/1.0/nodes/heating/heating-synthetic-1" }
+        #expect(posts.count == 2)
+        let enableBody = try JSONValue.decode(data: try #require(posts[0].body))
+        #expect(enableBody.objectValue == ["autoBoost": .string("ENABLED")])
+        let disableBody = try JSONValue.decode(data: try #require(posts[1].body))
+        #expect(disableBody.objectValue == ["autoBoost": .string("DISABLED")])
+        #expect(await server.writeCount == 2)
         await adapter.stop()
     }
 

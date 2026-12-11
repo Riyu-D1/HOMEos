@@ -19,6 +19,7 @@ enum AIProviderSupport {
     {"type":"setThermostatMode","mode":"schedule|manual|off"}
     {"type":"startHeatingBoost","minutes":30,"targetCelsius":22.0}
     {"type":"stopHeatingBoost"}
+    {"type":"setHeatOnDemand","value":true}
     {"type":"setHotWaterMode","mode":"schedule|manual|off"}
     {"type":"startHotWaterBoost","minutes":30}
     {"type":"stopHotWaterBoost"}

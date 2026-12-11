@@ -158,7 +158,7 @@ The backend implementation therefore reaches the requested code/test/package mil
 - **No real user-owned Tapo, Hive or Ring device/account has been validated yet.** Hive and Ring cloud negative-login paths have been probed once with deliberately invalid example credentials, but every successful adapter/device result above is still fixture/scripted-reference validation only. The CLI has not yet been used with a valid live account/device.
 - Hive live SSO scraping, Cognito SRP, SMS delivery, remembered-device registration, token rotation and Beekeeper acceptance may differ from the scripted responses.
 - Hive account temperature-unit behaviour needs live evidence. The implementation follows HA/pyhive semantics (raw values are labelled with the account unit), but the pinned fixture account is Celsius and current pyhive documentation often describes heating values simply as Celsius.
-- Hive TRV writes, grouped heating products, boost restoration of `props.previous`, plug power-consumption freshness and light colour-mode edge cases need live-account validation.
+- Hive TRV writes, grouped heating products, boost restoration of `props.previous`, Heat on Demand writes, plug power-consumption freshness and light colour-mode edge cases need live-account validation.
 - Hive cloud rate limits are unknown. The 120-second default follows effective pinned HA/pyhive behaviour rather than an official published limit.
 - Hive SRP tests take several seconds each in an unoptimised debug test build on the user's Intel Mac because modular exponentiation uses pure-Swift BigInt. This is not necessarily representative of an optimised iPad build, but real A8 performance still needs measurement.
 - Tapo UDP broadcast/unicast discovery on a real LAN. The implementation uses BSD UDP sockets for upstream-compatible unconnected datagram semantics; iOS local-network permission, router isolation and broadcast behaviour still need iPad validation.
@@ -174,7 +174,6 @@ The backend implementation therefore reaches the requested code/test/package mil
 ### Hive
 
 - Heating/hot-water schedules as a generic canonical capability. Adapter-specific whole-week read/replace and pyhive-style now/next/later derivation are implemented and fixture-tested, but still need real-device verification before they are treated as proven.
-- Heat on Demand (`autoBoost`) control.
 - Sense smoke/CO/glass-break/dog-bark detection. These need accurate safety-sensor capability types; they must not be misrepresented as generic motion events.
 - Siren/alarm control panel and standalone hub diagnostic devices. Security semantics need deliberate modelling and confirmations.
 - Hive actions/automations. pyhive contains action switch code, but the pinned discovery condition does not actually create those entities in the pinned HA path.

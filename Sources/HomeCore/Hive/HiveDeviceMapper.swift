@@ -56,6 +56,12 @@ enum HiveDeviceMapper {
             if hasCapability(props, "BOOST") {
                 capabilities.append(.heatingBoost(HeatingBoostCapability(minimumCelsius: minimum, maximumCelsius: maximum)))
             }
+            if type == "heating", let autoBoost = props["autoBoost"]?.objectValue {
+                capabilities.append(.heatOnDemand(HeatOnDemandCapability()))
+                if let active = autoBoost["active"]?.boolValue {
+                    values[.heatOnDemandEnabled] = .bool(active)
+                }
+            }
             if let current = props["temperature"]?.doubleValue {
                 values[.temperatureCelsius] = .double(roundTemperature(temperatureToCelsius(current, unit: temperatureUnit)))
             }

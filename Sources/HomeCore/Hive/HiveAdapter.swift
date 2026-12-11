@@ -630,6 +630,11 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 return ["mode": mode, "target": trimmedNumber(target)]
             }
             return ["mode": mode]
+        case .setHeatOnDemand(let enabled):
+            guard context.productType == "heating", context.product["props"]?["autoBoost"]?.objectValue != nil else {
+                throw CommandValidationError.unsupportedCapability(.heatOnDemand)
+            }
+            return ["autoBoost": enabled ? "ENABLED" : "DISABLED"]
         case .setHotWaterMode(let mode):
             return ["mode": hiveHotWaterMode(mode)]
         case .startHotWaterBoost(let minutes):

@@ -12,12 +12,14 @@ struct HiveDeviceMapperTests {
         let heating = try #require(byNativeID["heating-synthetic-1"])
         #expect(heating.supports(.thermostat))
         #expect(heating.supports(.heatingBoost))
+        #expect(heating.supports(.heatOnDemand))
         #expect(heating.supports(.battery))
         #expect(heating.state[.temperatureCelsius]?.doubleValue == 20.3)
         #expect(heating.state[.targetTemperatureCelsius]?.doubleValue == 22)
         #expect(heating.state[.thermostatMode]?.stringValue == ThermostatMode.manual.rawValue)
         #expect(heating.state[.heatingAction]?.stringValue == HeatingAction.heating.rawValue)
         #expect(heating.state[.boostRemainingMinutes]?.intValue == 8)
+        #expect(heating.state[.heatOnDemandEnabled]?.boolValue == false)
         #expect(heating.state[.batteryPercent]?.intValue == 85)
         #expect(heating.metadata["hive.deviceID"] == "thermostat-synthetic-1")
 
@@ -72,10 +74,13 @@ struct HiveDeviceMapperTests {
         #expect(heating.state[.temperatureCelsius]?.doubleValue == 20.3)
         #expect(heating.state[.targetTemperatureCelsius]?.doubleValue == 22)
         #expect(heating.state[.boostRemainingMinutes]?.intValue == 8)
+        #expect(heating.supports(.heatOnDemand))
+        #expect(heating.state[.heatOnDemandEnabled]?.boolValue == false)
         #expect(heating.metadata["hive.deviceID"] == "thermostat-0000-0000-0000-000000000001")
 
         let trv = try #require(mapped.first { $0.productType == "trvcontrol" }?.device)
         #expect(trv.state[.thermostatMode]?.stringValue == ThermostatMode.off.rawValue)
+        #expect(!trv.supports(.heatOnDemand))
         #expect(trv.metadata["hive.deviceID"] == "trv-0000-0000-0000-000000000001")
 
         let motion = try #require(mapped.first { $0.productType == "motionsensor" }?.device)
@@ -162,7 +167,7 @@ struct HiveDeviceMapperTests {
       "products": [
         {
           "id":"heating-synthetic-1","type":"heating","parent":"boiler-zone-1",
-          "props":{"online":true,"zone":"zone-synthetic-1","temperature":20.25,"working":true,"capabilities":["BOOST"],"previous":{"mode":"SCHEDULE","target":19.5},"model":"SLR1","version":"09000000"},
+          "props":{"online":true,"zone":"zone-synthetic-1","temperature":20.25,"working":true,"capabilities":["BOOST"],"previous":{"mode":"SCHEDULE","target":19.5},"autoBoost":{"active":false,"target":21,"duration":30,"trvs":["trv-synthetic-1"]},"model":"SLR1","version":"09000000"},
           "state":{"name":"Heating","mode":"BOOST","boost":8,"target":22,"frostProtection":7,"schedule":{}}
         },
         {

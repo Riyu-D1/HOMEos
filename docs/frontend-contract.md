@@ -278,6 +278,7 @@ Always drive available controls from `capabilities`, never from device name/mode
 | `.lightEffect` | `.setLightEffect(effectID:)`, `.clearLightEffect` | `.lightEffectID` |
 | `.thermostat` | `.setThermostatSetpoint(celsius:)`, `.setThermostatMode(_:)` | `.temperatureCelsius`, `.targetTemperatureCelsius`, `.thermostatMode`, `.heatingAction` |
 | `.heatingBoost` | `.startHeatingBoost(minutes:targetCelsius:)`, `.stopHeatingBoost` | `.boostRemainingMinutes` |
+| `.heatOnDemand` | `.setHeatOnDemand(Bool)` | `.heatOnDemandEnabled` |
 | `.hotWater` | `.setHotWaterMode(_:)`, `.startHotWaterBoost(minutes:)`, `.stopHotWaterBoost` | `.hotWaterMode`, `.boostRemainingMinutes` |
 | `.camera` | no generic stream/snapshot command yet | capability metadata only |
 | `.motionSensor` | read-only | `.motionDetected` |
@@ -306,6 +307,7 @@ Sensitive commands are:
 
 - thermostat setpoint/mode;
 - heating boost start/stop;
+- Heat on Demand enable/disable;
 - hot-water mode/boost start/stop;
 - siren on/off.
 
@@ -425,7 +427,7 @@ Health may include a redacted message, retry time and affected capabilities. Do 
 - Interactive Cognito login may require SMS 2FA and remembered-device registration.
 - Canonical internal temperature is Celsius. Fahrenheit account conversion occurs at the adapter boundary.
 - Current implementation covers mapped heating/TRV control, hot water, active plugs, supported lights, contact sensors and motion sensors.
-- Weekly heating/TRV and hot-water schedule read/replace is implemented through the adapter-specific helpers below. Heat on Demand, Sense safety events, alarm/siren panel semantics and Hive actions are not implemented.
+- Weekly heating/TRV and hot-water schedule read/replace is implemented through the adapter-specific helpers below. Heat on Demand is exposed as `.heatOnDemand` only on heating products that report `props.autoBoost`; writes send `autoBoost` as `ENABLED`/`DISABLED`, matching pyhive/Home Assistant. TRV `autoBoost` fields are inputs to that zone-level feature, not separate TRV controls. Sense safety events, alarm/siren panel semantics and Hive actions are not implemented.
 
 
 #### Hive weekly schedules
