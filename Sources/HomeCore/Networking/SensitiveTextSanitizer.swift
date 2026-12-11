@@ -25,6 +25,7 @@ enum SensitiveTextSanitizer {
             guard let keyRange = Range(match.range, in: value), keyRange.lowerBound >= cursor else { continue }
             guard let contentStart = assignmentContentStart(in: value, afterKeyAt: keyRange.upperBound), contentStart < value.endIndex else { continue }
 
+            let valueIsOpaque = isOpaqueSecretValueKey(value[keyRange])
             let contentEnd: String.Index
             let replacement: String
             if let quote = quoteScalarValue(value[contentStart]) {
@@ -52,8 +53,14 @@ enum SensitiveTextSanitizer {
                 var index = contentStart
                 while index < value.endIndex {
                     let character = value[index]
-                    if character == "\n" {
+                    if character == "\n" || (!valueIsOpaque && (character == "}" || character == "]")) {
                         break
+                    }
+                    if !valueIsOpaque, (character == "," || character == "&") {
+                        let afterDelimiter = value.index(after: index)
+                        if delimiterIntroducesField(in: value, after: afterDelimiter) {
+                            break
+                        }
                     }
                     if character.isWhitespace {
                         let nextNonWhitespace = skipWhitespace(in: value, from: index)
@@ -101,6 +108,30 @@ enum SensitiveTextSanitizer {
             index = value.index(after: index)
         }
         return index
+    }
+
+    private static func delimiterIntroducesField(in value: String, after start: String.Index) -> Bool {
+        var index = skipWhitespace(in: value, from: start)
+        guard index < value.endIndex else { return false }
+        if isQuote(value[index]) {
+            index = value.index(after: index)
+        }
+        let keyStart = index
+        while index < value.endIndex {
+            let character = value[index]
+            guard character.isLetter || character.isNumber || character == "_" || character == "-" else { break }
+            index = value.index(after: index)
+        }
+        guard index > keyStart else { return false }
+        if index < value.endIndex, isQuote(value[index]) {
+            index = value.index(after: index)
+        }
+        index = skipWhitespace(in: value, from: index)
+        return index < value.endIndex && (value[index] == ":" || value[index] == "=")
+    }
+
+    private static func isOpaqueSecretValueKey(_ key: Substring) -> Bool {
+        key.lowercased() == "cookie"
     }
 
     private static func structuredValueEnd(in value: String, from start: String.Index) -> String.Index {
