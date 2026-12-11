@@ -570,6 +570,6 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         if let username = credentials?.username, !username.isEmpty {
             message = message.replacingOccurrences(of: username, with: "<redacted>")
         }
-        return message
+        return SensitiveTextSanitizer.sanitize(message)
     }
 }

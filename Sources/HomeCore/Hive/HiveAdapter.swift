@@ -809,6 +809,6 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 message = message.replacingOccurrences(of: device.deviceGroupKey, with: "<redacted>")
             }
         }
-        return message
+        return SensitiveTextSanitizer.sanitize(message)
     }
 }

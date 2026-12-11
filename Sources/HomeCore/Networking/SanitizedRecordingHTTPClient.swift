@@ -182,14 +182,7 @@ enum HTTPCaptureSanitizer {
         if value.hasPrefix("http://") || value.hasPrefix("https://"), let url = URL(string: value) {
             return sanitizedURL(url)
         }
-        var output = value
-        output = replace(#"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#, in: output, with: "<redacted-email>")
-        output = replace(#"eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"#, in: output, with: "<redacted-token>")
-        output = replace(#"(?i)bearer\s+[A-Za-z0-9._~+/=-]+"#, in: output, with: "Bearer <redacted>")
-        if output.count >= 80, !output.contains(" "), !output.contains("\n") {
-            return "<redacted-long-token>"
-        }
-        return output
+        return SensitiveTextSanitizer.sanitize(value)
     }
 
     private static func sanitizeFormEncoded(_ body: String) -> String {

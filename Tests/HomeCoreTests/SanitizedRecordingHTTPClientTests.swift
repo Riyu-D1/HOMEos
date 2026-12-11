@@ -94,6 +94,25 @@ struct SanitizedRecordingHTTPClientTests {
         #expect(binary == "<binary 3 bytes omitted>")
     }
 
+    @Test func sensitiveTextSanitizerRedactsKeyValueSecretsAndBearerTokens() {
+        let input = #"Ring request failed: {"access_token":"raw-access-token","device_password":"device secret with spaces"} username=real.user@example.com hardware_id=hardware-secret authorization: Bearer raw-auth-token, cookie: session=raw-session; other=raw-cookie, Bearer raw-bearer-token"#
+        let sanitized = SensitiveTextSanitizer.sanitize(input)
+
+        #expect(!sanitized.contains("raw-access-token"))
+        #expect(!sanitized.contains("device secret with spaces"))
+        #expect(!sanitized.contains("secret with spaces"))
+        #expect(!sanitized.contains("real.user@example.com"))
+        #expect(!sanitized.contains("hardware-secret"))
+        #expect(!sanitized.contains("raw-bearer-token"))
+        #expect(!sanitized.contains("raw-auth-token"))
+        #expect(!sanitized.contains("raw-session"))
+        #expect(!sanitized.contains("raw-cookie"))
+        #expect(sanitized.contains(#""access_token":"<redacted>""#))
+        #expect(sanitized.contains(#""device_password":"<redacted>""#))
+        #expect(sanitized.contains("hardware_id=<redacted>"))
+        #expect(sanitized.contains("Bearer <redacted>"))
+    }
+
     @Test func recorderWritesSanitizedJSONLWithoutRawCredentials() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("homeos-capture-test-\(UUID().uuidString)", isDirectory: true)
         defer { try? FileManager.default.removeItem(at: directory) }

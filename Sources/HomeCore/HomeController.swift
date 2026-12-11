@@ -61,7 +61,7 @@ public actor HomeController {
                 let adapter = try IntegrationAdapterFactory.makeAdapter(for: integration, credentialStore: credentialStore)
                 await registerAdapter(adapter)
             } catch {
-                await publish(HomeEvent(kind: .diagnostic, integrationID: integration.id, summary: "Integration could not be restored", payload: ["error": .string(String(describing: error))]))
+                await publish(HomeEvent(kind: .diagnostic, integrationID: integration.id, summary: "Integration could not be restored", payload: ["error": .string(SensitiveTextSanitizer.sanitize(String(describing: error)))]))
             }
         }
         let cachedDevices = try await persistence.devices()
@@ -339,7 +339,7 @@ public actor HomeController {
             do {
                 try await signingOutAdapter.signOut()
             } catch {
-                await publish(HomeEvent(kind: .diagnostic, integrationID: id, summary: "Remote sign-out failed; local integration removal continued", payload: ["error": .string(String(describing: error))]))
+                await publish(HomeEvent(kind: .diagnostic, integrationID: id, summary: "Remote sign-out failed; local integration removal continued", payload: ["error": .string(SensitiveTextSanitizer.sanitize(String(describing: error)))]))
             }
         }
         let removedDevices = deviceCache.values.filter { $0.integrationID == id }
@@ -382,7 +382,7 @@ public actor HomeController {
             return result
         } catch {
             await setExecuting(deviceID, false)
-            await publish(HomeEvent(kind: .commandFailed, integrationID: device.integrationID, deviceID: deviceID, summary: "Command failed", payload: ["error": .string(String(describing: error))]))
+            await publish(HomeEvent(kind: .commandFailed, integrationID: device.integrationID, deviceID: deviceID, summary: "Command failed", payload: ["error": .string(SensitiveTextSanitizer.sanitize(String(describing: error)))]))
             throw error
         }
     }
@@ -403,7 +403,7 @@ public actor HomeController {
         do {
             try await adapter.refreshAll()
         } catch {
-            await publish(HomeEvent(kind: .diagnostic, integrationID: adapter.integrationID, summary: "Refresh failed", payload: ["error": .string(String(describing: error))]))
+            await publish(HomeEvent(kind: .diagnostic, integrationID: adapter.integrationID, summary: "Refresh failed", payload: ["error": .string(SensitiveTextSanitizer.sanitize(String(describing: error)))]))
         }
         await setRefreshing(adapter.integrationID, false)
     }
