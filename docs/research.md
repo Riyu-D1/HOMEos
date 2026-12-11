@@ -695,6 +695,8 @@ Therefore the TrollStore build script should not merely strip signing and zip an
 
 This must be validated on the real device. Simulator success does not prove TrollStore keychain behaviour.
 
+Implementation status on 2026-12-11: `scripts/build-unsigned-ipa.sh` follows this model with `codesign --sign -` rather than a completely signatureless binary, embeds `TROLLTROLL.com.riyud1.homeos` keychain access plus multicast networking, and validates the resulting ad-hoc signature locally. `scripts/test-ios-simulator.sh` uses a separate simulator-only entitlement embedded in the executable's `__TEXT,__entitlements` section because ad-hoc simulator signatures claiming application/keychain entitlements were rejected by the simulator runtime in local experiments. That simulator path proves the Security/Keychain calls work when the entitlement is visible, but it does not prove TrollStore installation or iPadOS 15 runtime behaviour.
+
 ## 6.8 TrollStore installation compatibility
 
 iPadOS 15.8 is inside TrollStore's supported CoreTrust version range, but installation method depends on exact hardware/version. Current community guidance for A8(X) iPads is nuanced:
