@@ -420,6 +420,45 @@ struct HomeControllerTests {
     }
 
 
+    @Test func refreshAllRefreshesIndependentIntegrationsInParallel() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        let firstID = IntegrationID(rawValue: "mock-a")
+        let secondID = IntegrationID(rawValue: "mock-b")
+        let firstDevice = Device(
+            id: DeviceID(integrationID: firstID, nativeID: "plug"),
+            integrationID: firstID,
+            nativeID: "plug",
+            name: "First plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let secondDevice = Device(
+            id: DeviceID(integrationID: secondID, nativeID: "plug"),
+            integrationID: secondID,
+            nativeID: "plug",
+            name: "Second plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        await controller.registerAdapter(MockAdapter(device: firstDevice, integrationID: firstID, refreshDelayNanos: 150_000_000))
+        await controller.registerAdapter(MockAdapter(device: secondDevice, integrationID: secondID, refreshDelayNanos: 150_000_000))
+
+        let refreshTask = Task { await controller.refreshAll() }
+        var observedParallelLoading = false
+        for _ in 0..<50 {
+            let refreshing = await controller.loadingState().refreshingIntegrationIDs
+            if refreshing.contains(firstID), refreshing.contains(secondID) {
+                observedParallelLoading = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+
+        #expect(observedParallelLoading)
+        await refreshTask.value
+        #expect(await controller.loadingState().refreshingIntegrationIDs.isEmpty)
+    }
+
     @Test func overlappingRefreshesKeepIntegrationLoadingUntilLastFinishes() async throws {
         let persistence = try PersistenceController()
         let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
