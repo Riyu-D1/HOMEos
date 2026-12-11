@@ -3,6 +3,11 @@ import Foundation
 public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, SigningOutAdapter {
     public typealias Sleep = @Sendable (TimeInterval) async -> Void
 
+    private struct CommandStateOverride {
+        var value: StateValue
+        var suppressUntil: Date
+    }
+
     public let integrationID: IntegrationID
     public let kind: IntegrationKind = .ring
 
@@ -12,6 +17,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     private let pollInterval: TimeInterval
     private let commandRefreshDelay: TimeInterval
     private let sleep: Sleep
+    private let dateProvider: @Sendable () -> Date
     private let eventBroadcaster = AdapterEventBroadcaster()
     private let healthBroadcaster = AdapterHealthBroadcaster(initial: .notConfigured)
     private let refreshSemaphore = AsyncSemaphore(value: 1)
@@ -30,6 +36,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     private var seenEventIDs: [DeviceID: Set<String>] = [:]
     private var seenEventOrder: [DeviceID: [String]] = [:]
     private var establishedEventDeviceIDs: Set<DeviceID> = []
+    private var commandStateOverrides: [DeviceID: [StateKey: CommandStateOverride]] = [:]
 
     public init(
         instance: IntegrationInstance,
@@ -54,7 +61,8 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         client: RingAPIClient,
         pollInterval: TimeInterval,
         commandRefreshDelay: TimeInterval,
-        sleep: @escaping Sleep
+        sleep: @escaping Sleep,
+        dateProvider: @escaping @Sendable () -> Date = Date.init
     ) {
         self.instance = instance
         self.integrationID = instance.id
@@ -63,6 +71,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         self.pollInterval = pollInterval
         self.commandRefreshDelay = commandRefreshDelay
         self.sleep = sleep
+        self.dateProvider = dateProvider
     }
 
     public nonisolated func eventStream() -> AsyncStream<AdapterEvent> {
@@ -145,10 +154,21 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         }
 
         var updated = device
+        var override: (key: StateKey, value: StateValue)?
         switch command {
-        case .setCameraLight(let on): updated.state[.cameraLightOn] = .bool(on)
-        case .setSiren(let on): updated.state[.sirenActive] = .bool(on)
+        case .setCameraLight(let on):
+            updated.state[.cameraLightOn] = .bool(on)
+            override = (.cameraLightOn, .bool(on))
+        case .setSiren(let on):
+            updated.state[.sirenActive] = .bool(on)
+            override = (.sirenActive, .bool(on))
         default: break
+        }
+        if let override, commandRefreshDelay > 0 {
+            commandStateOverrides[deviceID, default: [:]][override.key] = CommandStateOverride(
+                value: override.value,
+                suppressUntil: dateProvider().addingTimeInterval(commandRefreshDelay)
+            )
         }
         contexts[deviceID] = updated
         eventBroadcaster.publish(.deviceStateChanged(updated))
@@ -213,6 +233,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         started = false
         storedSession = nil
         contexts = [:]
+        commandStateOverrides = [:]
         sessionCreated = false
         sessionCreatedAt = nil
         let empty: RingStoredSession? = nil
@@ -327,9 +348,20 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         let mapped = RingDeviceMapper.devices(from: response, integrationID: integrationID)
         var devices: [Device] = []
         var newContexts: [DeviceID: Device] = [:]
+        let now = dateProvider()
         for item in mapped {
             var device = item
             device.roomID = contexts[device.id]?.roomID
+            if var overrides = commandStateOverrides[device.id] {
+                for (key, override) in overrides {
+                    if override.suppressUntil > now {
+                        device.state[key] = override.value
+                    } else {
+                        overrides.removeValue(forKey: key)
+                    }
+                }
+                commandStateOverrides[device.id] = overrides.isEmpty ? nil : overrides
+            }
             if let previous = contexts[device.id], semanticallyEquivalent(device, previous) {
                 device.state.updatedAt = previous.state.updatedAt
             }
