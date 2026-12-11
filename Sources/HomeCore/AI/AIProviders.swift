@@ -28,6 +28,12 @@ enum AIProviderSupport {
     Prefer the fewest commands that satisfy the request. Do not control unavailable, unreachable, or stale devices unless the user explicitly asks to try anyway.
     """
 
+    static func validateEndpoint(_ endpoint: URL) throws {
+        guard endpoint.scheme?.lowercased() == "https" else {
+            throw AIProviderError.invalidResponse("AI provider endpoint must use HTTPS")
+        }
+    }
+
     static func userContent(prompt: String, snapshot: AIHomeSnapshot) throws -> String {
         let snapshotJSON = try JSONEncoder().encode(snapshot)
         let snapshotText = String(decoding: snapshotJSON, as: UTF8.self)
@@ -79,6 +85,7 @@ public struct OpenAICompatibleAIProvider: AICommandProvider {
     }
 
     public func proposeCommands(prompt: String, snapshot: AIHomeSnapshot) async throws -> AIProviderProposal {
+        try AIProviderSupport.validateEndpoint(endpoint)
         let userContent = try AIProviderSupport.userContent(prompt: prompt, snapshot: snapshot)
         let payload = JSONValue.object([
             "model": .string(model),
@@ -121,6 +128,7 @@ public struct AnthropicAIProvider: AICommandProvider {
     }
 
     public func proposeCommands(prompt: String, snapshot: AIHomeSnapshot) async throws -> AIProviderProposal {
+        try AIProviderSupport.validateEndpoint(endpoint)
         let userContent = try AIProviderSupport.userContent(prompt: prompt, snapshot: snapshot)
         let payload = JSONValue.object([
             "model": .string(model),
