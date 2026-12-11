@@ -158,7 +158,7 @@ struct HiveDeviceMapperTests {
 
     static let fixture = #"""
     {
-      "user": {"id":"user-synthetic","temperatureUnit":"C"},
+      "user": {"id":"user-synthetic","temperatureUnit":"C","timezone":"Europe/London"},
       "products": [
         {
           "id":"heating-synthetic-1","type":"heating","parent":"boiler-zone-1",

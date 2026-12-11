@@ -511,9 +511,16 @@ Heating modes map exactly:
 
 Hive boost behaviour must match pyhive: positive minutes, target within min/max, restore previous mode/target on boost off. HA's quick preset is 30 minutes at current temperature rounded to nearest 0.5 °C plus 0.5 °C.
 
-Temperature-unit handling is isolated at the adapter boundary. HomeCore state and commands remain canonical Celsius; because HA/pyhive label raw heating values with the Hive account `temperatureUnit`, a Fahrenheit account is converted on read/write. The hard-coded 5–32 °C heating limits remain physical Celsius bounds. This needs real-account validation because the pinned fixture account is Celsius.
+Temperature-unit handling is isolated at the adapter boundary. HomeCore state, commands and schedule values remain canonical Celsius; because HA/pyhive label raw heating values with the Hive account `temperatureUnit`, a Fahrenheit account is converted on read/write. The hard-coded 5–32 °C heating limits remain physical Celsius bounds. This needs real-account validation because the pinned fixture account is Celsius.
 
-Explicitly out of the first Hive capability scope: `nathermostat` (present in the fixture but absent from pinned HA's supported product map), Sense smoke/CO/glass/bark detection, siren/alarm control, standalone hub diagnostics, Hive actions, Heat on Demand and schedule editing. These must be added deliberately with accurate capability types rather than pretending they are motion, power or thermostat features.
+
+### Weekly schedules
+
+Heating/TRV and hot-water schedules are implemented as adapter-specific `HiveSchedulingAdapter` helpers rather than generic capabilities. The API reads and replaces normalized whole-week `HiveWeeklySchedule` values. It preserves the constraints evidenced by the supplemental MIT-licensed `pyhive-integration 2.0.0b5` schedule implementation: exactly seven lowercase days, non-empty slot lists, unique minute offsets in `0..<1440`, heating `target` values and hot-water `ON`/`OFF` status values. Schedule JSON is nested in the Beekeeper state write rather than stringified.
+
+Writes are deliberately conservative: validate the complete week and heating temperature range, replace the whole week in one request, force a whole-home refresh and compare the stored week exactly because upstream pyhive warns Hive can echo success while ignoring schedule writes. A mismatch throws; callers must not treat the write as applied. Account-minute offsets remain local-time values annotated with the account timezone; temperature conversion stays at the Celsius/Fahrenheit wire boundary.
+
+Explicitly out of the first Hive capability scope: `nathermostat` (present in the fixture but absent from pinned HA's supported product map), Sense smoke/CO/glass/bark detection, siren/alarm control, standalone hub diagnostics, Hive actions and Heat on Demand. These must be added deliberately with accurate capability types rather than pretending they are motion, power or thermostat features.
 
 ---
 

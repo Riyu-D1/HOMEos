@@ -109,6 +109,7 @@ Implemented under `Sources/HomeCore/Hive/`:
 - whole-home single-flight fetch, 120-second effective polling gate, approximately 30-second retry after failure, stale-state publication and post-write verification refresh;
 - product mapping for heating, TRV control, hot water, active plugs, warm-white/tuneable/colour-tuneable lights, contact sensors and motion sensors;
 - command payloads for heating/hot-water modes and boost, light/plug power, brightness, colour temperature and HSV;
+- adapter-specific heating/TRV and hot-water weekly schedule read/replace with whole-week validation, nested JSON writes and post-write verification;
 - offline-device write rejection before network I/O;
 - redaction of stored/pending credentials, device secrets, tokens and JWT-shaped strings in user-facing error/health messages.
 
@@ -134,6 +135,7 @@ Implemented under `Sources/HomeCoreCLI/` with `Sources/homecore-cli/main.swift` 
 - `login` for Tapo, Hive and Ring through `InteractiveAuthenticatingAdapter`, including mandatory interactive hidden password/verification-code/refresh-token entry;
 - `list` for discovered devices in stable text rows or JSON;
 - `control` for every typed capability command currently in `DeviceCommand`, with device-ID/name matching, capability validation before adapter execution and `--yes` required for sensitive thermostat/hot-water/siren commands;
+- `schedule` for Hive heating/hot-water weekly schedules, with canonical JSON output, JSON-file replacement and `--yes` required for writes;
 - production adapter construction for `tapo.main`, `hive.main` and `ring.main`, using the production `CredentialStore` implementation rather than files, SQLite or committed secrets.
 
 Verification uses fake adapters for CLI behaviour plus the existing scripted Tapo/Hive/Ring adapter tests. `swift run homecore-cli help` was smoke-tested, and `swift run homecore-cli list ring` without credentials fails cleanly with `Ring credentials are missing` without contacting Ring. No real account or device has been exercised through the CLI yet.
@@ -187,7 +189,7 @@ Next concrete steps, in order:
 3. Validate Beekeeper token acceptance, refresh rotation, rate limiting, grouped heating behaviour, TRV writes and boost `props.previous` restoration on real devices.
 4. Validate account temperature-unit behaviour on a real Fahrenheit account if available. Current conversion follows HA/pyhive account-unit semantics, but upstream documentation is inconsistent and the pinned fixture is Celsius.
 5. Measure optimised SRP login cost on the actual iPad mini 4/A8. Debug tests on the Intel Mac are slow because pure-Swift BigInt modular exponentiation is expensive; this is not yet evidence about release-mode A8 performance.
-6. Only after live validation, consider schedule editing, Heat on Demand, Sense safety sensor types, siren/alarm semantics, hub diagnostics and Hive actions. These are deliberately not represented by generic/inaccurate capabilities.
+6. Schedule reading/replacement is now implemented and fixture-tested, but still requires live-account verification. Only after live validation, consider Heat on Demand, Sense safety sensor types, siren/alarm semantics, hub diagnostics and Hive actions. These are deliberately not represented by generic/inaccurate capabilities.
 
 ### 3.2 CI/iOS validation
 
@@ -313,7 +315,7 @@ swift test
 ./scripts/test-local.sh --filter HiveDeviceMapperTests
 ./scripts/test-local.sh --filter HiveAdapterTests.fahrenheitAccountsReceiveFahrenheitWireSetpoints
 
-# Show CLI usage. Login/list/control commands are implemented for Tapo, Hive and Ring.
+# Show CLI usage. Login/list/control commands are implemented for Tapo, Hive and Ring; schedule read/write is implemented for Hive.
 swift run homecore-cli help
 
 # Build the unsigned TrollStore IPA smoke package.

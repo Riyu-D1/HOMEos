@@ -156,6 +156,9 @@ public struct HomeCoreCLI: Sendable {
             case "control":
                 guard parsed.positional.count >= 4 else { throw CLIError.usage("control requires integration, device and command") }
                 return try await control(kind: try integrationKind(parsed.positional[1]), deviceQuery: parsed.positional[2], commandWords: Array(parsed.positional.dropFirst(3)), assumeYes: parsed.flags.contains("yes"))
+            case "schedule":
+                try requireExactPositionals(parsed, count: 3)
+                return try await schedule(kind: try integrationKind(parsed.positional[1]), deviceQuery: parsed.positional[2], parsed: parsed)
             case "help":
                 io.write(Self.usage)
                 return 0
@@ -250,6 +253,64 @@ public struct HomeCoreCLI: Sendable {
         return result.status == .rejected ? 1 : 0
     }
 
+    private func schedule(kind: IntegrationKind, deviceQuery: String, parsed: ParsedArguments) async throws -> Int {
+        guard kind == .hive else { throw CLIError.usage("schedule is currently supported only for hive") }
+        let adapter = try makeAdapter(kind)
+        guard let hiveAdapter = adapter as? any HiveSchedulingAdapter else {
+            throw CLIError.unsupportedIntegration(kind.rawValue)
+        }
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        guard let device = try matchDevice(devices, query: deviceQuery) else {
+            throw CLIError.deviceNotFound(deviceQuery)
+        }
+
+        if let filePath = parsed.options["set-file"] {
+            guard parsed.flags.contains("yes") else { throw CLIError.confirmationRequired }
+            let expandedPath = (filePath as NSString).expandingTildeInPath
+            let data = try Data(contentsOf: URL(fileURLWithPath: expandedPath))
+            let replacement = try JSONDecoder().decode(HiveWeeklySchedule.self, from: data)
+            switch replacement.kind {
+            case .heating:
+                try await hiveAdapter.replaceHeatingSchedule(deviceID: device.id, with: replacement)
+            case .hotWater:
+                try await hiveAdapter.replaceHotWaterSchedule(deviceID: device.id, with: replacement)
+            }
+            io.write("completed\trefresh=true")
+            return 0
+        }
+
+        let schedule: HiveWeeklySchedule
+        if device.supports(.thermostat) {
+            schedule = try await hiveAdapter.heatingSchedule(deviceID: device.id)
+        } else if device.supports(.hotWater) {
+            schedule = try await hiveAdapter.hotWaterSchedule(deviceID: device.id)
+        } else {
+            throw HomeCoreError.unsupported("Hive device \(device.id.rawValue) does not expose a heating or hot-water schedule")
+        }
+
+        if parsed.flags.contains("json") {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            io.write(String(decoding: try encoder.encode(schedule), as: UTF8.self))
+        } else {
+            io.write("\(schedule.kind.rawValue)\ttimezone=\(schedule.timeZoneIdentifier)")
+            for day in HiveScheduleDay.allCases {
+                let slots = schedule.days[day] ?? []
+                let rendered = slots.map { slot in
+                    switch slot.value {
+                    case .heating(let targetCelsius):
+                        return "\(Self.minuteText(slot.startMinute))=\(trimmedScheduleNumber(targetCelsius))C"
+                    case .hotWater(let isOn):
+                        return "\(Self.minuteText(slot.startMinute))=\(isOn ? "on" : "off")"
+                    }
+                }.joined(separator: " ")
+                io.write("\(day.rawValue)\t\(rendered)")
+            }
+        }
+        return 0
+    }
+
     private func makeAdapter(_ kind: IntegrationKind) throws -> any IntegrationAdapter {
         try adapterFactory(kind, credentialStore)
     }
@@ -291,6 +352,14 @@ public struct HomeCoreCLI: Sendable {
             throw CLIError.ambiguousDevice(query)
         }
         return matches.first
+    }
+
+    private static func minuteText(_ minute: Int) -> String {
+        String(format: "%02d:%02d", minute / 60, minute % 60)
+    }
+
+    private func trimmedScheduleNumber(_ value: Double) -> String {
+        value.rounded() == value ? String(Int(value)) : String(value)
     }
 
     public static func command(from words: [String]) throws -> DeviceCommand {
@@ -372,6 +441,8 @@ public struct HomeCoreCLI: Sendable {
       homecore-cli login ring --refresh-token
       homecore-cli list <tapo|hive|ring> [--json]
       homecore-cli control <tapo|hive|ring> <device-id-or-name> <command> [args] [--yes]
+      homecore-cli schedule hive <device-id-or-name> [--json]
+      homecore-cli schedule hive <device-id-or-name> --set-file PATH --yes
 
     Commands:
       power on|off
@@ -385,6 +456,6 @@ public struct HomeCoreCLI: Sendable {
       camera-light on|off
       siren on|off
 
-    Passwords, verification codes and refresh tokens are always entered at hidden prompts so they do not appear in process arguments. Thermostat, hot-water and siren commands require --yes.
+    Passwords, verification codes and refresh tokens are always entered at hidden prompts so they do not appear in process arguments. Thermostat, hot-water, siren and schedule-write commands require --yes. Schedule files use the JSON form emitted by `schedule ... --json`.
     """
 }

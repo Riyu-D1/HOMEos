@@ -198,6 +198,7 @@ The inspected fixture corpus shows why capabilities must be negotiated rather th
 | Source | Commit/link inspected | Licence | How it was used |
 |---|---|---|---|
 | `pyhive-integration` / `apyhiveapi` | [`Pyhass/Pyhiveapi`](https://github.com/Pyhass/Pyhiveapi), shallow clone at `2cba27f` | MIT | Beekeeper endpoints, Cognito flow, token refresh, polling/cache behaviour, product shapes, fixture shape. |
+| `pyhive-integration` `2.0.0b5` wheel | [PyPI release](https://pypi.org/project/pyhive-integration/2.0b5/) | MIT metadata | Supplemental schedule-write evidence: exact seven-day/non-empty/unique-minute validation, heating `target` versus hot-water `status`, key dropping/sorting and post-write verification because Hive can echo success while ignoring the write. |
 | Home Assistant Hive integration docs | [home-assistant.io/integrations/hive](https://www.home-assistant.io/integrations/hive/) | official HA docs | Confirms cloud-polling classification, supported entity types, owner/2FA requirements. |
 | AWS Cognito SRP examples/docs | AWS Cognito `InitiateAuth` / `RespondToAuthChallenge` API references and AWS sample implementations | official AWS docs | Confirms standard-ish Cognito SRP operations, though Hive-specific wrapping is undocumented. |
 | `attaswift/BigInt` | [`attaswift/BigInt`](https://github.com/attaswift/BigInt), shallow clone at `96fb3b1` | MIT | Validates pure-Swift modular exponentiation for the SRP implementation. |
@@ -295,7 +296,7 @@ Pinned HA behaviour (`pyhive-integration==1.0.10`) is more nuanced than “poll 
 | Heating mode `SCHEDULE`/`MANUAL`/`OFF` | Reverse-engineered | High | Implement with confirmation gates for changes | Write through `/nodes/{type}/{id}` and verify state. |
 | Heating boost on/off | Reverse-engineered | High | Implement | Validate target and positive duration. |
 | Hot water mode and boost | Reverse-engineered | High | Implement | Same mutation pattern, different state shape. |
-| Heating/TRV schedules | Reverse-engineered | Medium/high | Defer write support until after real-device validation | Hive accepts whole-week replacement; slots use lowercase weekday keys, minute offsets and `target`/`status` values. Must verify after write. Current pyhive documentation treats heating schedule targets as Celsius; account-unit edge cases need live evidence. |
+| Heating/TRV schedules | Reverse-engineered | Medium/high | Implemented adapter-specific whole-week read/replace; real-device validation still required | Hive accepts whole-week replacement; slots use lowercase weekday keys, minute offsets and `target`/`status` values. HOMEos validates the complete week, sends nested JSON, refreshes and compares the stored week because upstream warns Hive can echo success while ignoring writes. Fahrenheit conversion is fixture-tested only and needs live evidence. |
 | Hive plugs/lights/contact/motion sensors | Reverse-engineered | Medium/high | Implement in the first Hive adapter milestone | Fixture coverage is strong. Motion/contact are poll-derived state, not realtime events. |
 | Sense smoke/CO/glass/bark detection | Reverse-engineered | Medium | Defer domain-model support | pyhive exposes these as separate binary sensors from `sense` product props. HomeCore does not yet have accurate safety-sensor capability types, so they must not be misrepresented as motion events. |
 | Hub/siren alarm and hub diagnostics | Reverse-engineered | Medium | Defer | `siren` devices map to an HA alarm control panel upstream; security semantics need a deliberate model and confirmation design. Hub connectivity diagnostics are useful but not required for basic control. |
@@ -783,6 +784,7 @@ Research clones were shallow and temporary under `/tmp/homeos-research/`; they m
 | `tapo-rs` | `d97dc99` | MIT |
 | `pyhive` / `pyhive-integration` main reference | `2cba27f` | MIT |
 | `pyhive-integration` pinned release | `1.0.10`, commit `f2412f28293e1abb6d93053f41d04ac72f6cbacf` | MIT |
+| `pyhive-integration` supplemental wheel release | `2.0.0b5` | MIT metadata |
 | `dgreif/ring` | `356655a` | MIT |
 | `python-ring-doorbell` pinned release | `0.11.0`, commit `e71ae39f77bff9a9b969eff398eaa2900ac0b179` | LGPL-3.0-or-later |
 | `ring-mqtt` | `59aab41` | MIT |

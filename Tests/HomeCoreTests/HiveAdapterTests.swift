@@ -8,6 +8,7 @@ actor HiveFixtureCloud {
     private(set) var getAllCount = 0
     private(set) var writeCount = 0
     private var failAllRequests = false
+    private var dropScheduleWrites = false
 
     init() throws {
         nodesResponse = try JSONValue.decode(string: HiveDeviceMapperTests.fixture)
@@ -19,6 +20,10 @@ actor HiveFixtureCloud {
 
     func replaceNodesResponse(_ response: JSONValue) {
         nodesResponse = response
+    }
+
+    func setDropScheduleWrites(_ value: Bool) {
+        dropScheduleWrites = value
     }
 
     func setUserTemperatureUnit(_ unit: String) {
@@ -80,7 +85,7 @@ actor HiveFixtureCloud {
             guard let nodeID = components.last else {
                 return HTTPResponse(statusCode: 404, headers: [:], body: Data())
             }
-            for (key, value) in object {
+            for (key, value) in object where !(dropScheduleWrites && key == "schedule") {
                 setProductState(productID: nodeID, key: key, value: value)
             }
             return try jsonResponse(.object([:]))
@@ -157,6 +162,221 @@ struct HiveAdapterTests {
             pollInterval: pollInterval
         )
         return (adapter, client, store)
+    }
+
+    private func rawSchedule(value: JSONValue, starts: [Int] = [300, 960]) -> JSONValue {
+        .object(HiveScheduleDay.allCases.map { day in
+            (day.rawValue, .array(starts.map { start in
+                .object([
+                    "start": .number(Double(start)),
+                    "value": value
+                ])
+            }))
+        })
+    }
+
+    private func heatingSchedule(targetCelsius: Double, starts: [Int] = [300, 960]) throws -> HiveWeeklySchedule {
+        let slots = starts.map { HiveScheduleSlot(startMinute: $0, value: .heating(targetCelsius: targetCelsius)) }
+        return try HiveWeeklySchedule(
+            kind: .heating,
+            timeZoneIdentifier: "Europe/London",
+            days: Dictionary(uniqueKeysWithValues: HiveScheduleDay.allCases.map { ($0, slots) })
+        )
+    }
+
+    private func hotWaterSchedule(isOn: Bool, starts: [Int] = [300, 960]) throws -> HiveWeeklySchedule {
+        let slots = starts.map { HiveScheduleSlot(startMinute: $0, value: .hotWater(isOn: isOn)) }
+        return try HiveWeeklySchedule(
+            kind: .hotWater,
+            timeZoneIdentifier: "Europe/London",
+            days: Dictionary(uniqueKeysWithValues: HiveScheduleDay.allCases.map { ($0, slots) })
+        )
+    }
+
+
+    @Test func heatingScheduleReadsCanonicalCelsiusAndAccountTimezone() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setProductStateValue(productID: "heating-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["target": .number(20)])))
+        let (adapter, _, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+
+        let schedule = try await adapter.heatingSchedule(deviceID: heating.id)
+        #expect(schedule.kind == .heating)
+        #expect(schedule.timeZoneIdentifier == "Europe/London")
+        #expect(schedule.days[.monday]?.count == 2)
+        #expect(schedule.days[.monday]?.first?.startMinute == 300)
+        #expect(schedule.days[.monday]?.first?.value == .heating(targetCelsius: 20))
+        await adapter.stop()
+    }
+
+
+    @Test func pyhiveAnonymizedFixtureSchedulesDecodeForHeatingTRVAndHotWater() async throws {
+        let server = try HiveFixtureCloud()
+        let fixtureURL = try #require(Bundle.module.url(forResource: "nodes-all-pyhive-1-0-10-anonymized", withExtension: "json", subdirectory: "Fixtures/hive"))
+        let response = try JSONValue.decode(data: Data(contentsOf: fixtureURL))
+        await server.replaceNodesResponse(response)
+        let (adapter, _, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-0000-0000-0000-000000000001" })
+        let trv = try #require(devices.first { $0.nativeID == "trv-0000-0000-0000-000000000001" })
+        let hotWater = try #require(devices.first { $0.nativeID == "hotwater-0000-0000-0000-000000000001" })
+
+        let heatingSchedule = try await adapter.heatingSchedule(deviceID: heating.id)
+        #expect(heatingSchedule.timeZoneIdentifier == "Europe/London")
+        #expect(heatingSchedule.days[.monday]?.map(\.startMinute) == [300, 960])
+        #expect(heatingSchedule.days[.monday]?.first?.value == .heating(targetCelsius: 20))
+
+        let trvSchedule = try await adapter.heatingSchedule(deviceID: trv.id)
+        #expect(trvSchedule.days[.monday]?.map(\.startMinute) == [420, 1080, 1260, 1380])
+        #expect(trvSchedule.days[.monday]?.first?.value == .heating(targetCelsius: 7))
+
+        let hotWaterSchedule = try await adapter.hotWaterSchedule(deviceID: hotWater.id)
+        #expect(hotWaterSchedule.days[.monday]?.first?.startMinute == 405)
+        #expect(hotWaterSchedule.days[.monday]?.first?.value == .hotWater(isOn: true))
+        await adapter.stop()
+    }
+
+    @Test func replaceHeatingSchedulePostsWholeWeekAndVerifiesRefresh() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setProductStateValue(productID: "heating-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["target": .number(20)])))
+        let (adapter, client, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+        let replacement = try heatingSchedule(targetCelsius: 21.5, starts: [960, 300])
+
+        try await adapter.replaceHeatingSchedule(deviceID: heating.id, with: replacement)
+
+        #expect(await server.writeCount == 1)
+        let requests = await client.requests()
+        let write = try #require(requests.last { $0.method == .post && $0.url.path == "/1.0/nodes/heating/heating-synthetic-1" })
+        let body = try JSONValue.decode(data: try #require(write.body))
+        let monday = try #require(body["schedule"]?["monday"]?.arrayValue)
+        #expect(monday.count == 2)
+        #expect(monday[0]["start"]?.intValue == 300)
+        #expect(monday[0]["value"]?["target"]?.doubleValue == 21.5)
+        #expect(monday[1]["start"]?.intValue == 960)
+        let verified = try await adapter.heatingSchedule(deviceID: heating.id)
+        #expect(verified.days[.monday]?.first?.value == .heating(targetCelsius: 21.5))
+        await adapter.stop()
+    }
+
+
+    @Test func scheduleWriteFailsWhenHiveAcceptsButDoesNotStoreIt() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setProductStateValue(productID: "heating-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["target": .number(20)])))
+        await server.setDropScheduleWrites(true)
+        let (adapter, _, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+
+        do {
+            try await adapter.replaceHeatingSchedule(deviceID: heating.id, with: heatingSchedule(targetCelsius: 21.5))
+            Issue.record("Expected schedule verification failure")
+        } catch let error as HiveError {
+            #expect(String(describing: error).contains("verification did not match"))
+        }
+        #expect(await server.writeCount == 1)
+        await adapter.stop()
+    }
+
+
+    @Test func scheduleVerificationNormalizationDropsUpstreamExtraKeysAndSortsSlots() throws {
+        var raw = rawSchedule(value: .object(["target": .number(21.5), "upstreamValueNoise": .bool(true)]), starts: [960, 300])
+        if var scheduleObject = raw.objectValue {
+            scheduleObject["weekNoise"] = .bool(true)
+            for day in HiveScheduleDay.allCases {
+                scheduleObject[day.rawValue] = scheduleObject[day.rawValue]?.arrayValue.map { slots in
+                    .array(slots.map { slot in
+                        guard var object = slot.objectValue else { return slot }
+                        object["upstreamSlotNoise"] = .bool(true)
+                        return .object(object)
+                    })
+                }
+            }
+            raw = .object(scheduleObject)
+        }
+        let product = JSONValue.object(["state": .object(["schedule": raw])])
+        let normalized = try HiveScheduleCodec.normalizedWireObject(product: product, kind: .heating)
+        let expected = try HiveScheduleCodec.wireObject(schedule: heatingSchedule(targetCelsius: 21.5, starts: [960, 300]), temperatureUnit: "C")
+        #expect(normalized == expected)
+    }
+
+    @Test func replaceHotWaterSchedulePostsOnOffWholeWeekAndVerifiesRefresh() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setProductStateValue(productID: "hotwater-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["status": .string("OFF")]), starts: [300, 600]))
+        let (adapter, client, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let hotWater = try #require(devices.first { $0.nativeID == "hotwater-synthetic-1" })
+        let replacement = try hotWaterSchedule(isOn: true, starts: [600, 300])
+
+        try await adapter.replaceHotWaterSchedule(deviceID: hotWater.id, with: replacement)
+
+        #expect(await server.writeCount == 1)
+        let requests = await client.requests()
+        let write = try #require(requests.last { $0.method == .post && $0.url.path == "/1.0/nodes/hotwater/hotwater-synthetic-1" })
+        let body = try JSONValue.decode(data: try #require(write.body))
+        let monday = try #require(body["schedule"]?["monday"]?.arrayValue)
+        #expect(monday[0]["start"]?.intValue == 300)
+        #expect(monday[0]["value"]?["status"]?.stringValue == "ON")
+        let verified = try await adapter.hotWaterSchedule(deviceID: hotWater.id)
+        #expect(verified.days[.monday]?.first?.value == .hotWater(isOn: true))
+        await adapter.stop()
+    }
+
+    @Test func fahrenheitHeatingSchedulesConvertOnlyAtTheWireBoundary() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setUserTemperatureUnit("F")
+        await server.setProductStateValue(productID: "heating-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["target": .number(68)])))
+        let (adapter, client, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+
+        let schedule = try await adapter.heatingSchedule(deviceID: heating.id)
+        #expect(schedule.days[.monday]?.first?.value == .heating(targetCelsius: 20))
+        try await adapter.replaceHeatingSchedule(deviceID: heating.id, with: heatingSchedule(targetCelsius: 20))
+
+        let requests = await client.requests()
+        let write = try #require(requests.last { $0.method == .post && $0.url.path == "/1.0/nodes/heating/heating-synthetic-1" })
+        let body = try JSONValue.decode(data: try #require(write.body))
+        #expect(body["schedule"]?["monday"]?.arrayValue?.first?["value"]?["target"]?.doubleValue == 68)
+        await adapter.stop()
+    }
+
+    @Test func scheduleValidationRejectsDuplicateStartsWrongValueKindsAndOutOfRangeTargets() async throws {
+        #expect(throws: HiveScheduleValidationError.duplicateStartMinute(.monday, 300)) {
+            _ = try heatingSchedule(targetCelsius: 20, starts: [300, 300])
+        }
+        let hotWaterDays = try hotWaterSchedule(isOn: true).days
+        #expect(throws: HiveScheduleValidationError.mismatchedValueKind(.monday, 300)) {
+            _ = try HiveWeeklySchedule(kind: .heating, timeZoneIdentifier: "Europe/London", days: hotWaterDays)
+        }
+        let encoded = try JSONEncoder().encode(heatingSchedule(targetCelsius: 20))
+        var encodedObject = try #require(JSONValue.decode(data: encoded).objectValue)
+        encodedObject.removeValue(forKey: "sunday")
+        #expect(throws: HiveScheduleValidationError.missingDay(.sunday)) {
+            _ = try JSONDecoder().decode(HiveWeeklySchedule.self, from: JSONValue.object(encodedObject).encodedData())
+        }
+
+        let server = try HiveFixtureCloud()
+        await server.setProductStateValue(productID: "heating-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["target": .number(20)])))
+        let (adapter, _, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+        do {
+            try await adapter.replaceHeatingSchedule(deviceID: heating.id, with: heatingSchedule(targetCelsius: 40))
+            Issue.record("Expected out-of-range schedule target rejection")
+        } catch let error as CommandValidationError {
+            #expect(String(describing: error).contains("5...32"))
+        }
+        await adapter.stop()
     }
 
     @Test func startUsesStoredSessionAndWholeHomeFixtureWithoutBearerPrefix() async throws {
