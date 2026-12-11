@@ -172,15 +172,27 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             var recoveryFailures: [String] = []
             var firstRecoveryError: Error?
             for existing in contexts.values.sorted(by: { $0.endpoint.host < $1.endpoint.host }) {
+                guard credentialEpoch == discoveryEpoch else {
+                    throw CancellationError()
+                }
                 do {
                     var recovered = try await initializeContext(endpoint: existing.endpoint, credentials: credentials)
+                    guard credentialEpoch == discoveryEpoch else {
+                        await recovered.smartProtocol.reset()
+                        throw CancellationError()
+                    }
                     recovered.device.roomID = existing.device.roomID
                     contexts[recovered.device.id] = recovered
                     recoveredDevices.append(recovered.device)
+                } catch let error as CancellationError {
+                    throw error
                 } catch {
                     if firstRecoveryError == nil { firstRecoveryError = error }
                     recoveryFailures.append("\(existing.endpoint.host): \(redactedErrorMessage(error))")
                 }
+            }
+            guard credentialEpoch == discoveryEpoch else {
+                throw CancellationError()
             }
             if !recoveredDevices.isEmpty {
                 let sortedDevices = recoveredDevices.sorted { $0.id.rawValue < $1.id.rawValue }
