@@ -14,7 +14,7 @@ This repository is the complete handoff source for the next Devin Cloud session.
 | `swift test` | **FAILS BEFORE RUNNING TESTS**, exit 1 | Environment/toolchain failure only: every failure is `no such module 'Testing'` because `xcode-select` points at Command Line Tools and the installed Xcode licence is not accepted. No individual test failed. |
 | `./scripts/test-local.sh` | **PASS**, exit 0 | **58 tests in 14 suites passed** in about 21.4 seconds after build. This script injects the installed Xcode toolchain paths needed for Swift Testing. |
 | iOS `xcodebuild` check | **BLOCKED**, exit 69 | Command used: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -scheme HOMEos-Package -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO`. Xcode prints: `You have not agreed to the Xcode license agreements...` and exits 69. |
-| GitHub Actions iOS build | **not yet proven** | `.github/workflows/ci.yml` is present in the handoff commit. Its first cloud run must be checked because the exact generated SwiftPM scheme name and runner Xcode behaviour could not be validated locally. |
+| GitHub Actions iOS build | **blocked before job startup** | `.github/workflows/ci.yml` is present and did trigger on push/PR, proving the workflow is discovered. The first jobs (push run `48683085057`, PR run `48683111632`) failed before any step because GitHub reported failed recent account payments/spending-limit restrictions for macOS runners. No source, test or workflow-step failure was reached. |
 
 ### Warning that does not currently matter
 
@@ -165,7 +165,7 @@ Next concrete steps:
 - Local plain `swift test` fails before running tests with `no such module 'Testing'` because of the machine's Command Line Tools/Xcode licence state. Use `./scripts/test-local.sh` locally.
 - Local iOS `xcodebuild` exits 69 until the user accepts the Xcode licence with `sudo xcodebuild -license`.
 - The user's Mac had severe disk pressure earlier. Space is sufficient at handoff time, but avoid clean builds and large unnecessary artifacts.
-- The exact GitHub-hosted SwiftPM scheme name for the iOS build is not locally proven; the workflow contains dynamic scheme resolution but still needs its first run checked.
+- The exact GitHub-hosted SwiftPM scheme name for the iOS build is not locally proven; the workflow contains dynamic scheme resolution but its steps have not started because macOS runner startup is blocked by GitHub account billing/spending-limit state.
 
 ### Platform/portability
 

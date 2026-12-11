@@ -65,7 +65,7 @@ This file is the honest verification log. It distinguishes code that merely exis
 ## Environment blockers
 
 - Local plain `swift test` fails before running tests with `no such module 'Testing'` because `xcode-select` points at Command Line Tools and the Xcode licence is not accepted. Use `./scripts/test-local.sh` locally; the final run passed 58 tests in 14 suites.
-- Local `xcodebuild`/iOS validation exits 69 until the Xcode licence is accepted with administrator privileges (`sudo xcodebuild -license`). `.github/workflows/ci.yml` has been added for macOS build/test/generic-iOS validation, but its first GitHub Actions run still needs checking.
+- Local `xcodebuild`/iOS validation exits 69 until the Xcode licence is accepted with administrator privileges (`sudo xcodebuild -license`). `.github/workflows/ci.yml` has been added and does trigger on push/PR, but the first macOS jobs failed before any step because GitHub reports failed account payments/spending-limit restrictions; no CI build/test result is available yet.
 - The Mac's system disk was nearly full during earlier implementation. HOMEos build artifacts were cleaned once with `swift package clean`; no user data was removed. Disk space is sufficient at the time of this update, but the broader disk issue still needs attention.
 - `homecore-cli` is still a scaffold and cannot yet exercise the Tapo or Hive adapters against real accounts/devices.
 
