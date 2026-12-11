@@ -84,8 +84,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         publishHealth(AdapterHealth(state: .authenticating, message: "Connecting to Ring"))
         do {
             _ = try await discoverDevices()
-            await refreshEventHistory()
-            publishNativeDegradedHealth()
+            publishEventHistoryOutcomeHealth(await refreshEventHistory())
             startPollingIfNeeded()
         } catch {
             started = false
@@ -106,8 +105,13 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     public func refreshAll() async throws {
+        publishEventHistoryOutcomeHealth(try await refreshAllWithEventOutcome())
+    }
+
+    @discardableResult
+    func refreshAllWithEventOutcome() async throws -> (eligibleCount: Int, failures: [Error]) {
         _ = try await fetchRingDevices()
-        await refreshEventHistory()
+        return await refreshEventHistory()
     }
 
     public func refresh(deviceID: DeviceID) async throws {
@@ -333,16 +337,20 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         return devices.sorted { $0.id.rawValue < $1.id.rawValue }
     }
 
-    private func refreshEventHistory() async {
+    private func refreshEventHistory() async -> (eligibleCount: Int, failures: [Error]) {
+        var outcome = (eligibleCount: 0, failures: [Error]())
         for device in contexts.values.sorted(by: { $0.id.rawValue < $1.id.rawValue }) {
             guard device.supports(.motionEvents) || device.supports(.dingEvents) else { continue }
+            outcome.eligibleCount += 1
             do {
                 let events = try await eventHistory(deviceID: device.id, limit: 10)
                 publishNewEvents(events, for: device)
             } catch {
+                outcome.failures.append(error)
                 await publishDiagnostic("Ring event history refresh failed for \(device.name)", error: error)
             }
         }
+        return outcome
     }
 
     private func publishNewEvents(_ events: [RingEventRecord], for device: Device) {
@@ -486,15 +494,38 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     func pollTick() async -> TimeInterval {
         guard started else { return pollInterval }
         do {
-            try await refreshAll()
-            publishNativeDegradedHealth()
-            return pollInterval
+            let outcome = try await refreshAllWithEventOutcome()
+            publishEventHistoryOutcomeHealth(outcome)
+            return outcome.failures.isEmpty ? pollInterval : retryDelay(for: outcome.failures[0])
         } catch {
             let retryDelay = retryDelay(for: error)
             let state: AdapterHealthState = isAuthenticationFailure(error) ? .needsAuthentication : .offline
             publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? Date().addingTimeInterval(retryDelay) : nil))
             return retryDelay
         }
+    }
+
+    private func publishEventHistoryOutcomeHealth(_ outcome: (eligibleCount: Int, failures: [Error])) {
+        if outcome.failures.isEmpty {
+            publishNativeDegradedHealth()
+        } else {
+            publishEventHistoryFailureHealth(outcome)
+        }
+    }
+
+    @discardableResult
+    private func publishEventHistoryFailureHealth(_ outcome: (eligibleCount: Int, failures: [Error])) -> TimeInterval {
+        let retryDelay = retryDelay(for: outcome.failures[0])
+        let authenticationFailure = outcome.failures.contains(where: isAuthenticationFailure)
+        let state: AdapterHealthState = authenticationFailure ? .needsAuthentication : .degraded
+        let scope = outcome.failures.count == outcome.eligibleCount ? "Ring event history is unavailable" : "Some Ring event history failed"
+        publishHealth(AdapterHealth(
+            state: state,
+            message: "\(scope); device state remains available, but realtime push and live view are unavailable in the native baseline",
+            retryAt: state == .degraded ? Date().addingTimeInterval(retryDelay) : nil,
+            affectedCapabilities: [.motionEvents, .dingEvents]
+        ))
+        return retryDelay
     }
 
     private func retryDelay(for error: Error) -> TimeInterval {
