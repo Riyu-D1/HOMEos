@@ -167,6 +167,20 @@ Implemented scripts:
 
 Verified locally on the cloud Mac: the IPA script completed and produced `build/unsigned-ipa/HOMEos-unsigned.ipa` (about 2.3 MB compressed), and the simulator smoke script printed `HOMEOS_SIMULATOR_TEST: PASS` on an available modern iPad simulator. No iPadOS 15 simulator runtime exists in the cloud image, and no physical iPad mini 4/TrollStore installation has been performed. Local-network permission, multicast/broadcast behaviour, Keychain entitlements and memory use still require physical-device validation.
 
+### Diagnostics shell milestone
+
+`AppShell/main.swift` is now a minimal backend diagnostics shell rather than only a packaging smoke label. It remains deliberately separate from the future product UI. It provides:
+
+- Tapo/Hive/Ring sign-in prompts, including one-time-code continuation;
+- integration health, manual refresh and sign-out buttons;
+- a plain device list with canonical state summaries;
+- safe one-touch controls for power/camera-light switches plus small brightness/thermostat/boost/hot-water actions where capabilities exist;
+- a capped local event log;
+- uptime, resident memory, battery and thermal-state lines for foreground stability validation;
+- startup Keychain/Security checks and the existing `--self-test-and-exit` simulator smoke path.
+
+The diagnostics shell was compiled and launched on the available iPadOS 26.5 simulator; its startup smoke output still passes. Exact physical installation instructions are in `docs/trollstore-debug-install.md`. It has not yet been installed on the physical iPad mini 4, and no real account/device validation has been performed from it.
+
 ## 3. In-progress work and next concrete steps
 
 ### 3.1 Hive adapter live validation and deferred capability work
