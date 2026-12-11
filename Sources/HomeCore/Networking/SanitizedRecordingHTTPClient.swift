@@ -201,14 +201,20 @@ enum HTTPCaptureSanitizer {
 
     private static func isSensitiveKey(_ key: String) -> Bool {
         let normalized = normalizedKey(key)
-        if isLocationKey(key) { return true }
+        if isLocationKey(key) || isSSIDKey(key) { return true }
+        if normalized == "pin" || normalized == "mobile" { return true }
         return [
             "password", "passwd", "token", "secret", "authorization", "cookie", "apikey",
             "username", "email", "serial", "hardwareid", "devicekey", "privatekey",
-            "sessionkey", "accesskey", "refreshkey", "2facode", "onetimecode", "verificationcode",
+            "sessionkey", "accesskey", "refreshkey", "2facode", "mfacode", "smscode", "onetimecode", "verificationcode",
             "signature", "verifier", "srpa", "srpb", "phone", "firstname", "lastname", "fullname",
-            "macaddress", "ipaddress", "devicegroupkey", "credential", "ssid"
+            "macaddress", "ipaddress", "devicegroupkey", "credential"
         ].contains { normalized.contains($0) }
+    }
+
+    private static func isSSIDKey(_ key: String) -> Bool {
+        let lowercased = key.lowercased()
+        return lowercased == "ssid" || lowercased.hasSuffix("_ssid") || lowercased.hasSuffix("-ssid") || key.hasSuffix("SSID")
     }
 
     private static func isLocationKey(_ key: String) -> Bool {
@@ -224,7 +230,7 @@ enum HTTPCaptureSanitizer {
         let normalized = normalizedKey(key)
         if normalized == "id" || normalized == "uuid" || lowercased.hasSuffix("_id") || lowercased.hasSuffix("-id") { return true }
         if key.hasSuffix("ID") || key.hasSuffix("Id") { return true }
-        return ["deviceid", "nodeid", "zoneid", "dingid", "hardwareid", "productid", "userid", "ownerid"].contains(normalized)
+        return ["deviceid", "nodeid", "zoneid", "dingid", "hardwareid", "productid", "userid", "ownerid", "parent", "clipid"].contains(normalized)
     }
 
     private static func normalizedKey(_ key: String) -> String {

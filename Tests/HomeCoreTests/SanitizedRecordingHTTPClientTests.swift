@@ -24,6 +24,11 @@ struct SanitizedRecordingHTTPClientTests {
           "deviceID": "123456789",
           "dingID": 987654321,
           "latitude": 51.501,
+          "SMS_MFA_CODE": "123456",
+          "pin": "4321",
+          "mobile": "+447700900123",
+          "parent": "hive-parent-raw-id",
+          "is_sidewalk_gateway": false,
           "nested": {
             "serialNumber": "real-serial",
             "safeValue": "visible",
@@ -40,6 +45,11 @@ struct SanitizedRecordingHTTPClientTests {
         #expect(!sanitized.contains("123456789"))
         #expect(!sanitized.contains("987654321"))
         #expect(!sanitized.contains("51.501"))
+        #expect(!sanitized.contains("123456"))
+        #expect(!sanitized.contains("4321"))
+        #expect(!sanitized.contains("+447700900123"))
+        #expect(!sanitized.contains("hive-parent-raw-id"))
+        #expect(sanitized.contains("false"))
         #expect(!sanitized.contains("real-serial"))
         #expect(!sanitized.contains("raw-signature"))
         #expect(!sanitized.contains("raw-credential"))
