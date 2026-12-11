@@ -308,8 +308,18 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         }
         try context.device.validate(command)
 
-        let request = try commandRequest(command, context: context)
-        _ = try await context.smartProtocol.query(method: request.method, params: request.params)
+        let requests = try commandRequests(command, context: context)
+        for request in requests {
+            _ = try await context.smartProtocol.query(method: request.method, params: request.params)
+        }
+        if let editedRule = requests.last(where: { $0.method == "edit_dynamic_light_effect_rule" })?.params {
+            let latestContext = contexts[deviceID] ?? context
+            if let updatedRules = replacingEffectRule(editedRule, in: latestContext.lightEffectRules) {
+                var updatedContext = latestContext
+                updatedContext.lightEffectRules = updatedRules
+                contexts[deviceID] = updatedContext
+            }
+        }
         try? await Task.sleep(nanoseconds: 350_000_000)
 
         var refreshed = false
@@ -398,7 +408,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
 
         var effectRules: JSONValue?
         if components["light_effect"] != nil {
-            effectRules = try? await smartProtocol.query(method: "get_dynamic_light_effect_rules") ?? nil
+            effectRules = try? await smartProtocol.query(method: "get_dynamic_light_effect_rules", params: .object(["start_index": .number(0)])) ?? nil
         }
         var energyUsage: JSONValue?
         var currentPower: JSONValue?
@@ -548,15 +558,18 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         }
     }
 
-    private func commandRequest(_ command: DeviceCommand, context: TapoDeviceContext) throws -> (method: String, params: JSONValue) {
+    private func commandRequests(_ command: DeviceCommand, context: TapoDeviceContext) throws -> [(method: String, params: JSONValue)] {
         switch command {
         case .setPower(let on):
-            return ("set_device_info", .object(["device_on": .bool(on)]))
+            return [("set_device_info", .object(["device_on": .bool(on)]))]
         case .setBrightness(let percent):
             if percent == 0 {
-                return ("set_device_info", .object(["device_on": .bool(false)]))
+                return [("set_device_info", .object(["device_on": .bool(false)]))]
             }
-            return ("set_device_info", .object(["brightness": .number(Double(percent))]))
+            if let activeEffectID = context.device.state[.lightEffectID]?.stringValue {
+                return [try editEffectBrightnessRequest(context: context, effectID: activeEffectID, brightness: percent)]
+            }
+            return [("set_device_info", .object(["brightness": .number(Double(percent))]))]
         case .setColorHSV(let hue, let saturation, let brightness):
             var params: [String: JSONValue] = [
                 "color_temp": .number(0),
@@ -566,23 +579,60 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             if let brightness {
                 params["brightness"] = .number(Double(brightness))
             }
-            return ("set_device_info", .object(params))
+            return [("set_device_info", .object(params))]
         case .setColorTemperature(let kelvin, let brightness):
             var params: [String: JSONValue] = ["color_temp": .number(Double(kelvin))]
             if let brightness, brightness != 0 {
                 params["brightness"] = .number(Double(brightness))
             }
-            return ("set_device_info", .object(params))
+            return [("set_device_info", .object(params))]
         case .setLightEffect(let effectID):
-            return ("set_dynamic_light_effect_rule_enable", .object([
+            var requests: [(method: String, params: JSONValue)] = []
+            if let brightness = context.device.state[.brightnessPercent]?.intValue {
+                requests.append(try editEffectBrightnessRequest(context: context, effectID: effectID, brightness: brightness))
+            }
+            requests.append(("set_dynamic_light_effect_rule_enable", .object([
                 "enable": .bool(true),
                 "id": .string(effectID)
-            ]))
+            ])))
+            return requests
         case .clearLightEffect:
-            return ("set_dynamic_light_effect_rule_enable", .object(["enable": .bool(false)]))
+            return [("set_dynamic_light_effect_rule_enable", .object(["enable": .bool(false)]))]
         default:
             throw CommandValidationError.unsupportedCapability(command.capabilityKind)
         }
+    }
+
+    private func editEffectBrightnessRequest(context: TapoDeviceContext, effectID: String, brightness: Int) throws -> (method: String, params: JSONValue) {
+        guard var effect = TapoDeviceMapper.effectRule(id: effectID, from: context.lightEffectRules)?.objectValue else {
+            throw TapoTransportError.invalidResponse("Tapo light-effect rules do not contain effect \(effectID)")
+        }
+        guard let states = effect["color_status_list"]?.arrayValue, !states.isEmpty else {
+            throw TapoTransportError.invalidResponse("Tapo light effect \(effectID) does not report colour/brightness states")
+        }
+        var updatedStates: [JSONValue] = []
+        updatedStates.reserveCapacity(states.count)
+        for state in states {
+            guard var values = state.arrayValue, values.count >= 4 else {
+                throw TapoTransportError.invalidResponse("Tapo light effect \(effectID) reported a malformed colour/brightness state")
+            }
+            values[0] = .number(Double(brightness))
+            updatedStates.append(.array(values))
+        }
+        effect["color_status_list"] = .array(updatedStates)
+        return ("edit_dynamic_light_effect_rule", .object(effect))
+    }
+
+    private func replacingEffectRule(_ editedRule: JSONValue, in rules: JSONValue?) -> JSONValue? {
+        guard var object = rules?.objectValue,
+              var ruleList = object["rule_list"]?.arrayValue,
+              let effectID = editedRule["id"]?.stringValue,
+              let index = ruleList.firstIndex(where: { $0["id"]?.stringValue == effectID }) else {
+            return nil
+        }
+        ruleList[index] = editedRule
+        object["rule_list"] = .array(ruleList)
+        return .object(object)
     }
 
     private func startPollingIfNeeded() {

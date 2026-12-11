@@ -14,6 +14,8 @@ actor TapoKlapSmartFixtureDevice {
     private(set) var colorTemperature = 3000
     private(set) var effectEnabled = false
     private(set) var activeEffectID = "L1"
+    private(set) var effectBrightnesses: [String: Int] = ["L1": 33, "FX2": 66]
+    private(set) var lastEditedEffectRule: JSONValue?
     private(set) var plaintextMethods: [String] = []
     private var networkFailureEnabled = false
     private var rejectedHosts: Set<String> = []
@@ -118,14 +120,18 @@ actor TapoKlapSmartFixtureDevice {
         case "get_device_info":
             return deviceInfo()
         case "get_dynamic_light_effect_rules":
-            return .object([
-                "rule_list": .array([
-                    .object(["id": .string("L1"), "scene_name": .string(""), "enable": .bool(effectEnabled)]),
-                    .object(["id": .string("FX2"), "scene_name": .string("U3ludGhldGlj"), "enable": .bool(false)])
-                ])
-            ])
+            return effectRulesResponse()
         case "set_device_info":
             applyDeviceInfo(params)
+            return nil
+        case "edit_dynamic_light_effect_rule":
+            guard let params,
+                  let id = params["id"]?.stringValue,
+                  let brightness = params["color_status_list"]?.arrayValue?.first?.arrayValue?.first?.intValue else {
+                return .object(["error_code": .number(-1003)])
+            }
+            effectBrightnesses[id] = brightness
+            lastEditedEffectRule = params
             return nil
         case "set_dynamic_light_effect_rule_enable":
             effectEnabled = params?["enable"]?.boolValue ?? false
@@ -136,6 +142,28 @@ actor TapoKlapSmartFixtureDevice {
         default:
             return .object([:])
         }
+    }
+
+    private func effectRulesResponse() -> JSONValue {
+        func rule(_ id: String, sceneName: String) -> JSONValue {
+            let brightness = Double(effectBrightnesses[id] ?? 100)
+            return .object([
+                "id": .string(id),
+                "scene_name": .string(sceneName),
+                "enable": .bool(effectEnabled && activeEffectID == id),
+                "color_status_list": .array([
+                    .array([.number(brightness), .number(0), .number(0), .number(2700)]),
+                    .array([.number(brightness), .number(321), .number(99), .number(0)])
+                ])
+            ])
+        }
+        return .object([
+            "current_rule_id": .string(activeEffectID),
+            "rule_list": .array([
+                rule("L1", sceneName: ""),
+                rule("FX2", sceneName: "U3ludGhldGlj")
+            ])
+        ])
     }
 
     private func component(_ id: String) -> JSONValue {
@@ -378,13 +406,27 @@ struct TapoAdapterTests {
         _ = try await adapter.execute(.setLightEffect(effectID: "FX2"), on: device.id)
         #expect(await server.effectEnabled == true)
         #expect(await server.activeEffectID == "FX2")
+        #expect(await server.effectBrightnesses["FX2"] == 60)
+        #expect(await server.lastEditedEffectRule?["id"]?.stringValue == "FX2")
+
+        _ = try await adapter.execute(.setBrightness(percent: 41), on: device.id)
+        #expect(await server.effectBrightnesses["FX2"] == 41)
+        #expect(await server.brightness == 60)
+        let editedStates = try #require(await server.lastEditedEffectRule?["color_status_list"]?.arrayValue)
+        #expect(editedStates.allSatisfy { $0.arrayValue?.first?.intValue == 41 })
+        let effectDevice = try #require(try await adapter.discoverDevices().first)
+        #expect(effectDevice.state[.brightnessPercent]?.intValue == 41)
 
         _ = try await adapter.execute(.clearLightEffect, on: device.id)
         #expect(await server.effectEnabled == false)
 
         let methods = await server.plaintextMethods
         #expect(methods.contains("set_device_info"))
+        #expect(methods.contains("edit_dynamic_light_effect_rule"))
         #expect(methods.contains("set_dynamic_light_effect_rule_enable"))
+        let editIndex = try #require(methods.firstIndex(of: "edit_dynamic_light_effect_rule"))
+        let enableIndex = try #require(methods.firstIndex(of: "set_dynamic_light_effect_rule_enable"))
+        #expect(editIndex < enableIndex)
         await adapter.stop()
     }
 
