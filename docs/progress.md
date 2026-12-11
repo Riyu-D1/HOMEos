@@ -37,7 +37,7 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | Area | Status | Evidence |
 |---|---|---|
 | HomeCore foundation | macOS `swift build` passes | domain model, adapter protocol, persistence, credential-store abstraction, event bus, `HomeController` facade |
-| Complete HomeCore test suite | **87 tests in 16 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac after the homecore-cli milestone |
+| Complete HomeCore test suite | **89 tests in 16 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac after the homecore-cli milestone |
 | Tapo KLAP v1/v2 crypto | fixture/reference-vector tested | exact upstream-derived vectors for auth hashes, handshake digests, AES-CBC payloads, sequence/signature validation |
 | Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough |
 | Tapo UDP discovery framing | reference-vector tested | XOR algorithm, CRC32, modern discovery header/CRC framing, RSA OAEP-SHA1 round trip |
