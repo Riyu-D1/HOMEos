@@ -19,6 +19,12 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
     private var rejectedCommands: Set<DeviceCommand> = []
     private var refreshError: Error?
     private var startError: Error?
+    private var holdFirstRefresh = false
+    private var firstRefreshReleaseRequested = false
+    private var firstRefreshContinuation: CheckedContinuation<Void, Never>?
+    private var holdFirstExecution = false
+    private var firstExecutionReleaseRequested = false
+    private var firstExecutionContinuation: CheckedContinuation<Void, Never>?
     private var startErrorHealthState: AdapterHealthState = .offline
     private var startErrorRetryAt: Date?
     private(set) var executedCommands: [DeviceCommand] = []
@@ -94,10 +100,43 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
         refreshCount
     }
 
+    func executionCallCount() -> Int {
+        executionCount
+    }
+
+    func holdFirstRefreshForTest() {
+        holdFirstRefresh = true
+        firstRefreshReleaseRequested = false
+    }
+
+    func releaseFirstRefreshForTest() {
+        firstRefreshReleaseRequested = true
+        firstRefreshContinuation?.resume()
+        firstRefreshContinuation = nil
+    }
+
+    func holdFirstExecutionForTest() {
+        holdFirstExecution = true
+        firstExecutionReleaseRequested = false
+    }
+
+    func releaseFirstExecutionForTest() {
+        firstExecutionReleaseRequested = true
+        firstExecutionContinuation?.resume()
+        firstExecutionContinuation = nil
+    }
+
     func refreshAll() async throws {
-        let delay = refreshCount == 0 ? refreshDelayNanos : subsequentRefreshDelayNanos
+        let isFirst = refreshCount == 0
+        let delay = isFirst ? refreshDelayNanos : subsequentRefreshDelayNanos
         refreshCount += 1
-        if delay > 0 {
+        if isFirst && holdFirstRefresh {
+            if !firstRefreshReleaseRequested {
+                await withCheckedContinuation { continuation in
+                    firstRefreshContinuation = continuation
+                }
+            }
+        } else if delay > 0 {
             try? await Task.sleep(nanoseconds: delay)
         }
         if let refreshError {
@@ -109,9 +148,16 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
     func refresh(deviceID: DeviceID) async throws {}
 
     func execute(_ command: DeviceCommand, on deviceID: DeviceID) async throws -> CommandResult {
-        let delay = executionCount == 0 ? executionDelayNanos : subsequentExecutionDelayNanos
+        let isFirst = executionCount == 0
+        let delay = isFirst ? executionDelayNanos : subsequentExecutionDelayNanos
         executionCount += 1
-        if delay > 0 {
+        if isFirst && holdFirstExecution {
+            if !firstExecutionReleaseRequested {
+                await withCheckedContinuation { continuation in
+                    firstExecutionContinuation = continuation
+                }
+            }
+        } else if delay > 0 {
             try? await Task.sleep(nanoseconds: delay)
         }
         executedCommands.append(command)
@@ -726,6 +772,7 @@ struct HomeControllerTests {
         )
         let adapter = MockAdapter(device: device, refreshDelayNanos: 250_000_000, subsequentRefreshDelayNanos: 20_000_000)
         await controller.registerAdapter(adapter)
+        await adapter.holdFirstRefreshForTest()
 
         let firstRefresh = Task { try await controller.refreshIntegration(id: "mock") }
         var observedLoading = false
@@ -737,10 +784,16 @@ struct HomeControllerTests {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         #expect(observedLoading)
+        for _ in 0..<100 {
+            if await adapter.refreshCallCount() == 1 { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(await adapter.refreshCallCount() == 1)
 
         let secondRefresh = Task { try await controller.refreshIntegration(id: "mock") }
         try await secondRefresh.value
         #expect(await controller.loadingState().refreshingIntegrationIDs.contains("mock"))
+        await adapter.releaseFirstRefreshForTest()
         try await firstRefresh.value
         #expect(await controller.loadingState().refreshingIntegrationIDs.isEmpty)
     }
@@ -765,6 +818,7 @@ struct HomeControllerTests {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
 
+        await adapter.holdFirstExecutionForTest()
         let firstCommand = Task { try await controller.execute(.setPower(true), on: deviceID) }
         var observedExecuting = false
         for _ in 0..<20 {
@@ -775,10 +829,16 @@ struct HomeControllerTests {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         #expect(observedExecuting)
+        for _ in 0..<100 {
+            if await adapter.executionCallCount() == 1 { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(await adapter.executionCallCount() == 1)
 
         let secondCommand = Task { try await controller.execute(.setPower(false), on: deviceID) }
         _ = try await secondCommand.value
         #expect(await controller.loadingState().executingDeviceIDs.contains(deviceID))
+        await adapter.releaseFirstExecutionForTest()
         _ = try await firstCommand.value
         #expect(await controller.loadingState().executingDeviceIDs.isEmpty)
     }

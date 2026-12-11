@@ -1,6 +1,8 @@
 import Foundation
 
 public final class AdapterEventBroadcaster: @unchecked Sendable {
+    private static let streamBufferLimit = 100
+
     private let lock = NSLock()
     private var continuations: [UUID: AsyncStream<AdapterEvent>.Continuation] = [:]
     private var deviceSnapshot: [DeviceID: Device] = [:]
@@ -33,7 +35,7 @@ public final class AdapterEventBroadcaster: @unchecked Sendable {
 
     public func stream() -> AsyncStream<AdapterEvent> {
         let id = UUID()
-        return AsyncStream { continuation in
+        return AsyncStream(bufferingPolicy: .bufferingNewest(Self.streamBufferLimit)) { continuation in
             continuation.onTermination = { [weak self] _ in
                 self?.removeContinuation(id)
             }
