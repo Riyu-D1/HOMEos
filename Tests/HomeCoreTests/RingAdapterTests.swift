@@ -292,6 +292,35 @@ struct RingAdapterTests {
         await adapter.stop()
     }
 
+    @Test func staleCloudStateDoesNotOverwriteRecentCommandDuringSuppressionWindow() async throws {
+        final class MutableDate: @unchecked Sendable {
+            var date = Date(timeIntervalSince1970: 1_000)
+        }
+        let mutableDate = MutableDate()
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(
+            http: http,
+            store: store,
+            commandRefreshDelay: 5,
+            dateProvider: { mutableDate.date }
+        )
+        _ = try await adapter.discoverDevices()
+
+        let result = try await adapter.execute(.setCameraLight(true), on: DeviceID(integrationID: "ring.test", nativeID: "48291001"))
+        #expect(result.status == .completed)
+        var devices = try await adapter.discoverDevices()
+        #expect(devices.first { $0.nativeID == "48291001" }?.state[.cameraLightOn]?.boolValue == true)
+
+        mutableDate.date = mutableDate.date.addingTimeInterval(6)
+        devices = try await adapter.discoverDevices()
+        #expect(devices.first { $0.nativeID == "48291001" }?.state[.cameraLightOn]?.boolValue == false)
+    }
+
     @Test func cameraLightAndSirenCommandsUseCapabilityValidationAndVerifiedRefresh() async throws {
         let cloud = RingFixtureCloud()
         let http = ScriptedHTTPClient { request in
@@ -592,14 +621,21 @@ struct RingAdapterTests {
         #expect(await concurrency.maximumActiveCount == 1)
     }
 
-    private func makeAdapter(http: ScriptedHTTPClient, store: InMemoryCredentialStore, pollInterval: TimeInterval = 3600) -> RingAdapter {
+    private func makeAdapter(
+        http: ScriptedHTTPClient,
+        store: InMemoryCredentialStore,
+        pollInterval: TimeInterval = 3600,
+        commandRefreshDelay: TimeInterval = 0,
+        dateProvider: @escaping @Sendable () -> Date = Date.init
+    ) -> RingAdapter {
         RingAdapter(
             instance: IntegrationInstance(id: "ring.test", kind: .ring, displayName: "Ring"),
             credentialStore: store,
             client: RingAPIClient(httpClient: http),
             pollInterval: pollInterval,
-            commandRefreshDelay: 0,
-            sleep: { _ in }
+            commandRefreshDelay: commandRefreshDelay,
+            sleep: { _ in },
+            dateProvider: dateProvider
         )
     }
 

@@ -121,7 +121,7 @@ Implemented under `Sources/HomeCore/Ring/`:
 
 - form-encoded password/2FA OAuth login with Basic client authentication, hardware-ID persistence, single-flight refresh-token rotation and wrapped `ring-client-api` refresh-token decoding;
 - Ring session creation/recreation, authenticated device fetch, pinned doorbell-history fetch, freshness-bounded snapshot/recording URL helpers, floodlight and siren endpoints;
-- camera/doorbell mapping into camera, connectivity, battery, motion/ding event-history, camera-light and siren capabilities;
+- camera/doorbell mapping into camera, connectivity, battery, motion/ding event-history, camera-light and siren capabilities, including upstream-style suppression of lagging cloud state immediately after light/siren writes;
 - one-minute polling with old-event baseline suppression and honest degraded health because realtime push/live view are unavailable in the native baseline;
 - HomeController capability routing, with siren marked sensitive in the shared command model;
 - a root-cause event-broadcaster fix so late facade observers replay the adapter's latest device snapshot instead of missing initial discovery.
@@ -251,7 +251,7 @@ The older research plan's optional Ring/Home Assistant bridge work is **not** a 
 Locally verified at the top-of-stack implementation state:
 
 - `swift build` passes.
-- 145/145 tests in 19 suites pass with both `swift test` and `./scripts/test-local.sh` at the sanitized-capture handoff state.
+- 146/146 tests in 19 suites pass with both `swift test` and `./scripts/test-local.sh` at the sanitized-capture handoff state.
 - `scripts/build-unsigned-ipa.sh` performs the generic iOS build, links an arm64/minimum-iOS-15.0 executable and produces `build/unsigned-ipa/HOMEos-unsigned.ipa`.
 - `scripts/test-ios-simulator.sh` passes on an available iPadOS 26.5 iPad simulator and verifies HomeCore startup, Keychain CRUD/update/delete and Security RSA generation through `HOMEOS_SIMULATOR_TEST: PASS`.
 - Tapo, Hive and Ring adapters are implemented through the capability model and `HomeController`; `homecore-cli` implements login/list/control for all three.

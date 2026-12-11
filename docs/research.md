@@ -492,6 +492,7 @@ The first native Ring baseline now exists in `Sources/HomeCore/Ring/` and is fix
 - access-token refresh before expiry, refresh-token rotation persistence, one retry after an unauthorized API response, and session recreation after token refresh or after 12 hours;
 - `/clients_api/session`, `/clients_api/ring_devices`, pinned `/clients_api/doorbots/{id}/history` event history with lossless 64-bit ding-ID parsing, freshness-bounded snapshot requests, recording-URL, floodlight and siren endpoints (including the JSON `null` PUT body required by current Ring servers);
 - camera/doorbell mapping into HomeCore capabilities for camera metadata, connectivity, battery, motion/ding event history, camera light and siren;
+- upstream-style post-write suppression so recently commanded camera-light/siren state is not overwritten by lagging cloud reads during the verification delay window;
 - one-minute polling for devices and recent event history. Existing history is treated as a baseline so old events are not replayed as new after startup;
 - HomeController routing/validation, including sensitive siren commands.
 
