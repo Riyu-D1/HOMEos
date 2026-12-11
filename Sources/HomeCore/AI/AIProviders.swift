@@ -16,7 +16,7 @@ enum AIProviderSupport {
     {"type":"setLightEffect","effectID":"effect id"}
     {"type":"clearLightEffect"}
     {"type":"setThermostatSetpoint","celsius":21.0}
-    {"type":"setThermostatMode","mode":"schedule|manual|off"}
+    {"type":"setThermostatMode","mode":"schedule|manual|heat|off"}
     {"type":"startHeatingBoost","minutes":30,"targetCelsius":22.0}
     {"type":"stopHeatingBoost"}
     {"type":"setHeatOnDemand","value":true}
