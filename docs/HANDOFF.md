@@ -17,7 +17,7 @@ The next cloud Mac revalidated `main` before writing feature code. Important cor
 - There is still **no unsigned `.ipa` script** on `main`, so it could not be run.
 - `docs/licenses.md` does not exist yet, even though the user asked future sessions to read it; it must be written in the documentation milestone.
 - `docs/frontend-contract.md` does not exist yet.
-- GitHub Actions `main` has one failing `macos-build-test-ios` job. The job log is unavailable through the current integration, so the exact cause is unresolved rather than proven to be billing or source-related.
+- GitHub Actions `main` has one failing `macos-build-test-ios` job. Earlier jobs failed before startup with reported account payment/spending-limit restrictions for macOS runners; current logs remain unavailable, but the same command sequence passes from a clean local checkout.
 
 The rest of this file is the prior handoff. Treat machine-specific failure claims in sections 1 and 5 as historical local-Mac evidence unless confirmed again.
 
@@ -262,7 +262,7 @@ Not verified / definition-of-done blockers:
 - No physical iPad mini 4/TrollStore installation has been performed. Runtime Swift-library compatibility, local-network permission, Keychain entitlements, memory use and actual device control remain hardware-validation tasks.
 - No iPadOS 15 simulator runtime exists in the cloud image; simulator evidence is from iPadOS 26.5.
 - SwiftPM's simulator test host could not receive the Keychain entitlement, so the focused Keychain/Security proof is the entitlement-bearing app-shell smoke path rather than the whole unit suite on a simulator.
-- CI is not green: all macOS jobs fail before useful logs are retrievable (`BlobNotFound`). The repository is still private at this audit; private-repo Actions billing/spending-limit state is the leading but unproven explanation.
+- CI is not green: all macOS jobs fail before useful logs are retrievable (`BlobNotFound`). Earlier startup failures reported account payment/spending-limit restrictions for macOS runners. The full CI command sequence passes from a clean local checkout, so the failure is environmental/runner-side rather than reproduced source breakage. CI triggers are now limited to pull requests, manual dispatches and `main` pushes to avoid duplicate stacked-branch macOS jobs.
 - No PR in stack #8 has merged into `main`; `main` remains `94ad0c26d035fc37b7231ba543ae11185fc7f3d9`.
 
 ## 5. Known failures, risks and open questions
@@ -272,7 +272,7 @@ Not verified / definition-of-done blockers:
 - Local plain `swift test` fails before running tests with `no such module 'Testing'` because of the machine's Command Line Tools/Xcode licence state. Use `./scripts/test-local.sh` locally.
 - Local iOS `xcodebuild` exits 69 until the user accepts the Xcode licence with `sudo xcodebuild -license`.
 - The user's Mac had severe disk pressure earlier. Space is sufficient at handoff time, but avoid clean builds and large unnecessary artifacts.
-- GitHub Actions macOS jobs fail before useful logs are available. The most consistent evidence remains private-repository Actions billing/spending-limit state; exact failure logs cannot be retrieved through the available tooling.
+- GitHub Actions macOS jobs fail before useful logs are available. Earlier startup failures reported account payment/spending-limit restrictions, and exact current failure logs cannot be retrieved through the available tooling.
 
 ### Platform/portability
 

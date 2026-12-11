@@ -28,7 +28,7 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | `./scripts/test-local.sh` | **PASS**, 58 tests in 14 suites | Still passes, but its licence workaround is no longer needed on this cloud Mac. |
 | iOS `xcodebuild` check | **PASS**, exit 0, using iPhoneOS 26.5 SDK with `arm64-apple-ios15.0` target | Prior handoff said Xcode licence exit 69 on the user's local Mac. |
 | unsigned `.ipa` script | **ABSENT** | No such script exists on `main`, so there is nothing to run yet. |
-| GitHub Actions on `main` | **FAILING**, one `macos-build-test-ios` job | The job log is unavailable through the integration, so the exact failure is unverified. It cannot yet be honestly attributed to source or billing. |
+| GitHub Actions on `main` | **FAILING**, one `macos-build-test-ios` job | Earlier jobs failed before startup with reported account payment/spending-limit restrictions for macOS runners. Current job logs remain unavailable, but the full command sequence passes from a clean local checkout, so no source-build failure has been reproduced. |
 | `docs/licenses.md` | **ABSENT** | The user's orientation list expected it, but it was never committed. |
 | `docs/frontend-contract.md` | **ABSENT** | Matches the previous handoff: still to be written. |
 
@@ -70,7 +70,7 @@ Fresh validation of the exact pre-refinement top-of-stack commit `39eb38d6c26e1e
 | `scripts/build-unsigned-ipa.sh` | **PASS**, produced `build/unsigned-ipa/HOMEos-unsigned.ipa` |
 | `scripts/test-ios-simulator.sh` | **PASS**, `HOMEOS_SIMULATOR_TEST: PASS` on an available modern iPad simulator |
 
-The repository is still private. CI remains red and logs remain unavailable, so the exact CI failure is still unverified rather than proven to be billing.
+The repository is still private. CI remains red and current logs are unavailable, but earlier startup failures reported account payment/spending-limit restrictions and a clean local checkout passes the full CI command sequence.
 
 ## Verified locally
 
@@ -106,6 +106,7 @@ The repository is still private. CI remains red and logs remain unavailable, so 
 | Foreground lifecycle sync | scripted unit tested only | stopped adapters use their initial `start()` sync without a duplicate facade refresh; already-running adapters still refresh on foreground, and failed starts are retried through the refresh path |
 | Bounded persisted history | scripted unit tested only | event insertion automatically retains at most 1,000 events within seven days; command-result insertion retains at most 500 results within 30 days, protecting long-running storage on the 2 GB iPad target |
 | Adapter health event churn | scripted unit tested only | repeated unchanged adapter health refreshes the snapshot without emitting duplicate `.adapterHealthChanged` activity events, preventing normal polling from flooding bounded history |
+| CI trigger cost | implemented only | CI now runs for pull requests, manual dispatches and pushes to `main` only, avoiding duplicate push+pull_request macOS jobs on every stacked-branch update; this does not prove the existing private-repo runner failure is fixed |
 | Diagnostic error redaction | scripted unit tested only | facade diagnostics/command failures and adapter health/error paths apply shared key-value, bearer/authorization/cookie, email, JWT and long-token redaction before diagnostics persist; embedded malformed/escaped responses remain best-effort rather than a secrecy proof |
 | Ring polling reconnect health | scripted failure/recovery fixture tested only | failed device polling publishes offline health with a retry timestamp; event-history failure is reported as degraded motion/ding capability health instead of falsely claiming recovered history, with the latest Ring Retry-After rate-limit delay honoured across mixed device failures and applied to startup/manual polling schedules; successful polling restores the explicit native degraded realtime/live-view limitation state; no live Ring outage has been tested |
 | Adapter device snapshots | unit tested | late `HomeController` observers replay the latest adapter device snapshot, avoiding missed initial discovery races |
@@ -134,7 +135,7 @@ The repository is still private. CI remains red and logs remain unavailable, so 
 | iOS 15 xcodebuild passes | **Yes locally as a compile/package check; not an iOS 15 runtime test** | Generic iOS Release build succeeds inside `scripts/build-unsigned-ipa.sh`; linked executable is arm64 with minimum iOS 15.0. The cloud image has no iPadOS 15 simulator runtime. |
 | Simulator Keychain/Security tests pass | **Yes as an app smoke test on a modern simulator; not the full Swift test suite and not iOS 15** | `scripts/test-ios-simulator.sh` observes `HOMEOS_SIMULATOR_TEST: PASS` for `HomeController` startup, Keychain CRUD/update/delete and Security RSA generation on an available iPadOS 26.5 iPad simulator. SwiftPM's simulator XCTest host could not receive the required Keychain entitlement, so the unit suite itself is macOS-only. |
 | Unsigned `.ipa` builds | **Yes locally; physical install unverified** | `scripts/build-unsigned-ipa.sh` produces `build/unsigned-ipa/HOMEos-unsigned.ipa` with no Apple identity, an ad-hoc/fake signature, TrollStore keychain/multicast entitlements and validated ZIP/plist/Mach-O structure. It has not been installed through TrollStore on the iPad mini 4. |
-| CI green on main | **No** | All stacked PR checks currently fail before usable logs (`BlobNotFound`). The repository is still private at the time of this audit; private-repo Actions billing is the leading hypothesis. Nothing has merged to `main`, so there is no green-main result. |
+| CI green on main | **No** | All stacked PR checks currently fail before usable logs (`BlobNotFound`). Earlier startup failures reported account payment/spending-limit restrictions for macOS runners; the repository is still private. Nothing has merged to `main`, so there is no green-main result. |
 | `docs/frontend-contract.md` fully describes the UI-phase API | **Yes, with gaps explicitly stated** | The contract covers startup/lifecycle, canonical integrations, restoration, interactive auth, snapshots/events, room assignment, capability/state/command mapping, sensitive commands, adapter health, ecosystem caveats, Ring helper APIs, credential rules and unavailable features. |
 | `docs/progress.md` and `docs/HANDOFF.md` honest/current | **Yes after this audit** | Remaining gaps are listed here and in `docs/HANDOFF.md`. |
 | PRs merged into main | **No** | Stack #8 is open: PRs #6, #7, #9, #10 and #11 are mergeable but unmerged because checks are failing and the repository visibility/billing blocker is unresolved. Current `main` remains `94ad0c26d035fc37b7231ba543ae11185fc7f3d9`. |
@@ -187,7 +188,7 @@ The backend implementation therefore reaches the requested code/test/package mil
 ## Environment blockers
 
 - Local plain `swift test` fails before running tests with `no such module 'Testing'` because `xcode-select` points at Command Line Tools and the Xcode licence is not accepted. Use `./scripts/test-local.sh` locally; the final run passed 58 tests in 14 suites.
-- Local `xcodebuild`/iOS validation exits 69 until the Xcode licence is accepted with administrator privileges (`sudo xcodebuild -license`). `.github/workflows/ci.yml` exists and triggers on push/PR, but every macOS job so far has failed before usable logs became available. Log fetches return `BlobNotFound`; private-repository Actions billing/spending-limit state is the leading hypothesis, not a verified fact. No CI build/test result is available yet.
+- Local `xcodebuild`/iOS validation exits 69 until the Xcode licence is accepted with administrator privileges (`sudo xcodebuild -license`). `.github/workflows/ci.yml` now triggers on pull requests, manual dispatches and `main` pushes rather than duplicating push+pull_request jobs for every stacked-branch update. Earlier macOS jobs failed before startup with reported account payment/spending-limit restrictions; newer log fetches return `BlobNotFound`. The same command sequence passes from a clean local checkout, but no hosted CI build/test result is available yet.
 - The Mac's system disk was nearly full during earlier implementation. HOMEos build artifacts were cleaned once with `swift package clean`; no user data was removed. Disk space is sufficient at the time of this update, but the broader disk issue still needs attention.
 
 ## Security and credential handling notes
