@@ -1,0 +1,271 @@
+# HOMEos handoff
+
+Last updated: 2026-12-11
+
+This repository is the complete handoff source for the next Devin Cloud session. Do not rely on local files outside the repo. The user's product constraints remain authoritative: native Swift only, iPad mini 4/A8/2 GB RAM, iPadOS 15 deployment target, no mandatory server, no web-view UI, no SwiftUI frontend in this phase.
+
+## 1. Current verification evidence
+
+### Local macOS results immediately before handoff
+
+| Check | Exact result | Notes |
+|---|---|---|
+| `swift build` | **PASS**, exit 0 | Build completed successfully for the package and `homecore-cli` scaffold. |
+| `swift test` | **FAILS BEFORE RUNNING TESTS**, exit 1 | Environment/toolchain failure only: every failure is `no such module 'Testing'` because `xcode-select` points at Command Line Tools and the installed Xcode licence is not accepted. No individual test failed. |
+| `./scripts/test-local.sh` | **PASS**, exit 0 | **58 tests in 14 suites passed** in about 21.4 seconds after build. This script injects the installed Xcode toolchain paths needed for Swift Testing. |
+| iOS `xcodebuild` check | **BLOCKED**, exit 69 | Command used: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -scheme HOMEos-Package -destination 'generic/platform=iOS' build CODE_SIGNING_ALLOWED=NO`. Xcode prints: `You have not agreed to the Xcode license agreements...` and exits 69. |
+| GitHub Actions iOS build | **not yet proven** | `.github/workflows/ci.yml` is present in the handoff commit. Its first cloud run must be checked because the exact generated SwiftPM scheme name and runner Xcode behaviour could not be validated locally. |
+
+### Warning that does not currently matter
+
+`./scripts/test-local.sh` emits a linker warning that `Testing.framework` was built for macOS 14 while the package targets macOS 13. It is a local toolchain-version mismatch warning only; all 58 tests still pass. It is not evidence of an iOS runtime problem.
+
+### Passing suites
+
+All suites passed in the final `./scripts/test-local.sh` run:
+
+- `CapabilityValidationTests`
+- `EventBusTests`
+- `HomeControllerTests`
+- `PersistenceTests`
+- `TapoAdapterTests`
+- `TapoCryptoTests`
+- `TapoDeviceMapperTests`
+- `TapoSmartProtocolTests`
+- `TapoTransportTests`
+- `HiveAdapterTests`
+- `HiveAPIClientTests`
+- `HiveAuthServiceTests`
+- `HiveDeviceMapperTests`
+- `HiveSRPTests`
+
+No currently known test is flaky. One Hive event-ordering race in `failedWholeHomeRefreshMarksCachedDevicesStaleWithoutClaimingTheyAreOffline` was found during parallel full-suite execution and fixed by subscribing deterministically before starting the adapter; the fixed test passed in the final full run.
+
+## 2. What is done and verified
+
+### Repository/research/architecture foundation
+
+- `docs/research.md` contains per-ecosystem feasibility classification, dependency pins, source links, risks and behavioural notes.
+- `docs/architecture.md` contains the system design, Mermaid diagrams, adapter/capability model, authentication model, persistence/event design, AI plan, bridge plan and CLI/frontend boundaries.
+- The original product brief is preserved under `docs/brief/`.
+- `AGENTS.md` records build/test and dependency/security rules for future agents.
+
+### HomeCore foundation
+
+Implemented under `Sources/HomeCore/`:
+
+- domain identifiers, home/room/device models and capability model;
+- typed command model and capability validation;
+- device-state keys/values, event and health models;
+- `IntegrationAdapter` and interactive-authentication protocols;
+- `CredentialStore` protocol, in-memory store and Apple Keychain implementation;
+- GRDB-backed persistence controller for integration/device/state/event/settings data;
+- event bus/broadcasters and foreground-refresh behaviour in `HomeController`;
+- public facade direction for a later SwiftUI frontend.
+
+Verification is fixture/unit-test based only; there is no real UI or live-device integration yet.
+
+### Tapo local adapter milestone
+
+Implemented under `Sources/HomeCore/Tapo/`:
+
+- UDP discovery framing/parsing primitives and XOR/reference CRC behaviour;
+- KLAP v1/v2 cryptography and transport;
+- AES `securePassthrough` transport and RSA key handling;
+- SMART protocol envelopes, batching and error mapping;
+- component/capability mapper for plugs/bulbs;
+- adapter discovery, polling scaffolding, manual-host fallback and command execution for power/brightness/HSV/colour temperature/light effects.
+
+Verified only against synthetic fixtures, scripted transport servers and independently derived reference vectors. No physical Tapo device has been contacted.
+
+### Hive cloud adapter fixture milestone
+
+Implemented under `Sources/HomeCore/Hive/`:
+
+- Hive SSO configuration scraping;
+- AWS Cognito user-pool SRP implementation using pure-Swift `BigInt` and CryptoKit HMAC/SHA-256;
+- interactive username/password login and SMS challenge continuation;
+- remembered-device registration, remembered status check and device-password-verifier login;
+- refresh-token rotation handling, refresh at 90% lifetime and pyhive-style relogin retry behaviour;
+- Cognito error mapping and device forget/sign-out;
+- Beekeeper `/1.0/nodes/all` client using the raw ID token in `Authorization` (no `Bearer` prefix) and pinned pyhive headers/timeouts;
+- whole-home single-flight fetch, 120-second effective polling gate, approximately 30-second retry after failure, stale-state publication and post-write verification refresh;
+- product mapping for heating, TRV control, hot water, active plugs, warm-white/tuneable/colour-tuneable lights, contact sensors and motion sensors;
+- command payloads for heating/hot-water modes and boost, light/plug power, brightness, colour temperature and HSV;
+- offline-device write rejection before network I/O;
+- redaction of stored/pending credentials, device secrets, tokens and JWT-shaped strings in user-facing error/health messages.
+
+Verification is extensive but still fixture/scripted-reference based. In particular, deterministic synthetic vectors validate password-SRP and device-SRP keys/signatures, and the adapted pyhive anonymised `/nodes/all` payload validates real response shapes. No live Hive account has been contacted.
+
+## 3. In-progress work and next concrete steps
+
+### 3.1 Hive adapter live validation and deferred capability work
+
+Relevant files:
+
+- `Sources/HomeCore/Hive/HiveAdapter.swift`
+- `Sources/HomeCore/Hive/HiveAuthService.swift`
+- `Sources/HomeCore/Hive/HiveCognitoClient.swift`
+- `Sources/HomeCore/Hive/HiveAPIClient.swift`
+- `Sources/HomeCore/Hive/HiveDeviceMapper.swift`
+- `Sources/HomeCore/Hive/HiveSRP.swift`
+- `Tests/HomeCoreTests/Hive*Tests.swift`
+- `Tests/HomeCoreTests/Fixtures/hive/`
+
+Next concrete steps, in order:
+
+1. Exercise the adapter through `homecore-cli` against the user's real Hive account once the CLI is implemented; do not hardcode credentials.
+2. Validate live SSO configuration scraping, first password login, SMS challenge, remembered-device registration and subsequent remembered-device login.
+3. Validate Beekeeper token acceptance, refresh rotation, rate limiting, grouped heating behaviour, TRV writes and boost `props.previous` restoration on real devices.
+4. Validate account temperature-unit behaviour on a real Fahrenheit account if available. Current conversion follows HA/pyhive account-unit semantics, but upstream documentation is inconsistent and the pinned fixture is Celsius.
+5. Measure optimised SRP login cost on the actual iPad mini 4/A8. Debug tests on the Intel Mac are slow because pure-Swift BigInt modular exponentiation is expensive; this is not yet evidence about release-mode A8 performance.
+6. Only after live validation, consider schedule editing, Heat on Demand, Sense safety sensor types, siren/alarm semantics, hub diagnostics and Hive actions. These are deliberately not represented by generic/inaccurate capabilities.
+
+### 3.2 CI/iOS validation
+
+Relevant file:
+
+- `.github/workflows/ci.yml`
+
+Next concrete steps:
+
+1. Inspect the first GitHub Actions run after the handoff push/PR.
+2. If scheme resolution fails, inspect the `Resolve SwiftPM package scheme` step output and correct the scheme selection.
+3. Confirm `swift build`, `swift test` and the generic iOS destination build all pass on the macOS runner.
+4. If the iOS destination build surfaces iOS-only compile errors, fix those before starting Ring/AI features.
+
+### 3.3 Tapo live-device validation
+
+Relevant files:
+
+- `Sources/HomeCore/Tapo/`
+- `Tests/HomeCoreTests/Tapo*Tests.swift`
+
+Next concrete steps:
+
+1. Implement real CLI commands, then run discovery/login/list/control against the user's actual Tapo devices.
+2. Validate UDP broadcast behaviour and iOS local-network permission on the iPad.
+3. Validate KLAP/AES interoperability against real firmware and manual-host probing.
+4. Decide whether to port legacy XOR control transport, hub child devices, smart-camera transport and dynamic light-effect brightness editing.
+
+## 4. Work not started, in the original plan order
+
+1. **Ring native/bridge split and optional bridge service** — research/design done, implementation not started. No `/bridge` implementation exists yet.
+2. **Optional Home Assistant bridge adapter** — research/design done, implementation not started.
+3. **Provider-independent AI layer** — not started. No tool registry, mock-provider tests, confirmation flow or AI facade implementation exists yet.
+4. **Real `homecore-cli` commands** — not started. `Sources/homecore-cli/main.swift` is still a one-line scaffold and cannot log in, list devices, execute commands, tail events or query AI.
+5. **Unsigned TrollStore IPA build script and iOS app validation** — not started. There is no app target and no IPA script yet.
+6. **`docs/frontend-contract.md`** — not started. `docs/architecture.md` describes the intended API direction, but the exact frontend contract document still needs to be written.
+7. **Final definition-of-done audit** — not complete because the above items are absent and no real devices have been tested.
+
+## 5. Known failures, risks and open questions
+
+### Environment/toolchain
+
+- Local plain `swift test` fails before running tests with `no such module 'Testing'` because of the machine's Command Line Tools/Xcode licence state. Use `./scripts/test-local.sh` locally.
+- Local iOS `xcodebuild` exits 69 until the user accepts the Xcode licence with `sudo xcodebuild -license`.
+- The user's Mac had severe disk pressure earlier. Space is sufficient at handoff time, but avoid clean builds and large unnecessary artifacts.
+- The exact GitHub-hosted SwiftPM scheme name for the iOS build is not locally proven; the workflow contains dynamic scheme resolution but still needs its first run checked.
+
+### Platform/portability
+
+- Plain Linux Swift is **not currently a supported verification target** for this package. The crypto code imports Apple-only `CryptoKit`/`CommonCrypto` directly, and Keychain/RSA functionality depends on Security.framework. Domain logic is mostly portable in principle, but do not claim Linux build/test support without first introducing a portable crypto abstraction/dependency and validating it.
+- macOS/Xcode are required for Keychain/Security framework behaviour, iOS builds, any future unsigned `.ipa` packaging and real iPad installation validation.
+- GitHub Actions `macos-15` is the intended cloud validation environment.
+
+### Tapo open questions
+
+- Real firmware may choose TPAP/SPAKE2+ or other unsupported encryption; current behaviour must detect/report this rather than pretending support.
+- UDP broadcast, router client isolation and iOS local-network privacy permission are unvalidated.
+- KLAP/AES fixture success does not prove real firmware interoperability.
+- Energy methods and light-effect details vary by model/firmware.
+
+### Hive open questions
+
+- Live Cognito/SMS/device-registration behaviour can differ from scripted fixtures.
+- Fahrenheit-account min/max semantics need live evidence. The implementation treats explicit `minHeat`/`maxHeat` as account-unit values and the hard-coded fallback 5–32 as physical Celsius bounds.
+- Group heating products and TRV writes need live validation.
+- Boost restoration depends on server-maintained `props.previous` and needs real-device confirmation.
+- Hive cloud rate limits are unknown; the 120-second polling gate follows effective pinned HA/pyhive behaviour rather than an official limit.
+- `nathermostat` is present in the pyhive fixture but is deliberately unsupported because it is absent from pinned HA's supported product map.
+- Sense safety detections and siren/alarm behaviour must not be mapped onto generic motion/light capabilities. In particular, `SIREN001` warm-white-light-shaped hardware is explicitly omitted rather than exposed as a lamp.
+
+### Ring open questions
+
+- No implementation exists yet. Research favours native unofficial REST/auth/media metadata plus a LAN Node bridge for FCM events and WebRTC/live view.
+- Ring's official private-app API is strategically important but requires a server backend, developer onboarding/allowlisting, public webhook infrastructure for push-style events and possibly a paid Ring Protect plan/trial. It is an optional future backend mode, not the baseline.
+
+## 6. Decisions made so far and why
+
+1. **Home Assistant core is the behavioural reference, not a runtime dependency.** The project ports behaviour from maintained HA integrations and their pinned libraries instead of embedding HA.
+2. **Exact behavioural pins used so far:**
+   - Tapo: HA `tplink` behaviour with pinned `python-kasa==0.13.0`; `plugp100` and MIT `tapo-rs` are secondary references.
+   - Hive: HA `hive` with pinned `pyhive-integration==1.0.10`.
+   - Ring research: HA `ring` with pinned `ring-doorbell==0.11.0`; MIT `ring-client-api` remains the likely Node bridge implementation dependency.
+3. **No GPL implementation or fixture copying.** `python-kasa`/`plugp100` are behavioural references only. The Hive `/nodes/all` fixture is copied/adapted from MIT-licensed pyhive with attribution and licence in `Tests/HomeCoreTests/Fixtures/hive/`.
+4. **Canonical Celsius inside HomeCore.** Hive account-unit conversion belongs at the adapter boundary because HA/pyhive label raw values with the account unit rather than converting them.
+5. **No invented capabilities.** Unsupported Hive products are omitted. Motion sensors use a read-only `motionSensor` capability rather than realtime `motionEvents`; boost duration has no invented 360-minute ceiling because no solid upstream evidence was found.
+6. **Hive is cloud polling only.** The adapter uses a 120-second effective default gate, single-flight whole-home fetch, immediate refresh after successful writes and stale marking after failure. It does not pretend motion/contact changes are realtime pushes.
+7. **Credentials never belong in SQLite or repo files.** They are behind `CredentialStore`/Keychain. AI must later receive only device names/capabilities/states, never credentials.
+8. **GRDB and BigInt are exact dependency pins.** GRDB supports the persistence target; BigInt is pure Swift and supports the required Cognito modular arithmetic without porting AWS SDK code. Do not float dependency versions.
+9. **The optional bridge is justified only for Ring-class push/live-view complexity.** Tapo and Hive must work with the bridge off.
+10. **No SwiftUI frontend in this phase.** The deliverable is a clean core API, CLI validation path and documentation.
+
+## 7. Exact commands
+
+### On the user's Mac
+
+```bash
+cd /Users/deepakdiwan/HOMEos
+
+# Normal package build; passes locally.
+swift build
+
+# Plain test command; currently fails in this machine's toolchain with
+# "no such module 'Testing'" before running tests.
+swift test
+
+# Correct local test command on this machine; final run passed 58/58 tests.
+./scripts/test-local.sh
+
+# Focused test examples.
+./scripts/test-local.sh --filter HiveDeviceMapperTests
+./scripts/test-local.sh --filter HiveAdapterTests.fahrenheitAccountsReceiveFahrenheitWireSetpoints
+
+# Run the current CLI scaffold.
+swift run homecore-cli
+
+# Intended iOS package build check, currently blocked by the unaccepted Xcode licence.
+DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+  /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild \
+  -scheme HOMEos-Package \
+  -destination 'generic/platform=iOS' \
+  build CODE_SIGNING_ALLOWED=NO
+```
+
+If the user has accepted the licence and selected Xcode, plain `swift test` may work without `scripts/test-local.sh`.
+
+### In a clean CI/dev environment
+
+```bash
+git clone https://github.com/Riyu-D1/HOMEos.git
+cd HOMEos
+swift build
+swift test
+```
+
+Use macOS for the above. Do not assume Linux succeeds until Apple-crypto dependencies are abstracted or replaced.
+
+## 8. Git/branch context at handoff
+
+The branches were intentionally stacked in this order:
+
+1. `research/feasibility`
+2. `architecture/core`
+3. `implementation/core-foundation`
+4. `implementation/tapo-adapter`
+5. `implementation/hive-adapter`
+
+Existing PRs #1–#4 target `main` and therefore include earlier stacked commits until the predecessors are merged. Merge them in the order above. The Hive adapter handoff commit belongs on `implementation/hive-adapter` and should become the final PR in that stack.
+
+Before continuing feature work, the next session should verify that `main` contains the merged stack, fetch/pull fresh, inspect the latest CI result and only then create a new small branch for the next milestone.
