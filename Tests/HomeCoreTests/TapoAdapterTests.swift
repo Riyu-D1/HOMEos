@@ -216,6 +216,30 @@ private actor BlockingDiscoveryGate {
     }
 }
 
+private actor TapoRecoveryGate {
+    private var enabled = false
+    private var continuation: CheckedContinuation<Void, Never>?
+    private(set) var started = false
+
+    func enable() {
+        enabled = true
+    }
+
+    func waitIfEnabled() async {
+        guard enabled else { return }
+        started = true
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+        }
+    }
+
+    func release() {
+        enabled = false
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
 struct TapoAdapterTests {
     private func makeAdapter(server: TapoKlapSmartFixtureDevice, storedCredentials: TapoCredentials? = nil, deviceType: String = "SMART.TAPOBULB") async throws -> (TapoAdapter, ScriptedHTTPClient) {
         let client = ScriptedHTTPClient { request in
@@ -455,6 +479,80 @@ struct TapoAdapterTests {
         #expect(await adapter.healthSnapshot.state == .ready)
         #expect(await adapter.isPollingActive)
         await adapter.stop()
+    }
+
+    @Test func signOutDuringKnownDeviceRecoveryDoesNotRestoreSession() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let recoveryGate = TapoRecoveryGate()
+        let client = ScriptedHTTPClient { request in
+            if request.url.path == "/app/handshake1" && request.url.host == "192.0.2.30" {
+                await recoveryGate.waitIfEnabled()
+            }
+            return try await server.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        let instance = IntegrationInstance(id: "tapo-test", kind: .tapo, displayName: "Tapo Test")
+        let knownEndpoint = TapoDiscoveredDevice(
+            host: "192.0.2.30",
+            discoveryPort: 20002,
+            deviceType: "SMART.TAPOBULB",
+            deviceModel: "L530",
+            deviceID: "fixture-device-id",
+            encryptionType: .klap,
+            loginVersion: 2,
+            supportsHTTPS: false,
+            httpPort: 80
+        )
+        let rejectingEndpoint = TapoDiscoveredDevice(
+            host: "192.0.2.31",
+            discoveryPort: 20002,
+            deviceType: "SMART.TAPOBULB",
+            deviceModel: "L530",
+            deviceID: "rejecting-device-id",
+            encryptionType: .klap,
+            loginVersion: 2,
+            supportsHTTPS: false,
+            httpPort: 80
+        )
+        let discovery = MutableTapoDiscovery(endpoints: [knownEndpoint])
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+            await discovery.discover()
+        }
+
+        try await adapter.start()
+        await discovery.setEndpoints([rejectingEndpoint])
+        await server.setRejectedHosts(["192.0.2.31"])
+        await recoveryGate.enable()
+        let rediscovery = Task {
+            try await adapter.discoverDevices()
+        }
+        for _ in 0..<100 where !(await recoveryGate.started) {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(await recoveryGate.started)
+
+        try await adapter.signOut()
+        await recoveryGate.release()
+        do {
+            _ = try await rediscovery.value
+            Issue.record("stale Tapo rediscovery unexpectedly restored a signed-out session")
+        } catch is CancellationError {
+        } catch {
+            Issue.record("stale Tapo rediscovery failed with an unexpected error: \(error)")
+        }
+
+        let stored = try await store.value(for: .integration(.tapo, account: "default", kind: "cloud-credentials"), as: TapoCredentials.self)
+        #expect(stored == nil)
+        let deviceID = DeviceID(integrationID: instance.id, nativeID: "fixture-device-id")
+        do {
+            _ = try await adapter.execute(.setPower(false), on: deviceID)
+            Issue.record("stale Tapo recovery left an executable device session behind")
+        } catch HomeCoreError.deviceUnavailable {
+        } catch {
+            Issue.record("stale Tapo recovery probe failed with an unexpected error: \(error)")
+        }
     }
 
     @Test func startCanRetryAfterCredentialsAreAddedLater() async throws {
