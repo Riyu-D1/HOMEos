@@ -133,6 +133,7 @@ actor AesFixtureServer {
     let loginVersion: Int
     private let sessionKeyMaterial = Data((0..<32).map { UInt8($0) })
     private var encryptionSession: AesEncryptionSession?
+    private var networkFailureEnabled = false
     private(set) var plaintextRequests: [String] = []
     private(set) var sawAuthenticatedToken = false
 
@@ -141,7 +142,14 @@ actor AesFixtureServer {
         self.loginVersion = loginVersion
     }
 
+    func setNetworkFailureEnabled(_ enabled: Bool) {
+        networkFailureEnabled = enabled
+    }
+
     func handle(_ request: HTTPRequest) throws -> HTTPResponse {
+        if networkFailureEnabled {
+            throw TapoTransportError.transport("fixture network unavailable")
+        }
         if request.url.path != "/app" {
             return HTTPResponse(statusCode: 404, headers: [:], body: Data())
         }
@@ -182,10 +190,16 @@ actor AesFixtureServer {
 
         let innerResponse: JSONValue
         if inner["method"]?.stringValue == "login_device" {
-            innerResponse = .object([
-                "error_code": .number(0),
-                "result": .object(["token": .string("fixture-token")])
-            ])
+            let expected = encodedCredentials(credentials)
+            if inner["params"]?["username"]?.stringValue == expected.username,
+               inner["params"]?[expected.passwordField]?.stringValue == expected.password {
+                innerResponse = .object([
+                    "error_code": .number(0),
+                    "result": .object(["token": .string("fixture-token")])
+                ])
+            } else {
+                innerResponse = .object(["error_code": .number(Double(TapoSmartErrorCode.loginError))])
+            }
         } else {
             if URLComponents(url: request.url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "token" })?.value == "fixture-token" {
                 sawAuthenticatedToken = true
@@ -202,6 +216,16 @@ actor AesFixtureServer {
             "result": .object(["response": .string(String(data: encryptedResponse, encoding: .utf8) ?? "")])
         ])
         return HTTPResponse(statusCode: 200, headers: [:], body: try outerResponse.encodedData())
+    }
+
+    private func encodedCredentials(_ credentials: TapoCredentials) -> (username: String, passwordField: String, password: String) {
+        let usernameDigest = TapoCrypto.sha1(Data(credentials.username.utf8)).hexString
+        let username = Data(usernameDigest.utf8).base64EncodedString()
+        if loginVersion == 2 {
+            let password = Data(TapoCrypto.sha1(Data(credentials.password.utf8)).hexString.utf8).base64EncodedString()
+            return (username, "password2", password)
+        }
+        return (username, "password", Data(credentials.password.utf8).base64EncodedString())
     }
 
     private static func publicKey(fromPEM pem: String) -> SecKey? {
@@ -278,6 +302,30 @@ actor AesFixtureServer {
 }
 
 extension TapoTransportTests {
+    @Test func aesFallbackLoginSurvivesTransportFailureReset() async throws {
+        let suppliedCredentials = TapoCredentials(username: "fixture@example.com", password: "wrong-password")
+        let server = AesFixtureServer(credentials: .tapo, loginVersion: 1)
+        let client = ScriptedHTTPClient { request in
+            try await server.handle(request)
+        }
+        let transport = AesTransport(host: "192.0.2.11", loginVersion: 1, credentials: suppliedCredentials, httpClient: client)
+        let smartProtocol = TapoSmartProtocol(transport: transport)
+
+        _ = try await smartProtocol.query(method: "get_device_info")
+        #expect(await server.plaintextRequests.filter { $0.contains("login_device") }.count == 2)
+
+        await server.setNetworkFailureEnabled(true)
+        do {
+            _ = try await smartProtocol.query(method: "get_device_info")
+            Issue.record("AES query unexpectedly succeeded while the fixture network was unavailable")
+        } catch TapoTransportError.transport {
+        }
+
+        await server.setNetworkFailureEnabled(false)
+        _ = try await smartProtocol.query(method: "get_device_info")
+        #expect(await server.plaintextRequests.filter { $0.contains("login_device") }.count == 4)
+    }
+
     @Test func aesTransportPerformsHandshakeLoginAndAuthenticatedPassthrough() async throws {
         let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
         let server = AesFixtureServer(credentials: credentials, loginVersion: 1)
