@@ -124,14 +124,11 @@ struct HomeCoreCLITests {
     }
 
 
-    @Test func liveFactoryCreatesTapoHiveAndRingAdapters() throws {
+    @Test func liveFactoryCreatesOnlySupportedNativeAdapters() throws {
         let store = InMemoryCredentialStore()
         #expect(try HomeCoreCLI.liveAdapterFactory(.tapo, store) is TapoAdapter)
         #expect(try HomeCoreCLI.liveAdapterFactory(.hive, store) is HiveAdapter)
         #expect(try HomeCoreCLI.liveAdapterFactory(.ring, store) is RingAdapter)
-        #expect(throws: HomeCoreError.self) {
-            _ = try HomeCoreCLI.liveAdapterFactory(.homeAssistant, store)
-        }
     }
 
     @Test func commandParsingCoversCapabilityCommandsAndRejectsBadInput() throws {

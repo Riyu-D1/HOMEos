@@ -32,11 +32,38 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | `docs/licenses.md` | **ABSENT** | The user's orientation list expected it, but it was never committed. |
 | `docs/frontend-contract.md` | **ABSENT** | Matches the previous handoff: still to be written. |
 
+## Backend-refinement catch-up review — 2026-12-11
+
+The refinement session re-reviewed the open cloud stack rather than assuming the prior summary. None of the five PRs is being closed: each is small enough to review, builds in the final stacked state, follows the native/no-server constraint, and is covered by fixture/unit/smoke tests appropriate to its layer. They remain unmerged because GitHub Actions is red and the private-repository visibility/billing blocker is unresolved; this is a process blocker, not a newly found source defect.
+
+| PR | Review result | Caveats |
+|---|---|---|
+| #6 cloud orientation | Keep/merge when checks allow | Documentation-only correction; no product behaviour. |
+| #7 Ring adapter | Keep/merge when checks allow | Scripted/synthetic verification only; no live Ring account. Devin Review clean. |
+| #9 homecore-cli | Keep/merge when checks allow | Fake-adapter/unit and no-credential smoke verification only. The automated hidden-prompt redirection finding is not accepted as a normal-terminal defect because sensitive input deliberately uses `/dev/tty`; true non-terminal use fails closed instead of being a supported login path. |
+| #10 frontend contract/lifecycle | Keep/merge when checks allow | The automated missing-device finding was already fixed and covered by lossy-rediscovery tests. No live integration restoration yet. |
+| #11 unsigned IPA | Keep/merge when checks allow | Packaging/simulator smoke passes locally; physical iPad/TrollStore and iPadOS 15 runtime remain unverified. Devin Review clean after packaging-safety fixes. |
+
+A history scan was run before considering public visibility: every object reachable from all refs (169 blobs) was scanned for private keys, common cloud/provider token formats, JWTs and high-entropy string literals, with binary blobs scanned as raw bytes for strong token markers. No real secret was found. Hits were synthetic fixture values, example emails, test vectors, or upstream/default Tapo setup credentials embedded as protocol constants. Fixture/test emails are example/test domains. This scan does not prove future commits are safe; real-device fixtures still need sanitisation.
+
+Fresh validation of the exact pre-refinement top-of-stack commit `39eb38d6c26e1e9cf038266ba54d645e84b41404` on this machine:
+
+| Check | Result |
+|---|---|
+| `swift build` | **PASS** |
+| `swift test` | **PASS**, 94/94 tests in 17 suites |
+| `./scripts/test-local.sh` | **PASS**, 94/94 tests in 17 suites |
+| `scripts/build-unsigned-ipa.sh` | **PASS**, produced `build/unsigned-ipa/HOMEos-unsigned.ipa` |
+| `scripts/test-ios-simulator.sh` | **PASS**, `HOMEOS_SIMULATOR_TEST: PASS` on an available modern iPad simulator |
+
+The repository is still private. CI remains red and logs remain unavailable, so the exact CI failure is still unverified rather than proven to be billing.
+
 ## Verified locally
 
 | Area | Status | Evidence |
 |---|---|---|
 | HomeCore foundation | macOS `swift build` passes | domain model, adapter protocol, persistence, credential-store abstraction, event bus, `HomeController` facade |
+| No-server/no-bridge cleanup | **94/94 tests pass on macOS after cleanup** | `IntegrationKind` is limited to Tapo/Hive/Ring; bridge configuration/auth/event/error cases and Node-bridge ignore rules are removed; architecture/contract no longer describe a HOMEos bridge or Home Assistant-server adapter |
 | Complete HomeCore test suite | **94 tests in 17 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac at the unsigned-IPA milestone |
 | Tapo KLAP v1/v2 crypto | fixture/reference-vector tested | exact upstream-derived vectors for auth hashes, handshake digests, AES-CBC payloads, sequence/signature validation |
 | Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough |

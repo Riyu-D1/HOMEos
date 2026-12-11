@@ -80,7 +80,8 @@ struct HomeControllerTests {
         #expect(await restarted.integration(id: id)?.kind == .tapo)
     }
 
-    @Test func integrationAdapterFactoryUsesCanonicalIDsAndRejectsUnsupportedKinds() throws {
+    @Test func integrationAdapterFactoryUsesCanonicalIDsForSupportedKinds() throws {
+        #expect(IntegrationKind.allCases == [.tapo, .hive, .ring])
         #expect(IntegrationAdapterFactory.canonicalInstanceID(for: .tapo).rawValue == "tapo.main")
         #expect(IntegrationAdapterFactory.canonicalInstanceID(for: .hive).rawValue == "hive.main")
         #expect(IntegrationAdapterFactory.canonicalInstanceID(for: .ring).rawValue == "ring.main")
@@ -91,9 +92,6 @@ struct HomeControllerTests {
         #expect(tapo is TapoAdapter)
         #expect(hive is HiveAdapter)
         #expect(ring is RingAdapter)
-        #expect(throws: HomeCoreError.self) {
-            _ = try IntegrationAdapterFactory.makeAdapter(for: IntegrationAdapterFactory.makeInstance(kind: .homeAssistant), credentialStore: store)
-        }
     }
 
     @Test func executeRoutesCommandToOwningAdapterAndCachesState() async throws {
