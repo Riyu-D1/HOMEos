@@ -198,7 +198,7 @@ public actor AIAssistantService {
             devicesByReference[reference] = (device.id, device.name, roomName)
             return AIExposedDevice(
                 reference: reference,
-                name: device.name,
+                name: redactedDeviceName(device),
                 roomName: roomName,
                 integrationKind: integrationKinds[device.integrationID] ?? "unknown",
                 capabilities: device.capabilities.map(capabilityDescriptor),
@@ -224,6 +224,16 @@ public actor AIAssistantService {
             adapterHealth: health
         )
         return SnapshotContext(snapshot: snapshot, devicesByReference: devicesByReference)
+    }
+
+    private func redactedDeviceName(_ device: Device) -> String {
+        let identifiers = [device.nativeID, device.id.rawValue]
+        if identifiers.contains(where: { identifier in
+            !identifier.isEmpty && device.name.localizedCaseInsensitiveContains(identifier)
+        }) {
+            return "Unnamed \(device.integrationID.rawValue) device"
+        }
+        return device.name
     }
 
     private func jsonValue(_ value: StateValue) -> JSONValue {

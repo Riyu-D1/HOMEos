@@ -237,6 +237,27 @@ struct AIAssistantServiceTests {
         #expect(snapshot.devices.first?.capabilities.first?.kind == "power")
     }
 
+    @Test func providerSnapshotRedactsIDBasedFallbackNames() async throws {
+        var device = powerDevice()
+        device.name = "Ring camera plug-native-secret"
+        let (controller, persistence, _) = try await makeController(device: device)
+        let recorder = AISnapshotRecorder()
+        let service = AIAssistantService(
+            controller: controller,
+            persistence: persistence,
+            provider: ScriptedAIProvider { prompt, snapshot in
+                await recorder.record(prompt: prompt, snapshot: snapshot)
+                return AIProviderProposal(summary: "No changes")
+            }
+        )
+
+        _ = try await service.propose(prompt: "status")
+        let snapshot = try #require(await recorder.snapshots.first)
+        let encoded = String(data: try JSONEncoder().encode(snapshot), encoding: .utf8) ?? ""
+        #expect(snapshot.devices.first?.name == "Unnamed mock device")
+        #expect(!encoded.contains("plug-native-secret"))
+    }
+
     @Test func openAICompatibleProviderUsesExpectedShapeAndParsesJSONResponse() async throws {
         let proposalJSON = try JSONValue.object([
             "summary": .string("Turn it off"),
