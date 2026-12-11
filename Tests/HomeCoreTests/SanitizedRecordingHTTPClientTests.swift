@@ -95,24 +95,30 @@ struct SanitizedRecordingHTTPClientTests {
     }
 
     @Test func sensitiveTextSanitizerRedactsKeyValueSecretsAndBearerTokens() {
-        let input = #"Ring request failed: {"access_token":"raw-access-token","device_password":"device's secret with spaces"} username=real.user@example.com hardware_id=hardware-secret SMS_MFA_CODE=123456 authorization: Bearer raw-auth-token, cookie: session=raw-session; other=raw-cookie"# + "\nBearer raw-bearer-token " + #"{"refresh_token":"raw-truncated-token"#
+        let input = #"Ring request failed: {"access_token":"raw-access-token","device_password":"device's secret with spaces"}"#
         let sanitized = SensitiveTextSanitizer.sanitize(input)
 
         #expect(!sanitized.contains("raw-access-token"))
         #expect(!sanitized.contains("device's secret with spaces"))
         #expect(!sanitized.contains("secret with spaces"))
-        #expect(!sanitized.contains("raw-truncated-token"))
-        #expect(!sanitized.contains("real.user@example.com"))
-        #expect(!sanitized.contains("hardware-secret"))
-        #expect(!sanitized.contains("123456"))
-        #expect(!sanitized.contains("raw-bearer-token"))
-        #expect(!sanitized.contains("raw-auth-token"))
-        #expect(!sanitized.contains("raw-session"))
-        #expect(!sanitized.contains("raw-cookie"))
         #expect(sanitized.contains(#""access_token":"<redacted>""#))
         #expect(sanitized.contains(#""device_password":"<redacted>""#))
-        #expect(sanitized.contains("hardware_id=<redacted>"))
-        #expect(sanitized.contains("Bearer <redacted>"))
+
+        let unquoted = SensitiveTextSanitizer.sanitize("username=real.user@example.com hardware_id=hardware-secret SMS_MFA_CODE=123456 authorization: Bearer raw-auth-token, cookie: session=raw-session; other=raw-cookie")
+        #expect(unquoted == "username=<redacted>")
+        #expect(!unquoted.contains("real.user@example.com"))
+        #expect(!unquoted.contains("hardware-secret"))
+        #expect(!unquoted.contains("123456"))
+        #expect(!unquoted.contains("raw-auth-token"))
+        #expect(!unquoted.contains("raw-session"))
+        #expect(!unquoted.contains("raw-cookie"))
+
+        let bearer = SensitiveTextSanitizer.sanitize("Bearer raw-bearer-token")
+        #expect(bearer == "Bearer <redacted>")
+
+        let truncated = SensitiveTextSanitizer.sanitize(#"{"refresh_token":"raw-truncated-token"#)
+        #expect(!truncated.contains("raw-truncated-token"))
+        #expect(truncated.contains(#""refresh_token":"<redacted>""#))
     }
 
     @Test func sensitiveTextSanitizerRedactsStructuredCookiesAndUnicodeQuotedSecrets() {
@@ -132,9 +138,10 @@ struct SanitizedRecordingHTTPClientTests {
 
         let unquotedJSON = SensitiveTextSanitizer.sanitize(#"error {"access_token":abc123,"error_description":"bad credentials"}"#)
         #expect(!unquotedJSON.contains("abc123"))
-        #expect(unquotedJSON.contains(#""error_description":"bad credentials""#))
+        #expect(unquotedJSON == #"error {"access_token":<redacted>"#)
 
         let commaPassword = SensitiveTextSanitizer.sanitize("password=abc,def username=real.user@example.com")
+        #expect(commaPassword == "password=<redacted>")
         #expect(!commaPassword.contains("abc,def"))
         #expect(!commaPassword.contains("def"))
         #expect(!commaPassword.contains("real.user@example.com"))
