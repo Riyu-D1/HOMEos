@@ -29,6 +29,7 @@ struct SanitizedRecordingHTTPClientTests {
           "pin": "4321",
           "mobile": "+447700900123",
           "parent": "hive-parent-raw-id",
+          "USER_ID_FOR_SRP": "f205e4d4-5061-7087-8465-13a120c2661a",
           "is_sidewalk_gateway": false,
           "nested": {
             "serialNumber": "real-serial",
@@ -50,6 +51,7 @@ struct SanitizedRecordingHTTPClientTests {
         #expect(!sanitized.contains("4321"))
         #expect(!sanitized.contains("+447700900123"))
         #expect(!sanitized.contains("hive-parent-raw-id"))
+        #expect(!sanitized.contains("f205e4d4-5061-7087-8465-13a120c2661a"))
         #expect(sanitized.contains("false"))
         #expect(!sanitized.contains("real-serial"))
         #expect(!sanitized.contains("raw-signature"))
