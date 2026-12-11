@@ -165,6 +165,22 @@ actor TapoKlapSmartFixtureDevice {
 }
 
 
+private actor MutableTapoDiscovery {
+    private var endpoints: [TapoDiscoveredDevice]
+
+    init(endpoints: [TapoDiscoveredDevice]) {
+        self.endpoints = endpoints
+    }
+
+    func setEndpoints(_ endpoints: [TapoDiscoveredDevice]) {
+        self.endpoints = endpoints
+    }
+
+    func discover() -> [TapoDiscoveredDevice] {
+        endpoints
+    }
+}
+
 private actor BlockingDiscoveryGate {
     private var continuation: CheckedContinuation<Void, Never>?
     private(set) var started = false
@@ -223,6 +239,44 @@ struct TapoAdapterTests {
         #expect(device.supports(.colorTemperature))
         #expect(device.supports(.lightEffect))
         #expect(device.state[.brightnessPercent]?.intValue == 73)
+        await adapter.stop()
+    }
+
+    @Test func startFallsBackToKnownDevicesWhenBroadcastDiscoveryFindsNone() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let client = ScriptedHTTPClient { request in
+            try await server.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        let instance = IntegrationInstance(id: "tapo-test", kind: .tapo, displayName: "Tapo Test")
+        let endpoint = TapoDiscoveredDevice(
+            host: "192.0.2.30",
+            discoveryPort: 20002,
+            deviceType: "SMART.TAPOBULB",
+            deviceModel: "L530",
+            deviceID: "fixture-device-id",
+            encryptionType: .klap,
+            loginVersion: 2,
+            supportsHTTPS: false,
+            httpPort: 80
+        )
+        let discovery = MutableTapoDiscovery(endpoints: [endpoint])
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+            await discovery.discover()
+        }
+
+        try await adapter.start()
+        await adapter.stop()
+        await discovery.setEndpoints([])
+
+        try await adapter.start()
+        #expect(await adapter.isStarted)
+        #expect(await adapter.healthSnapshot.state == .ready)
+        let deviceID = DeviceID(integrationID: instance.id, nativeID: "fixture-device-id")
+        _ = try await adapter.execute(.setPower(false), on: deviceID)
+        #expect(await server.deviceOn == false)
         await adapter.stop()
     }
 

@@ -69,13 +69,22 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         publishHealth(AdapterHealth(state: .authenticating, message: "Connecting to local Tapo devices"))
         do {
             _ = try await discoverDevices()
-            publishHealth(AdapterHealth(state: .ready, message: nil))
             startPollingIfNeeded()
         } catch {
+            var startupError = error
+            if shouldRefreshExistingContexts(after: error), !contexts.isEmpty {
+                do {
+                    try await refreshAll()
+                    startPollingIfNeeded()
+                    return
+                } catch {
+                    startupError = error
+                }
+            }
             started = false
-            let state: AdapterHealthState = isAuthenticationError(error) ? .needsAuthentication : .offline
-            publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? Date().addingTimeInterval(30) : nil))
-            throw error
+            let state: AdapterHealthState = isAuthenticationError(startupError) ? .needsAuthentication : .offline
+            publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(startupError), retryAt: state == .offline ? Date().addingTimeInterval(30) : nil))
+            throw startupError
         }
     }
 
@@ -374,6 +383,13 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             currentPower: currentPower,
             emeterData: emeterData
         )
+    }
+
+    private func shouldRefreshExistingContexts(after error: Error) -> Bool {
+        if case TapoTransportError.transport = error {
+            return true
+        }
+        return false
     }
 
     private func discoverEndpoints(credentials: TapoCredentials) async throws -> [TapoDiscoveredDevice] {
