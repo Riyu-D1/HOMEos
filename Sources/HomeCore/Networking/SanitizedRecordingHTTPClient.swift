@@ -239,7 +239,7 @@ enum HTTPCaptureSanitizer {
         let normalized = normalizedKey(key)
         if normalized == "id" || normalized == "uuid" || lowercased.hasSuffix("_id") || lowercased.hasSuffix("-id") { return true }
         if key.hasSuffix("ID") || key.hasSuffix("Id") { return true }
-        return ["deviceid", "nodeid", "zoneid", "dingid", "hardwareid", "productid", "userid", "ownerid", "parent", "clipid"].contains(normalized)
+        return ["deviceid", "nodeid", "zoneid", "dingid", "hardwareid", "productid", "userid", "ownerid", "parent", "clipid", "useridforsrp", "sub"].contains(normalized)
     }
 
     private static func normalizedKey(_ key: String) -> String {
