@@ -148,10 +148,10 @@ public struct HomeCoreCLI: Sendable {
             }
             switch command {
             case "login":
-                try requirePositionals(parsed, count: 2)
+                try requireExactPositionals(parsed, count: 2)
                 return try await login(kind: try integrationKind(parsed.positional[1]), parsed: parsed)
             case "list":
-                try requirePositionals(parsed, count: 2)
+                try requireExactPositionals(parsed, count: 2)
                 return try await list(kind: try integrationKind(parsed.positional[1]), json: parsed.flags.contains("json"))
             case "control":
                 guard parsed.positional.count >= 4 else { throw CLIError.usage("control requires integration, device and command") }
@@ -263,9 +263,9 @@ public struct HomeCoreCLI: Sendable {
         return kind
     }
 
-    private func requirePositionals(_ parsed: ParsedArguments, count: Int) throws {
-        guard parsed.positional.count >= count else {
-            throw CLIError.usage("Missing required argument\n\n\(Self.usage)")
+    private func requireExactPositionals(_ parsed: ParsedArguments, count: Int) throws {
+        guard parsed.positional.count == count else {
+            throw CLIError.usage("Unexpected or missing argument\n\n\(Self.usage)")
         }
     }
 

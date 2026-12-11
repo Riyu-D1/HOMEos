@@ -266,4 +266,14 @@ struct HomeCoreCLITests {
         #expect(await adapter.capturedRefreshToken == nil)
         #expect(recorder.output.contains("Do not pass refresh tokens"))
     }
+
+    @Test func loginRejectsSpaceSeparatedRefreshTokenArgument() async {
+        let adapter = FakeCLIAdapter(kind: .ring, devices: [])
+        let recorder = CLIRecorder(inputs: ["prompted-token"])
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["login", "ring", "--refresh-token", "fixture-token"])
+        #expect(code == 2)
+        #expect(await adapter.capturedRefreshToken == nil)
+        #expect(recorder.prompts.isEmpty)
+        #expect(recorder.output.contains("Unexpected or missing argument"))
+    }
 }
