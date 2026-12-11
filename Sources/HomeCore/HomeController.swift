@@ -170,6 +170,14 @@ public actor HomeController {
         return device
     }
 
+    private func semanticallyEquivalent(_ lhs: Device, _ rhs: Device) -> Bool {
+        var left = lhs
+        var right = rhs
+        left.state.updatedAt = .distantPast
+        right.state.updatedAt = .distantPast
+        return left == right
+    }
+
     private func handleAdapterEvent(_ event: AdapterEvent, integrationID: IntegrationID, generation: UInt64) async {
         guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
         switch event {
@@ -186,17 +194,23 @@ public actor HomeController {
             }
             for eventDevice in devices {
                 let device = reconciledWithLocalState(eventDevice)
+                let existing = deviceCache[device.id]
                 deviceCache[device.id] = device
                 try? await persistence.saveDevice(device)
                 guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
-                await publish(HomeEvent(kind: .deviceUpdated, integrationID: integrationID, deviceID: device.id, summary: "Device updated: \(device.name)"))
+                if existing.map({ !semanticallyEquivalent($0, device) }) ?? true {
+                    await publish(HomeEvent(kind: .deviceUpdated, integrationID: integrationID, deviceID: device.id, summary: "Device updated: \(device.name)"))
+                }
             }
         case .deviceStateChanged(let eventDevice):
             let device = reconciledWithLocalState(eventDevice)
+            let existing = deviceCache[device.id]
             deviceCache[device.id] = device
             try? await persistence.saveDevice(device)
             guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
-            await publish(HomeEvent(kind: .deviceStateChanged, integrationID: integrationID, deviceID: device.id, summary: "State changed: \(device.name)"))
+            if existing.map({ !semanticallyEquivalent($0, device) }) ?? true {
+                await publish(HomeEvent(kind: .deviceStateChanged, integrationID: integrationID, deviceID: device.id, summary: "State changed: \(device.name)"))
+            }
         case .homeEvent(let event):
             await publish(event)
         }
