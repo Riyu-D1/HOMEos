@@ -50,8 +50,8 @@ public indirect enum JSONValue: Hashable, Codable, Sendable {
     }
 
     public var intValue: Int? {
-        guard let value = doubleValue, value.rounded() == value else { return nil }
-        return Int(value)
+        guard let value = doubleValue else { return nil }
+        return Int(exactly: value)
     }
 
     public var boolValue: Bool? {

@@ -74,6 +74,16 @@ struct AIAssistantServiceTests {
         #expect(try await service.pendingConfirmations().isEmpty)
     }
 
+
+    @Test func parserRejectsOversizedWholeNumbersWithoutCrashing() async throws {
+        do {
+            _ = try AICommandParser.parse(.object(["type": .string("setBrightness"), "percent": .number(1e100)]))
+            Issue.record("Expected oversized brightness rejection")
+        } catch let error as AICommandParseError {
+            #expect(error == .missingField("percent"))
+        }
+    }
+
     @Test func sensitiveCommandRequiresApprovalThenExecutesStoredCommand() async throws {
         var state = DeviceState()
         state[.targetTemperatureCelsius] = .double(18)
