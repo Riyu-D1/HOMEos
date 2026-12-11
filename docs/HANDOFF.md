@@ -217,9 +217,28 @@ Next concrete steps:
 
 ## 4. Work not started, in the original plan order
 
-1. **Final definition-of-done audit** — not complete because CI is not green and no real devices/TrollStore installation have been tested.
+1. **Close the remaining definition-of-done gaps** — make the repository public/restore Actions, get CI green, merge the open stack only when green, validate real Tapo/Hive/Ring accounts/devices, and install the IPA through TrollStore on the physical iPad mini 4. The backend code/test/package milestone is locally complete but not live-proven.
 
 The older research plan's optional Ring/Home Assistant bridge work is **not** a next step under the user's current hard constraint: no server or bridge of any kind is to be built.
+
+## 4A. Definition-of-done audit at the unsigned-IPA milestone
+
+Locally verified at the top-of-stack implementation state:
+
+- `swift build` passes.
+- 94/94 tests in 17 suites pass with both `swift test` and `./scripts/test-local.sh`.
+- `scripts/build-unsigned-ipa.sh` performs the generic iOS build, links an arm64/minimum-iOS-15.0 executable and produces `build/unsigned-ipa/HOMEos-unsigned.ipa`.
+- `scripts/test-ios-simulator.sh` passes on an available iPadOS 26.5 iPad simulator and verifies HomeCore startup, Keychain CRUD/update/delete and Security RSA generation through `HOMEOS_SIMULATOR_TEST: PASS`.
+- Tapo, Hive and Ring adapters are implemented through the capability model and `HomeController`; `homecore-cli` implements login/list/control for all three.
+
+Not verified / definition-of-done blockers:
+
+- No real Tapo/Hive/Ring account or device has been contacted; all ecosystem proof is synthetic/recorded/fake-response testing.
+- No physical iPad mini 4/TrollStore installation has been performed. Runtime Swift-library compatibility, local-network permission, Keychain entitlements, memory use and actual device control remain hardware-validation tasks.
+- No iPadOS 15 simulator runtime exists in the cloud image; simulator evidence is from iPadOS 26.5.
+- SwiftPM's simulator test host could not receive the Keychain entitlement, so the focused Keychain/Security proof is the entitlement-bearing app-shell smoke path rather than the whole unit suite on a simulator.
+- CI is not green: all macOS jobs fail before useful logs are retrievable (`BlobNotFound`). The repository is still private at this audit; private-repo Actions billing/spending-limit state is the leading but unproven explanation.
+- No PR in stack #8 has merged into `main`; `main` remains `94ad0c26d035fc37b7231ba543ae11185fc7f3d9`.
 
 ## 5. Known failures, risks and open questions
 
