@@ -138,6 +138,19 @@ Implemented under `Sources/HomeCoreCLI/` with `Sources/homecore-cli/main.swift` 
 
 Verification uses fake adapters for CLI behaviour plus the existing scripted Tapo/Hive/Ring adapter tests. `swift run homecore-cli help` was smoke-tested, and `swift run homecore-cli list ring` without credentials fails cleanly with `Ring credentials are missing` without contacting Ring. No real account or device has been exercised through the CLI yet.
 
+### Frontend contract and integration lifecycle milestone
+
+Implemented the missing facade lifecycle needed by the future SwiftUI phase:
+
+- `IntegrationAdapterFactory` canonical `tapo.main`/`hive.main`/`ring.main` instances and adapter construction;
+- `HomeController.configureIntegration`, persisted integration restoration on startup, integration/adapter lookup and persisted adapter-health updates;
+- production `HomeController.makeDefault()` now uses an Application Support SQLite path instead of an accidental in-memory database;
+- full adapter `.devicesChanged` refreshes remove missing devices from facade cache and SQLite;
+- `docs/frontend-contract.md` defines startup, lifecycle, onboarding/authentication, snapshots, events, commands, capability/state interpretation, adapter health, Ring media helpers, security rules and unimplemented gaps;
+- `docs/licenses.md` records direct dependency licences, reference-only upstream licences and fixture provenance.
+
+Facade behaviour is unit-tested with in-memory persistence/fake adapters. No UI work has been started.
+
 ## 3. In-progress work and next concrete steps
 
 ### 3.1 Hive adapter live validation and deferred capability work
@@ -191,9 +204,8 @@ Next concrete steps:
 
 ## 4. Work not started, in the original plan order
 
-1. **`docs/frontend-contract.md` and `docs/licenses.md`** — not started. `docs/architecture.md` describes the intended API direction, but the exact frontend contract document still needs to be written.
-2. **Unsigned TrollStore IPA build script and iOS app validation** — not started. There is no app target and no IPA script yet.
-3. **Final definition-of-done audit** — not complete because the above items are absent and no real devices have been tested.
+1. **Unsigned TrollStore IPA build script and iOS app validation** — not started. There is no app target and no IPA script yet.
+2. **Final definition-of-done audit** — not complete because the IPA item is absent and no real devices have been tested.
 
 The older research plan's optional Ring/Home Assistant bridge work is **not** a next step under the user's current hard constraint: no server or bridge of any kind is to be built.
 

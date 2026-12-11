@@ -837,27 +837,21 @@ classDiagram
       +devices()
       +devices(in: Room)
       +device(id:)
-      +deviceStream()
       +eventStream()
-      +adapterHealthStream()
       +execute(command:on:)
       +refreshAll()
       +refreshIntegration(id:)
-      +configureTapo(...)
-      +configureHive(...)
-      +configureRing(...)
-      +configureBridge(...)
-      +configureHomeAssistant(...)
+      +integrations()
+      +integration(id:)
+      +adapter(id:)
+      +configureIntegration(...)
       +applicationDidEnterForeground()
       +applicationDidEnterBackground()
     }
     class AIAssistantService {
-      +ask(prompt)
-      +confirm(id)
-      +reject(id)
-      +pendingConfirmations()
+      +planned, not implemented in backend milestone
     }
-    HomeController --> AIAssistantService
+    HomeController ..> AIAssistantService : later
 ```
 
 Implementation rules:
@@ -874,30 +868,16 @@ Implementation rules:
 
 `homecore-cli` exists to validate real devices before the UI. It is not the product UX.
 
-Planned commands:
+Implemented commands:
 
 ```text
-homecore-cli tapo discover
-homecore-cli tapo login --username ... --host ...
-homecore-cli tapo list
-homecore-cli tapo control <device> on|off|brightness|color|temp
-
-homecore-cli hive login
-homecore-cli hive list
-homecore-cli hive heating <device> status|set|boost
-homecore-cli hive hotwater <device> status|mode|boost
-
-homecore-cli ring login
-homecore-cli ring list
-homecore-cli ring events
-homecore-cli ring snapshot <device>
-homecore-cli bridge serve-config / test
-
-homecore-cli devices list
-homecore-cli events tail
-homecore-cli ai ask "..."
-homecore-cli ai confirm <id>
+homecore-cli login <tapo|hive|ring> [--username USER]
+homecore-cli login ring --refresh-token
+homecore-cli list <tapo|hive|ring> [--json]
+homecore-cli control <tapo|hive|ring> <device-id-or-name> <command> [args] [--yes]
 ```
+
+Passwords, verification codes and refresh tokens are collected through hidden controlling-terminal prompts, never as process arguments. Event-tail, AI and adapter-specific media commands remain future validation additions rather than implemented CLI surface.
 
 Credentials come from interactive prompts or Keychain lookups. `.env` may be used by the bridge only; integration passwords are never written to repo files.
 
