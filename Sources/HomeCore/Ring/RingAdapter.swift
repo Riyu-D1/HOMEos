@@ -26,7 +26,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     private var sessionCreatedAt: Date?
     private var credentialEpoch = 0
     private var started = false
-    private var nextPollNotBefore: Date?
+    var nextPollNotBefore: Date?
     private var seenEventIDs: [DeviceID: Set<String>] = [:]
     private var seenEventOrder: [DeviceID: [String]] = [:]
     private var establishedEventDeviceIDs: Set<DeviceID> = []
@@ -85,7 +85,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         publishHealth(AdapterHealth(state: .authenticating, message: "Connecting to Ring"))
         do {
             _ = try await discoverDevices()
-            publishEventHistoryOutcomeHealth(await refreshEventHistory())
+            _ = publishEventHistoryOutcomeHealth(await refreshEventHistory())
             startPollingIfNeeded()
         } catch {
             started = false
@@ -106,7 +106,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     public func refreshAll() async throws {
-        publishEventHistoryOutcomeHealth(try await refreshAllWithEventOutcome())
+        _ = publishEventHistoryOutcomeHealth(try await refreshAllWithEventOutcome())
         if started {
             startPollingIfNeeded()
         }
@@ -500,38 +500,44 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         guard started else { return pollInterval }
         do {
             let outcome = try await refreshAllWithEventOutcome()
-            publishEventHistoryOutcomeHealth(outcome)
-            return outcome.failures.isEmpty ? pollInterval : retryDelay(for: outcome.failures)
+            return publishEventHistoryOutcomeHealth(outcome) ?? pollInterval
         } catch {
-            let retryDelay = retryDelay(for: [error])
+            let retryDelay = scheduleNextPollRetry(after: retryDelay(for: [error]))
             let state: AdapterHealthState = isAuthenticationFailure(error) ? .needsAuthentication : .offline
-            nextPollNotBefore = Date().addingTimeInterval(retryDelay)
             publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? nextPollNotBefore : nil))
             return retryDelay
         }
     }
 
-    private func publishEventHistoryOutcomeHealth(_ outcome: (eligibleCount: Int, failures: [Error])) {
+    private func publishEventHistoryOutcomeHealth(_ outcome: (eligibleCount: Int, failures: [Error])) -> TimeInterval? {
         if outcome.failures.isEmpty {
             nextPollNotBefore = nil
             publishNativeDegradedHealth()
-        } else {
-            publishEventHistoryFailureHealth(outcome)
+            return nil
         }
+        return publishEventHistoryFailureHealth(outcome)
     }
 
-    private func publishEventHistoryFailureHealth(_ outcome: (eligibleCount: Int, failures: [Error])) {
-        let retryDelay = retryDelay(for: outcome.failures)
+    private func publishEventHistoryFailureHealth(_ outcome: (eligibleCount: Int, failures: [Error])) -> TimeInterval {
+        let retryDelay = scheduleNextPollRetry(after: retryDelay(for: outcome.failures))
         let authenticationFailure = outcome.failures.contains(where: isAuthenticationFailure)
         let state: AdapterHealthState = authenticationFailure ? .needsAuthentication : .degraded
         let scope = outcome.failures.count == outcome.eligibleCount ? "Ring event history is unavailable" : "Some Ring event history failed"
-        nextPollNotBefore = Date().addingTimeInterval(retryDelay)
         publishHealth(AdapterHealth(
             state: state,
             message: "\(scope); device state remains available, but realtime push and live view are unavailable in the native baseline",
-            retryAt: state == .degraded ? Date().addingTimeInterval(retryDelay) : nil,
+            retryAt: state == .degraded ? nextPollNotBefore : nil,
             affectedCapabilities: [.motionEvents, .dingEvents]
         ))
+        return retryDelay
+    }
+
+    private func scheduleNextPollRetry(after delay: TimeInterval) -> TimeInterval {
+        let now = Date()
+        let proposed = now.addingTimeInterval(delay)
+        let deadline = max(proposed, nextPollNotBefore ?? proposed)
+        nextPollNotBefore = deadline
+        return max(0.1, deadline.timeIntervalSince(now))
     }
 
     private func retryDelay(for errors: [Error]) -> TimeInterval {
