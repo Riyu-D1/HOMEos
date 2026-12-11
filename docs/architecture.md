@@ -636,7 +636,7 @@ On launch/foreground:
 2. mark states stale until refresh succeeds;
 3. start/restart adapters; a stopped adapter's successful `start()` performs its initial sync;
 4. manually refresh only adapters that were already running, in parallel but with per-adapter serialization, avoiding duplicate start-plus-refresh syncs;
-5. retry failed starts only when the adapter reports `.offline` health, after about 30 seconds while the app remains foregrounded; authentication/configuration states require user action and are not automatically retried;
+5. retry failed starts only when the adapter reports `.offline` health, at the adapter's `retryAt` deadline while the app remains foregrounded; authentication/configuration/unsupported states require user action and are not automatically retried;
 6. persist refreshed state and append events only for meaningful changes/errors.
 
 ---
@@ -703,7 +703,7 @@ func applicationDidEnterForeground() async
 func applicationDidEnterBackground() async
 ```
 
-The SwiftUI frontend calls these. On foreground, adapters resume and refresh; transiently offline starts retry while foregrounded. On background, pending retries, timers and polling tasks are suspended where possible; the core does not promise continued execution.
+The SwiftUI frontend calls these. On foreground, adapters resume and refresh; transiently offline starts retry at their health deadlines while foregrounded. On background, pending retries, timers and polling tasks are suspended where possible; the core does not promise continued execution.
 
 ---
 

@@ -33,7 +33,7 @@ await controller.applicationDidEnterForeground()
 await controller.applicationDidEnterBackground()
 ```
 
-Foreground marks cached device state stale and restarts adapters. A stopped adapter's successful `start()` performs its initial sync, so the facade does not refresh that adapter again in the same foreground pass; adapters that were already running are refreshed. If startup fails with adapter health `.offline`, the facade retries that adapter after about 30 seconds while the app remains foregrounded; `.needsAuthentication`, `.notConfigured` and `.unsupported` states are user-action states and are not automatically retried. Background cancels pending start retries and stops adapter polling/work. HomeCore does not promise background execution on the iPad. Call the foreground method once after startup as well as when the scene becomes active.
+Foreground marks cached device state stale and restarts adapters. A stopped adapter's successful `start()` performs its initial sync, so the facade does not refresh that adapter again in the same foreground pass; adapters that were already running are refreshed. If startup fails with adapter health `.offline`, the facade retries that adapter while the app remains foregrounded at the adapter's `retryAt` deadline (normally about 30 seconds, but later when a service such as Ring supplies a longer rate-limit delay); `.needsAuthentication`, `.notConfigured` and `.unsupported` states are user-action states and are not automatically retried. Background cancels pending start retries and stops adapter polling/work. HomeCore does not promise background execution on the iPad. Call the foreground method once after startup as well as when the scene becomes active.
 
 `stop()` is for tests/shutdown; ordinary UI lifecycle should use the foreground/background methods.
 
@@ -416,7 +416,7 @@ Health may include a redacted message, retry time and affected capabilities. Do 
 - UDP discovery and local-network permission are required on iOS.
 - Login validates the TP-Link/Tapo account against discovered local devices. A login attempt on a LAN with no compatible discovered device can fail even if the account credentials are correct.
 - Implemented first scope is SMART plugs/bulbs/switches: power plus evidenced brightness/HSV/colour-temperature/light-effect/energy capabilities.
-- Polling is foreground-only. IP changes/device churn need live validation.
+- Polling is foreground-only. If broadcast rediscovery finds no endpoints, startup falls back to direct refresh of already known devices before reporting offline. Rejected credentials surface as `.needsAuthentication`; unsupported-only discovery surfaces as `.unsupported`, not a transient retry. IP changes/device churn need live validation.
 
 ### Hive
 
