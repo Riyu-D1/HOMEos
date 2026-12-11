@@ -323,7 +323,7 @@ Polling is centralised per adapter/account. Adapters must avoid unbounded parall
 - `offline(lastError, retryAt)`
 - `unsupported(reason)`
 
-This is critical for honest UX. For example, Ring can be `degraded` with native devices working while realtime push/live view remain unavailable inside the no-server/no-bridge constraint.
+This is critical for honest UX. For example, Ring can be `degraded` with native devices working while realtime push/live view remain unavailable inside the no-server/no-bridge constraint. A definitive `needsAuthentication` health transition suspends that adapter's polling loop until interactive authentication succeeds, preventing expired credentials from generating continuous cloud/local request failures.
 
 ---
 

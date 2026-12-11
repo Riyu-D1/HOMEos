@@ -18,6 +18,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     public let kind: IntegrationKind = .hive
     public var isStarted: Bool { started }
     public var healthSnapshot: AdapterHealth { healthBroadcaster.health() }
+    var isPollingActive: Bool { pollingTask != nil }
 
     private let instance: IntegrationInstance
     private let credentialStore: any CredentialStore
@@ -747,7 +748,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         }
     }
 
-    private func pollTick() async -> Bool {
+    func pollTick() async -> Bool {
         guard started else { return false }
         do {
             try await refreshAll()
@@ -776,6 +777,10 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     private func publishHealth(_ health: AdapterHealth) {
+        if health.state == .needsAuthentication {
+            pollingTask?.cancel()
+            pollingTask = nil
+        }
         healthBroadcaster.publish(health)
     }
 

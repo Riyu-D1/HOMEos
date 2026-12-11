@@ -12,6 +12,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     public let kind: IntegrationKind = .ring
     public var isStarted: Bool { started }
     public var healthSnapshot: AdapterHealth { healthBroadcaster.health() }
+    var isPollingActive: Bool { pollingTask != nil }
 
     private let instance: IntegrationInstance
     private let credentialStore: any CredentialStore
@@ -118,7 +119,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
 
     public func refreshAll() async throws {
         _ = publishEventHistoryOutcomeHealth(try await refreshAllWithEventOutcome())
-        if started {
+        if started, healthBroadcaster.health().state != .needsAuthentication {
             startPollingIfNeeded()
         }
     }
@@ -592,6 +593,10 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     private func publishHealth(_ health: AdapterHealth) {
+        if health.state == .needsAuthentication {
+            pollingTask?.cancel()
+            pollingTask = nil
+        }
         healthBroadcaster.publish(health)
     }
 

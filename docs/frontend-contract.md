@@ -33,7 +33,7 @@ await controller.applicationDidEnterForeground()
 await controller.applicationDidEnterBackground()
 ```
 
-Foreground marks cached device state stale and restarts adapters. A stopped adapter's successful `start()` performs its initial sync, so the facade does not refresh that adapter again in the same foreground pass; adapters that were already running are refreshed. If startup fails with adapter health `.offline`, the facade retries that adapter while the app remains foregrounded at the adapter's `retryAt` deadline (normally about 30 seconds, but later when a service such as Ring supplies a longer rate-limit delay); `.needsAuthentication`, `.notConfigured` and `.unsupported` states are user-action states and are not automatically retried. Background cancels pending start retries and stops adapter polling/work. HomeCore does not promise background execution on the iPad. Call the foreground method once after startup as well as when the scene becomes active.
+Foreground marks cached device state stale and restarts adapters. A stopped adapter's successful `start()` performs its initial sync, so the facade does not refresh that adapter again in the same foreground pass; adapters that were already running are refreshed. If startup fails with adapter health `.offline`, the facade retries that adapter while the app remains foregrounded at the adapter's `retryAt` deadline (normally about 30 seconds, but later when a service such as Ring supplies a longer rate-limit delay); `.needsAuthentication`, `.notConfigured` and `.unsupported` states are user-action states and are not automatically retried; a definitive `.needsAuthentication` also suspends that adapter's polling until interactive authentication succeeds. Background cancels pending start retries and stops adapter polling/work. HomeCore does not promise background execution on the iPad. Call the foreground method once after startup as well as when the scene becomes active.
 
 `stop()` is for tests/shutdown; ordinary UI lifecycle should use the foreground/background methods.
 
@@ -398,7 +398,7 @@ States:
 |---|---|
 | `.notConfigured` | No usable credential/configuration yet. |
 | `.authenticating` | Login/token/session validation in progress. |
-| `.needsAuthentication` | User action is required. |
+| `.needsAuthentication` | User action is required; adapter polling is suspended until successful reauthentication. |
 | `.ready` | Adapter is operating normally. |
 | `.degraded` | Some capabilities are unavailable or polling/push is degraded. |
 | `.offline` | Adapter/service/device path is currently unreachable; cached state may remain. |

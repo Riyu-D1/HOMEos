@@ -8,6 +8,7 @@ actor HiveFixtureCloud {
     private(set) var getAllCount = 0
     private(set) var writeCount = 0
     private var failAllRequests = false
+    private var unauthorizedAllRequests = false
     private var dropScheduleWrites = false
 
     init() throws {
@@ -16,6 +17,10 @@ actor HiveFixtureCloud {
 
     func setFailAllRequests(_ value: Bool) {
         failAllRequests = value
+    }
+
+    func setUnauthorizedAllRequests(_ value: Bool) {
+        unauthorizedAllRequests = value
     }
 
     func replaceNodesResponse(_ response: JSONValue) {
@@ -68,6 +73,9 @@ actor HiveFixtureCloud {
     }
 
     func handle(_ request: HTTPRequest) throws -> HTTPResponse {
+        if unauthorizedAllRequests, request.url.path.hasPrefix("/1.0/") {
+            return HTTPResponse(statusCode: 401, headers: [:], body: Data("synthetic authentication failure".utf8))
+        }
         if failAllRequests {
             return HTTPResponse(statusCode: 500, headers: [:], body: Data("synthetic outage".utf8))
         }
@@ -507,6 +515,27 @@ struct HiveAdapterTests {
         } catch let error as HiveError {
             #expect(error == .reauthenticationRequired)
         }
+    }
+
+    @Test func authenticationFailureSuspendsHivePolling() async throws {
+        final class MutableDate: @unchecked Sendable {
+            var date = Date()
+        }
+        let mutableDate = MutableDate()
+        let server = try HiveFixtureCloud()
+        let (adapter, _, _) = try await makeAdapter(server: server, cognitoHandler: { _ in
+            HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"NotAuthorizedException","message":"incorrect username or password"}"#.utf8))
+        }, pollInterval: 120, dateProvider: { mutableDate.date })
+        try await adapter.start()
+        #expect(await adapter.isPollingActive)
+
+        mutableDate.date = mutableDate.date.addingTimeInterval(121)
+        await server.setUnauthorizedAllRequests(true)
+        let succeeded = await adapter.pollTick()
+        #expect(succeeded == false)
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        #expect(await adapter.isPollingActive == false)
+        await adapter.stop()
     }
 
     @Test func failedWholeHomeRefreshMarksCachedDevicesStaleWithoutClaimingTheyAreOffline() async throws {

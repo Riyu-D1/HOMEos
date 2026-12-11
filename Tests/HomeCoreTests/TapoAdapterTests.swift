@@ -3,7 +3,7 @@ import Testing
 @testable import HomeCore
 
 actor TapoKlapSmartFixtureDevice {
-    let credentials: TapoCredentials
+    private(set) var credentials: TapoCredentials
     let remoteSeed = Data(hexString: "202122232425262728292a2b2c2d2e2f")!
     private var encryptionSession: KlapEncryptionSession?
 
@@ -23,6 +23,10 @@ actor TapoKlapSmartFixtureDevice {
 
     func setNetworkFailureEnabled(_ enabled: Bool) {
         networkFailureEnabled = enabled
+    }
+
+    func setCredentials(_ credentials: TapoCredentials) {
+        self.credentials = credentials
     }
 
     func handle(_ request: HTTPRequest) throws -> HTTPResponse {
@@ -212,7 +216,8 @@ struct TapoAdapterTests {
             try await server.handle(request)
         }
         let store = InMemoryCredentialStore()
-        try await store.setValue(storedCredentials ?? server.credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        let fixtureCredentials = await server.credentials
+        try await store.setValue(storedCredentials ?? fixtureCredentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
         let instance = IntegrationInstance(id: "tapo-test", kind: .tapo, displayName: "Tapo Test")
         let endpoint = TapoDiscoveredDevice(
             host: "192.0.2.30",
@@ -373,6 +378,28 @@ struct TapoAdapterTests {
         await server.setNetworkFailureEnabled(false)
         try await adapter.refreshAll()
         #expect(await adapter.healthSnapshot.state == .ready)
+        await adapter.stop()
+    }
+
+    @Test func authenticationFailureSuspendsTapoPolling() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        #expect(await adapter.isPollingActive)
+
+        await server.setNetworkFailureEnabled(true)
+        do {
+            try await adapter.refreshAll()
+            Issue.record("Tapo refresh unexpectedly succeeded while the fixture network was unavailable")
+        } catch TapoTransportError.transport {
+        }
+        await server.setNetworkFailureEnabled(false)
+        await server.setCredentials(TapoCredentials(username: "fixture@example.com", password: "replacement-password"))
+
+        await adapter.pollTick()
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        #expect(await adapter.isPollingActive == false)
         await adapter.stop()
     }
 
