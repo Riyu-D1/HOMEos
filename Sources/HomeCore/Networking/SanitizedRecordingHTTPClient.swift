@@ -14,29 +14,37 @@ struct HTTPCaptureRecord: Codable, Sendable {
 }
 
 actor SanitizedHTTPCaptureStore {
-    private let fileURL: URL
+    private let handle: FileHandle
     private let encoder = JSONEncoder()
 
     init(directoryURL: URL) throws {
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        fileURL = directoryURL.appendingPathComponent("http-capture.jsonl")
-        if !FileManager.default.fileExists(atPath: fileURL.path) {
-            try Data().write(to: fileURL, options: .atomic)
+        let fileURL = directoryURL.appendingPathComponent("http-capture.jsonl")
+        let descriptor = Darwin.open(fileURL.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o600)
+        guard descriptor >= 0 else {
+            throw Self.posixError()
         }
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+        do {
+            guard fchmod(descriptor, 0o600) == 0 else {
+                throw Self.posixError()
+            }
+        } catch {
+            close(descriptor)
+            throw error
+        }
+        handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         encoder.dateEncodingStrategy = .iso8601
     }
 
     func append(_ record: HTTPCaptureRecord) throws {
         var data = try encoder.encode(record)
         data.append(UInt8(ascii: "\n"))
-        if let handle = FileHandle(forWritingAtPath: fileURL.path) {
-            defer { try? handle.close() }
-            try handle.seekToEnd()
-            try handle.write(contentsOf: data)
-        } else {
-            try data.write(to: fileURL, options: .atomic)
-        }
+        try handle.write(contentsOf: data)
+    }
+
+    private static func posixError() -> NSError {
+        let code = errno
+        return NSError(domain: NSPOSIXErrorDomain, code: Int(code), userInfo: [NSLocalizedDescriptionKey: String(cString: strerror(code))])
     }
 }
 

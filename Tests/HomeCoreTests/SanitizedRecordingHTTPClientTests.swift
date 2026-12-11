@@ -12,6 +12,7 @@ actor CaptureStubHTTPClient: HTTPClient {
     func send(_ request: HTTPRequest) async throws -> HTTPResponse {
         response
     }
+
 }
 
 struct SanitizedRecordingHTTPClientTests {
@@ -111,4 +112,19 @@ struct SanitizedRecordingHTTPClientTests {
         #expect(!capture.contains("123456789"))
         #expect(capture.contains("<redacted>"))
     }
+
+    @Test func recorderRejectsSymlinkedCaptureFile() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("homeos-capture-link-test-\(UUID().uuidString)", isDirectory: true)
+        let directory = root.appendingPathComponent("captures", isDirectory: true)
+        let outside = root.appendingPathComponent("outside.jsonl")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data().write(to: outside)
+        try FileManager.default.createSymbolicLink(atPath: directory.appendingPathComponent("http-capture.jsonl").path, withDestinationPath: outside.path)
+
+        #expect(throws: (any Error).self) {
+            try SanitizedRecordingHTTPClient(directoryURL: directory)
+        }
+    }
+
 }
