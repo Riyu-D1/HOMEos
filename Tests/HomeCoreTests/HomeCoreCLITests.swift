@@ -1,0 +1,232 @@
+import Foundation
+import Testing
+@testable import HomeCore
+@testable import HomeCoreCLI
+
+final class CLIRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private(set) var lines: [String] = []
+    private var inputValues: [String]
+    private(set) var prompts: [(String, Bool)] = []
+
+    init(inputs: [String] = []) {
+        inputValues = inputs
+    }
+
+    var output: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return lines.joined(separator: "\n")
+    }
+
+    func write(_ line: String) {
+        lock.lock()
+        lines.append(line)
+        lock.unlock()
+    }
+
+    func read(_ prompt: String, sensitive: Bool) -> String? {
+        lock.lock()
+        prompts.append((prompt, sensitive))
+        defer { lock.unlock() }
+        return inputValues.isEmpty ? nil : inputValues.removeFirst()
+    }
+}
+
+actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
+    let integrationID: IntegrationID
+    let kind: IntegrationKind
+    private let events = AdapterEventBroadcaster()
+    private let health = AdapterHealthBroadcaster(initial: .notConfigured)
+    private let devices: [Device]
+    private(set) var startCount = 0
+    private(set) var executedCommands: [DeviceCommand] = []
+    private(set) var capturedUsername: String?
+    private(set) var capturedPassword: String?
+    private(set) var capturedRefreshToken: String?
+    private(set) var capturedOneTimeCode: String?
+    var initialContinuation: AuthenticationContinuation
+
+    init(kind: IntegrationKind, devices: [Device], initialContinuation: AuthenticationContinuation = .authenticated) {
+        self.kind = kind
+        integrationID = IntegrationID(rawValue: "\(kind.rawValue).test")
+        self.devices = devices
+        self.initialContinuation = initialContinuation
+    }
+
+    func start() async throws {
+        startCount += 1
+    }
+
+    func stop() async {}
+
+    func discoverDevices() async throws -> [Device] {
+        devices
+    }
+
+    func refreshAll() async throws {}
+
+    func refresh(deviceID: DeviceID) async throws {}
+
+    func execute(_ command: DeviceCommand, on deviceID: DeviceID) async throws -> CommandResult {
+        executedCommands.append(command)
+        return CommandResult(deviceID: deviceID, command: command, status: .completed, refreshPerformed: true)
+    }
+
+    nonisolated func eventStream() -> AsyncStream<AdapterEvent> {
+        events.stream()
+    }
+
+    nonisolated func healthStream() -> AsyncStream<AdapterHealth> {
+        health.stream()
+    }
+
+    func beginAuthentication(_ input: AuthenticationInput) async throws -> AuthenticationContinuation {
+        switch input {
+        case .usernamePassword(let username, let password):
+            capturedUsername = username
+            capturedPassword = password
+        case .refreshToken(let token):
+            capturedRefreshToken = token
+        default:
+            break
+        }
+        return initialContinuation
+    }
+
+    func continueAuthentication(_ input: AuthenticationInput) async throws -> AuthenticationContinuation {
+        guard case .oneTimeCode(let code) = input else { return .failed(message: "Expected a verification code") }
+        capturedOneTimeCode = code
+        return .authenticated
+    }
+
+    func cancelAuthentication() async {}
+}
+
+struct HomeCoreCLITests {
+    private func fixtureDevice(capabilities: [Capability] = [.power(PowerCapability())]) -> Device {
+        Device(
+            id: DeviceID(integrationID: "tapo.test", nativeID: "plug-1"),
+            integrationID: "tapo.test",
+            nativeID: "plug-1",
+            name: "Kitchen Plug",
+            capabilities: capabilities,
+            connectivity: .online
+        )
+    }
+
+    private func cli(adapter: FakeCLIAdapter, recorder: CLIRecorder) -> HomeCoreCLI {
+        HomeCoreCLI(
+            credentialStore: InMemoryCredentialStore(),
+            adapterFactory: { _, _ in adapter },
+            io: CLIIO(write: { recorder.write($0) }, read: { recorder.read($0, sensitive: $1) })
+        )
+    }
+
+
+    @Test func liveFactoryCreatesTapoHiveAndRingAdapters() throws {
+        let store = InMemoryCredentialStore()
+        #expect(try HomeCoreCLI.liveAdapterFactory(.tapo, store) is TapoAdapter)
+        #expect(try HomeCoreCLI.liveAdapterFactory(.hive, store) is HiveAdapter)
+        #expect(try HomeCoreCLI.liveAdapterFactory(.ring, store) is RingAdapter)
+        #expect(throws: CLIError.self) {
+            _ = try HomeCoreCLI.liveAdapterFactory(.homeAssistant, store)
+        }
+    }
+
+    @Test func commandParsingCoversCapabilityCommandsAndRejectsBadInput() throws {
+        #expect(try HomeCoreCLI.command(from: ["power", "on"]) == .setPower(true))
+        #expect(try HomeCoreCLI.command(from: ["brightness", "55"]) == .setBrightness(percent: 55))
+        #expect(try HomeCoreCLI.command(from: ["color-hsv", "120", "80", "40"]) == .setColorHSV(hue: 120, saturation: 80, brightness: 40))
+        #expect(try HomeCoreCLI.command(from: ["color-temperature", "3000"]) == .setColorTemperature(kelvin: 3000, brightness: nil))
+        #expect(try HomeCoreCLI.command(from: ["light-effect", "rainbow"]) == .setLightEffect(effectID: "rainbow"))
+        #expect(try HomeCoreCLI.command(from: ["clear-light-effect"]) == .clearLightEffect)
+        #expect(try HomeCoreCLI.command(from: ["thermostat-setpoint", "21.5"]) == .setThermostatSetpoint(celsius: 21.5))
+        #expect(try HomeCoreCLI.command(from: ["thermostat-mode", "manual"]) == .setThermostatMode(.manual))
+        #expect(try HomeCoreCLI.command(from: ["heating-boost", "30", "22"]) == .startHeatingBoost(minutes: 30, targetCelsius: 22))
+        #expect(try HomeCoreCLI.command(from: ["stop-heating-boost"]) == .stopHeatingBoost)
+        #expect(try HomeCoreCLI.command(from: ["hot-water-mode", "manual"]) == .setHotWaterMode(.manual))
+        #expect(try HomeCoreCLI.command(from: ["hot-water-boost", "45"]) == .startHotWaterBoost(minutes: 45))
+        #expect(try HomeCoreCLI.command(from: ["stop-hot-water-boost"]) == .stopHotWaterBoost)
+        #expect(try HomeCoreCLI.command(from: ["camera-light", "off"]) == .setCameraLight(false))
+        #expect(try HomeCoreCLI.command(from: ["siren", "on"]) == .setSiren(true))
+        #expect(throws: CLIError.self) {
+            try HomeCoreCLI.command(from: ["brightness", "not-a-number"])
+        }
+        #expect(throws: CLIError.self) {
+            try HomeCoreCLI.command(from: ["unknown"])
+        }
+    }
+
+    @Test func listStartsAdapterAndPrintsStableDeviceRows() async {
+        let adapter = FakeCLIAdapter(kind: .tapo, devices: [fixtureDevice()])
+        let recorder = CLIRecorder()
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["list", "tapo"])
+        #expect(code == 0)
+        #expect(await adapter.startCount == 1)
+        #expect(recorder.output.contains("tapo.test:plug-1\tKitchen Plug\tonline\tpower"))
+    }
+
+    @Test func listCanEmitJSONDevices() async throws {
+        let adapter = FakeCLIAdapter(kind: .tapo, devices: [fixtureDevice()])
+        let recorder = CLIRecorder()
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["list", "tapo", "--json"])
+        #expect(code == 0)
+        let decoded = try JSONDecoder().decode([Device].self, from: Data(recorder.output.utf8))
+        #expect(decoded.first?.name == "Kitchen Plug")
+    }
+
+    @Test func controlMatchesDeviceAndExecutesValidatedCommand() async {
+        let adapter = FakeCLIAdapter(kind: .tapo, devices: [fixtureDevice()])
+        let recorder = CLIRecorder()
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["control", "tapo", "Kitchen Plug", "power", "on"])
+        #expect(code == 0)
+        #expect(await adapter.executedCommands == [.setPower(true)])
+        #expect(recorder.output.contains("completed"))
+    }
+
+    @Test func sensitiveCommandsRequireYesBeforeExecution() async {
+        let adapter = FakeCLIAdapter(kind: .ring, devices: [fixtureDevice(capabilities: [.siren(SirenCapability())])])
+        let recorder = CLIRecorder()
+        let cli = cli(adapter: adapter, recorder: recorder)
+
+        let rejectedCode = await cli.run(arguments: ["control", "ring", "Kitchen Plug", "siren", "on"])
+        #expect(rejectedCode == 2)
+        #expect(await adapter.executedCommands.isEmpty)
+        #expect(recorder.output.contains("requires --yes"))
+
+        let acceptedCode = await cli.run(arguments: ["control", "ring", "Kitchen Plug", "siren", "on", "--yes"])
+        #expect(acceptedCode == 0)
+        #expect(await adapter.executedCommands == [.setSiren(true)])
+    }
+
+    @Test func controlValidatesCapabilityBeforeAdapterExecution() async {
+        let adapter = FakeCLIAdapter(kind: .tapo, devices: [fixtureDevice()])
+        let recorder = CLIRecorder()
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["control", "tapo", "Kitchen Plug", "brightness", "50"])
+        #expect(code == 2)
+        #expect(await adapter.executedCommands.isEmpty)
+        #expect(recorder.output.contains("does not support capability brightness"))
+    }
+
+    @Test func loginPromptsInteractivelyAndContinuesOneTimeCodeFlow() async {
+        let adapter = FakeCLIAdapter(kind: .ring, devices: [], initialContinuation: .needsOneTimeCode(prompt: "Enter verification code"))
+        let recorder = CLIRecorder(inputs: ["fixture-user", "fixture-password", "123456"])
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["login", "ring"])
+        #expect(code == 0)
+        #expect(await adapter.capturedUsername == "fixture-user")
+        #expect(await adapter.capturedPassword == "fixture-password")
+        #expect(await adapter.capturedOneTimeCode == "123456")
+        #expect(!recorder.output.contains("fixture-password"))
+        #expect(!recorder.output.contains("123456"))
+    }
+
+    @Test func ringLoginAcceptsRefreshTokenWithoutUsernamePasswordPrompts() async {
+        let adapter = FakeCLIAdapter(kind: .ring, devices: [])
+        let recorder = CLIRecorder()
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["login", "ring", "--refresh-token", "fixture-token"])
+        #expect(code == 0)
+        #expect(await adapter.capturedRefreshToken == "fixture-token")
+        #expect(recorder.prompts.isEmpty)
+    }
+}

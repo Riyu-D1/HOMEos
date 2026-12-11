@@ -37,7 +37,7 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | Area | Status | Evidence |
 |---|---|---|
 | HomeCore foundation | macOS `swift build` passes | domain model, adapter protocol, persistence, credential-store abstraction, event bus, `HomeController` facade |
-| Complete HomeCore test suite | **76 tests in 15 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac after the Ring milestone |
+| Complete HomeCore test suite | **85 tests in 16 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac after the homecore-cli milestone |
 | Tapo KLAP v1/v2 crypto | fixture/reference-vector tested | exact upstream-derived vectors for auth hashes, handshake digests, AES-CBC payloads, sequence/signature validation |
 | Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough |
 | Tapo UDP discovery framing | reference-vector tested | XOR algorithm, CRC32, modern discovery header/CRC framing, RSA OAEP-SHA1 round trip |
@@ -57,11 +57,13 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | Ring capability mapping | synthetic fixture tested | camera metadata, connectivity, battery, motion/ding event-history capability, camera light and siren from modelled Ring payload fields |
 | Ring commands/history | scripted end-to-end fixture tested | floodlight/siren endpoint selection with JSON-null PUT bodies, capability rejection, post-write verification refresh, pinned doorbell-history parsing including lossless 64-bit ding IDs, HomeController capability routing |
 | Adapter device snapshots | unit tested | late `HomeController` observers replay the latest adapter device snapshot, avoiding missed initial discovery races |
+| homecore-cli command surface | fake-adapter unit tested plus executable smoke tested | login continuation prompts, Ring refresh-token input, text/JSON list output, all typed command parsing, device matching, capability validation, sensitive-command `--yes` gate, production factory construction |
+| homecore-cli production entry point | smoke tested locally without credentials | `swift run homecore-cli help` prints usage; `swift run homecore-cli list ring` exits 1 with `Ring credentials are missing` and does not contact Ring |
 | Foreground resume | unit tested | adapters are restarted before refresh after backgrounding |
 
 ## Implemented but not yet proven against real devices or live accounts
 
-- **No real Tapo, Hive or Ring device/account has been contacted yet.** Every Tapo, Hive and Ring result above is fixture/scripted-reference validation only.
+- **No real Tapo, Hive or Ring device/account has been contacted yet.** Every Tapo, Hive and Ring result above is fixture/scripted-reference validation only. The CLI has not yet been used with a live account/device.
 - Hive live SSO scraping, Cognito SRP, SMS delivery, remembered-device registration, token rotation and Beekeeper acceptance may differ from the scripted responses.
 - Hive account temperature-unit behaviour needs live evidence. The implementation follows HA/pyhive semantics (raw values are labelled with the account unit), but the pinned fixture account is Celsius and current pyhive documentation often describes heating values simply as Celsius.
 - Hive TRV writes, grouped heating products, boost restoration of `props.previous`, plug power-consumption freshness and light colour-mode edge cases need live-account validation.
@@ -107,12 +109,12 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 - Local plain `swift test` fails before running tests with `no such module 'Testing'` because `xcode-select` points at Command Line Tools and the Xcode licence is not accepted. Use `./scripts/test-local.sh` locally; the final run passed 58 tests in 14 suites.
 - Local `xcodebuild`/iOS validation exits 69 until the Xcode licence is accepted with administrator privileges (`sudo xcodebuild -license`). `.github/workflows/ci.yml` has been added and does trigger on push/PR, but the first macOS jobs failed before any step because GitHub reports failed account payments/spending-limit restrictions; no CI build/test result is available yet.
 - The Mac's system disk was nearly full during earlier implementation. HOMEos build artifacts were cleaned once with `swift package clean`; no user data was removed. Disk space is sufficient at the time of this update, but the broader disk issue still needs attention.
-- `homecore-cli` is still a scaffold and cannot yet exercise the Tapo or Hive adapters against real accounts/devices.
 
 ## Security and credential handling notes
 
 - Hive passwords, tokens and remembered-device secrets are stored only behind `CredentialStore` (Keychain in production, in-memory in tests), not SQLite or fixture files.
 - Hive error/health messages redact the currently stored username/password/tokens/device secrets, pending passwords, SMS codes at the authentication boundary and JWT-shaped token strings. This is defence in depth, not a substitute for avoiding secret logging.
+- The CLI prefers interactive hidden entry for passwords/verification codes and warns that `--password`/`--refresh-token` arguments can be visible in process lists.
 - Ring passwords are held only while interactive authentication is pending and are never persisted. The persisted Ring credential is a hardware-ID/token session behind `CredentialStore`; Ring errors redact current access/refresh tokens and pending passwords.
 - No real credentials are present in fixtures or documentation.
 

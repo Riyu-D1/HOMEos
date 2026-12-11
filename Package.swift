@@ -24,13 +24,17 @@ let package = Package(
             ],
             resources: []
         ),
+        .target(
+            name: "HomeCoreCLI",
+            dependencies: ["HomeCore"]
+        ),
         .executableTarget(
             name: "homecore-cli",
-            dependencies: ["HomeCore"]
+            dependencies: ["HomeCoreCLI"]
         ),
         .testTarget(
             name: "HomeCoreTests",
-            dependencies: ["HomeCore"],
+            dependencies: ["HomeCore", "HomeCoreCLI"],
             resources: [.copy("Fixtures")]
         )
     ]

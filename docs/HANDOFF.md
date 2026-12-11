@@ -127,6 +127,17 @@ Implemented under `Sources/HomeCore/Ring/`:
 
 Verification is scripted-cloud/synthetic-fixture based only. No live Ring account or camera has been contacted. Realtime push and WebRTC live view remain unavailable under the user's no-server/no-bridge constraint.
 
+### homecore-cli adapter command milestone
+
+Implemented under `Sources/HomeCoreCLI/` with `Sources/homecore-cli/main.swift` as a thin executable entry point:
+
+- `login` for Tapo, Hive and Ring through `InteractiveAuthenticatingAdapter`, including interactive hidden password/verification-code entry and Ring refresh-token login;
+- `list` for discovered devices in stable text rows or JSON;
+- `control` for every typed capability command currently in `DeviceCommand`, with device-ID/name matching, capability validation before adapter execution and `--yes` required for sensitive thermostat/hot-water/siren commands;
+- production adapter construction for `tapo.main`, `hive.main` and `ring.main`, using the production `CredentialStore` implementation rather than files, SQLite or committed secrets.
+
+Verification uses fake adapters for CLI behaviour plus the existing scripted Tapo/Hive/Ring adapter tests. `swift run homecore-cli help` was smoke-tested, and `swift run homecore-cli list ring` without credentials fails cleanly with `Ring credentials are missing` without contacting Ring. No real account or device has been exercised through the CLI yet.
+
 ## 3. In-progress work and next concrete steps
 
 ### 3.1 Hive adapter live validation and deferred capability work
@@ -144,7 +155,7 @@ Relevant files:
 
 Next concrete steps, in order:
 
-1. Exercise the adapter through `homecore-cli` against the user's real Hive account once the CLI is implemented; do not hardcode credentials.
+1. Exercise the adapter through `homecore-cli login/list/control` against the user's real Hive account; do not hardcode credentials.
 2. Validate live SSO configuration scraping, first password login, SMS challenge, remembered-device registration and subsequent remembered-device login.
 3. Validate Beekeeper token acceptance, refresh rotation, rate limiting, grouped heating behaviour, TRV writes and boost `props.previous` restoration on real devices.
 4. Validate account temperature-unit behaviour on a real Fahrenheit account if available. Current conversion follows HA/pyhive account-unit semantics, but upstream documentation is inconsistent and the pinned fixture is Celsius.
@@ -173,17 +184,16 @@ Relevant files:
 
 Next concrete steps:
 
-1. Implement real CLI commands, then run discovery/login/list/control against the user's actual Tapo devices.
+1. Run `homecore-cli login/list/control` against the user's actual Tapo devices on their LAN.
 2. Validate UDP broadcast behaviour and iOS local-network permission on the iPad.
 3. Validate KLAP/AES interoperability against real firmware and manual-host probing.
 4. Decide whether to port legacy XOR control transport, hub child devices, smart-camera transport and dynamic light-effect brightness editing.
 
 ## 4. Work not started, in the original plan order
 
-1. **Real `homecore-cli` commands** — not started. `Sources/homecore-cli/main.swift` is still a one-line scaffold and cannot log in, list devices, execute commands, tail events or query AI.
-2. **`docs/frontend-contract.md` and `docs/licenses.md`** — not started. `docs/architecture.md` describes the intended API direction, but the exact frontend contract document still needs to be written.
-3. **Unsigned TrollStore IPA build script and iOS app validation** — not started. There is no app target and no IPA script yet.
-4. **Final definition-of-done audit** — not complete because the above items are absent and no real devices have been tested.
+1. **`docs/frontend-contract.md` and `docs/licenses.md`** — not started. `docs/architecture.md` describes the intended API direction, but the exact frontend contract document still needs to be written.
+2. **Unsigned TrollStore IPA build script and iOS app validation** — not started. There is no app target and no IPA script yet.
+3. **Final definition-of-done audit** — not complete because the above items are absent and no real devices have been tested.
 
 The older research plan's optional Ring/Home Assistant bridge work is **not** a next step under the user's current hard constraint: no server or bridge of any kind is to be built.
 
@@ -263,8 +273,8 @@ swift test
 ./scripts/test-local.sh --filter HiveDeviceMapperTests
 ./scripts/test-local.sh --filter HiveAdapterTests.fahrenheitAccountsReceiveFahrenheitWireSetpoints
 
-# Run the current CLI scaffold.
-swift run homecore-cli
+# Show CLI usage. Login/list/control commands are implemented for Tapo, Hive and Ring.
+swift run homecore-cli help
 
 # Intended iOS package build check, currently blocked by the unaccepted Xcode licence.
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
