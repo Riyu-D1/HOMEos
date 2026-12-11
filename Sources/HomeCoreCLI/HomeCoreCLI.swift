@@ -18,8 +18,8 @@ public struct CLIIO: Sendable {
             write: { print($0) },
             read: { prompt, sensitive in
                 #if canImport(Darwin)
-                if sensitive, let pointer = getpass(prompt) {
-                    return String(cString: pointer)
+                if sensitive {
+                    return hiddenPrompt(prompt)
                 }
                 #endif
                 FileHandle.standardOutput.write(Data(prompt.utf8))
@@ -28,6 +28,23 @@ public struct CLIIO: Sendable {
         )
     }
 }
+
+#if canImport(Darwin)
+private func hiddenPrompt(_ prompt: String) -> String? {
+    FileHandle.standardOutput.write(Data(prompt.utf8))
+    var original = termios()
+    guard tcgetattr(STDIN_FILENO, &original) == 0 else {
+        return readLine(strippingNewline: true)
+    }
+    var noEcho = original
+    noEcho.c_lflag = original.c_lflag & ~tcflag_t(ECHO)
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &noEcho)
+    let value = readLine(strippingNewline: true)
+    tcsetattr(STDIN_FILENO, TCSAFLUSH, &original)
+    FileHandle.standardOutput.write(Data("\n".utf8))
+    return value
+}
+#endif
 
 public enum CLIError: Error, Equatable, Sendable, CustomStringConvertible {
     case usage(String)
