@@ -472,13 +472,36 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
 
     private func startPollingIfNeeded() {
         pollingTask?.cancel()
+        let interval = pollInterval
         pollingTask = Task { [weak self] in
+            var delay = interval
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(self?.pollInterval ?? 60) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard let self, !Task.isCancelled else { return }
-                try? await self.refreshAll()
+                delay = await self.pollTick()
             }
         }
+    }
+
+    func pollTick() async -> TimeInterval {
+        guard started else { return pollInterval }
+        do {
+            try await refreshAll()
+            publishNativeDegradedHealth()
+            return pollInterval
+        } catch {
+            let retryDelay = retryDelay(for: error)
+            let state: AdapterHealthState = isAuthenticationFailure(error) ? .needsAuthentication : .offline
+            publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? Date().addingTimeInterval(retryDelay) : nil))
+            return retryDelay
+        }
+    }
+
+    private func retryDelay(for error: Error) -> TimeInterval {
+        if case RingError.rateLimited(let retryAfterSeconds) = error, let retryAfterSeconds {
+            return max(1, TimeInterval(retryAfterSeconds))
+        }
+        return 30
     }
 
     private func publishNativeDegradedHealth() {

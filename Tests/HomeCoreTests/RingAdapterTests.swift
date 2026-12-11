@@ -136,6 +136,34 @@ struct RingAdapterTests {
         #expect(devicesRequest.headers["hardware_id"] == "fixture-hardware")
     }
 
+
+    @Test func pollingPublishesOfflineRetryAndRecoveredNativeHealth() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        let healthStream = adapter.healthStream()
+        try await adapter.start()
+        let initial = await nextHealth(from: healthStream, state: .degraded)
+        #expect(initial?.message?.contains("realtime push and live view are unavailable") == true)
+
+        await cloud.setFailAllRequests(true)
+        let retryDelay = await adapter.pollTick()
+        #expect(retryDelay == 30)
+        let offline = await nextHealth(from: healthStream, state: .offline)
+        #expect(offline?.retryAt != nil)
+
+        await cloud.setFailAllRequests(false)
+        let recoveredDelay = await adapter.pollTick()
+        #expect(recoveredDelay == 3600)
+        let recovered = await nextHealth(from: healthStream, state: .degraded)
+        #expect(recovered?.message?.contains("realtime push and live view are unavailable") == true)
+        await adapter.stop()
+    }
+
     @Test func cameraLightAndSirenCommandsUseCapabilityValidationAndVerifiedRefresh() async throws {
         let cloud = RingFixtureCloud()
         let http = ScriptedHTTPClient { request in
@@ -453,6 +481,28 @@ struct RingAdapterTests {
     }
 }
 
+
+private func nextHealth(from stream: AsyncStream<AdapterHealth>, state: AdapterHealthState) async -> AdapterHealth? {
+    await withTaskGroup(of: AdapterHealth?.self) { group in
+        group.addTask {
+            var iterator = stream.makeAsyncIterator()
+            while let health = await iterator.next() {
+                if health.state == state {
+                    return health
+                }
+            }
+            return nil
+        }
+        group.addTask {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            return nil
+        }
+        let result = await group.next() ?? nil
+        group.cancelAll()
+        return result
+    }
+}
+
 private func nextHomeEvent(from stream: AsyncStream<AdapterEvent>, kind: HomeEventKind) async -> HomeEvent? {
     await withTaskGroup(of: HomeEvent?.self) { group in
         group.addTask {
@@ -515,6 +565,7 @@ actor RingFixtureCloud {
     private var unauthorizedDeviceFetchOnce: Bool
     private var unauthorizedSessionOnce: Bool
     private var lateMotion = false
+    private var failAllRequests = false
 
     var refreshCountValue: Int { refreshCount }
 
@@ -529,7 +580,14 @@ actor RingFixtureCloud {
         lateMotion = true
     }
 
+    func setFailAllRequests(_ value: Bool) {
+        failAllRequests = value
+    }
+
     func handle(_ request: HTTPRequest) throws -> HTTPResponse {
+        if failAllRequests {
+            return HTTPResponse(statusCode: 500, headers: [:], body: Data())
+        }
         if request.url.host == "oauth.ring.com" {
             return oauthResponse(request)
         }
