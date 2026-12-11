@@ -100,23 +100,25 @@ public actor AIAssistantService {
         }
 
         try await validate(confirmation.commands)
-        confirmation.status = .approved
-        try await persistence.saveAIConfirmation(confirmation)
-        await controller.publish(HomeEvent(kind: .aiConfirmationApproved, summary: "AI confirmation approved: \(confirmation.summary)", payload: confirmationPayload(confirmation)))
-        return try await execute(confirmation.commands)
+        guard let approvedConfirmation = try await persistence.transitionAIConfirmationStatus(id: id, from: .pending, to: .approved) else {
+            throw HomeCoreError.commandRejected("AI confirmation decision changed before approval")
+        }
+        await controller.publish(HomeEvent(kind: .aiConfirmationApproved, summary: "AI confirmation approved: \(approvedConfirmation.summary)", payload: confirmationPayload(approvedConfirmation)))
+        return try await execute(approvedConfirmation.commands)
     }
 
     public func reject(id: UUID) async throws {
         try await expireDueConfirmations()
-        guard var confirmation = try await persistence.aiConfirmation(id: id) else {
+        guard let confirmation = try await persistence.aiConfirmation(id: id) else {
             throw HomeCoreError.notConfigured("Unknown AI confirmation \(id.uuidString)")
         }
         guard confirmation.status == .pending else {
             throw HomeCoreError.commandRejected("AI confirmation is \(confirmation.status.rawValue)")
         }
-        confirmation.status = .rejected
-        try await persistence.saveAIConfirmation(confirmation)
-        await controller.publish(HomeEvent(kind: .aiConfirmationRejected, summary: "AI confirmation rejected: \(confirmation.summary)", payload: confirmationPayload(confirmation)))
+        guard let rejectedConfirmation = try await persistence.transitionAIConfirmationStatus(id: id, from: .pending, to: .rejected) else {
+            throw HomeCoreError.commandRejected("AI confirmation decision changed before rejection")
+        }
+        await controller.publish(HomeEvent(kind: .aiConfirmationRejected, summary: "AI confirmation rejected: \(rejectedConfirmation.summary)", payload: confirmationPayload(rejectedConfirmation)))
     }
 
     private func execute(_ actions: [AIAction]) async throws -> [CommandResult] {
@@ -138,10 +140,10 @@ public actor AIAssistantService {
 
     private func expireDueConfirmations() async throws {
         let now = dateProvider()
-        for var confirmation in try await persistence.aiConfirmations(status: .pending) where confirmation.expiresAt <= now {
-            confirmation.status = .expired
-            try await persistence.saveAIConfirmation(confirmation)
-            await controller.publish(HomeEvent(kind: .aiConfirmationExpired, summary: "AI confirmation expired: \(confirmation.summary)", payload: confirmationPayload(confirmation)))
+        for confirmation in try await persistence.aiConfirmations(status: .pending) where confirmation.expiresAt <= now {
+            if let expiredConfirmation = try await persistence.transitionAIConfirmationStatus(id: confirmation.id, from: .pending, to: .expired) {
+                await controller.publish(HomeEvent(kind: .aiConfirmationExpired, summary: "AI confirmation expired: \(expiredConfirmation.summary)", payload: confirmationPayload(expiredConfirmation)))
+            }
         }
     }
 
