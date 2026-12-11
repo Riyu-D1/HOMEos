@@ -1,0 +1,77 @@
+# HOMEos licensing and fixture provenance
+
+Last updated: 2026-12-11
+
+This file records the licenses of runtime dependencies, behavioural references and copied/adapted fixture material. It is a compliance and provenance note, not legal advice.
+
+HOMEos itself does not currently declare a project license in the repository root. That is a project-owner decision still to be made.
+
+---
+
+## 1. Direct Swift runtime dependencies
+
+These packages are linked into HOMEos through Swift Package Manager. Exact versions are pinned in `Package.swift`.
+
+| Package | Exact pin | License | Use in HOMEos |
+|---|---:|---|---|
+| [GRDB.swift](https://github.com/groue/GRDB.swift) | `7.12.1` | MIT | SQLite persistence for homes, rooms, integrations, devices, events, commands and settings. |
+| [BigInt](https://github.com/attaswift/BigInt) | `6.0.1` | MIT | Arbitrary-precision arithmetic required for Hive Cognito SRP. |
+
+Apple system frameworks/libraries used by the package include Foundation, CryptoKit, CommonCrypto, Security/Keychain, Network/BSD sockets and URLSession. They are platform dependencies, not copied third-party source.
+
+No dependency may be floated to an uncontrolled version. Any new dependency must support iOS 15.0 and be added to this file before merge.
+
+---
+
+## 2. Behavioural references that are not linked or embedded
+
+HOMEos ports protocol behaviour into native Swift. These references inform behaviour but are not runtime dependencies of HOMEos and Home Assistant itself is never run or embedded.
+
+| Reference | License | How HOMEos uses it |
+|---|---|---|
+| [Home Assistant core](https://github.com/home-assistant/core) | Apache-2.0 | Behavioural source of truth for integration semantics, entity/capability mapping, polling/write confirmation and configuration flow. No Home Assistant runtime or server is embedded. |
+| [python-kasa](https://github.com/python-kasa/python-kasa), pinned behaviour `0.13.0` | GPL-3.0-or-later | Behavioural reference for Tapo discovery, KLAP/AES/SMART protocol semantics and component mapping. HOMEos does not copy its implementation or fixture files. |
+| [plugp100](https://github.com/petretiandrea/plugp100) | GPL-3.0-only | Secondary behavioural reference for Tapo protocol details. Not copied or linked. |
+| `tapo-rs` | MIT (as recorded in `docs/research.md`) | Cleaner secondary implementation reference where Tapo behaviour is ambiguous. No wholesale copying. |
+| [pyhive-integration / Pyhiveapi](https://github.com/Pyhass/Pyhiveapi), pinned behaviour `1.0.10` | MIT | Behavioural reference for Hive Beekeeper endpoints, Cognito SRP/device auth, token refresh, polling/cache behaviour, product shapes and commands. |
+| [ring-doorbell](https://github.com/python-ring-doorbell/python-ring-doorbell), pinned behaviour `0.11.0` | LGPL-3.0-or-later | Behavioural reference for Ring OAuth/session/device/history/media semantics. Not copied or linked. |
+| [ring-client-api](https://github.com/dgreif/ring) | MIT | Implementation-oriented reference for Ring REST/auth/device/media details. Synthetic fixture shapes may be informed by public type definitions. |
+
+GPL/LGPL projects are treated as behavioural references only. Do not copy nontrivial code, comments, fixtures or file structure from them into HOMEos. If a future change requires copying any permissively licensed material, preserve copyright/license attribution and record it here.
+
+---
+
+## 3. Fixture provenance
+
+### Tapo fixtures
+
+Tapo fixtures are synthetic payload/protocol fixtures shaped from documented or independently observed behaviour and exact independently computed cryptographic vectors. They are not copied `python-kasa` or `plugp100` fixture files and contain no real credentials, device identifiers or network secrets.
+
+### Hive fixtures
+
+`Tests/HomeCoreTests/Fixtures/hive/nodes-all-pyhive-1-0-10-anonymized.json` is the already-anonymised parsed `/nodes/all` sample extracted from MIT-licensed `pyhive-integration==1.0.10` (`src/data/data.json`, copyright 2020 Pyhive).
+
+Attribution and the upstream MIT license text are in:
+
+- `Tests/HomeCoreTests/Fixtures/hive/README.md`
+- `Tests/HomeCoreTests/Fixtures/hive/LICENSE.pyhive`
+
+The fixture is not live account data and contains no real Hive credentials or identifiers.
+
+### Ring fixtures
+
+`Tests/HomeCoreTests/Fixtures/ring/ring-devices-synthetic.json` is synthetic fixture data shaped from public `ring-client-api` type definitions plus pinned `ring-doorbell`/Home Assistant Ring behaviour. It is not copied upstream fixture or account data and contains no real identifiers, tokens, locations or secrets.
+
+Attribution notes are in `Tests/HomeCoreTests/Fixtures/ring/README.md`.
+
+---
+
+## 4. Security/privacy rule for fixtures and docs
+
+Never commit real account credentials, refresh/access tokens, session cookies, hardware IDs tied to real accounts, exact home addresses, device serials, recording URLs, snapshots or video/audio derived from a real user's devices. If live validation evidence is needed later, redact and minimise it before committing, and prefer synthetic fixtures.
+
+---
+
+## 5. Distribution note
+
+The current install target is an unsigned development `.ipa` for TrollStore validation. Adding third-party bundled resources, copied fonts/media, dynamic libraries or additional package dependencies may change distribution obligations. Update this file and the IPA packaging documentation before adding them.

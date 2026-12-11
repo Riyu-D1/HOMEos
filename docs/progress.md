@@ -37,7 +37,7 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | Area | Status | Evidence |
 |---|---|---|
 | HomeCore foundation | macOS `swift build` passes | domain model, adapter protocol, persistence, credential-store abstraction, event bus, `HomeController` facade |
-| Complete HomeCore test suite | **88 tests in 16 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac after the homecore-cli milestone |
+| Complete HomeCore test suite | **91 tests in 16 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac after the frontend-contract milestone |
 | Tapo KLAP v1/v2 crypto | fixture/reference-vector tested | exact upstream-derived vectors for auth hashes, handshake digests, AES-CBC payloads, sequence/signature validation |
 | Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough |
 | Tapo UDP discovery framing | reference-vector tested | XOR algorithm, CRC32, modern discovery header/CRC framing, RSA OAEP-SHA1 round trip |
@@ -59,6 +59,9 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | Adapter device snapshots | unit tested | late `HomeController` observers replay the latest adapter device snapshot, avoiding missed initial discovery races |
 | homecore-cli command surface | fake-adapter unit tested plus executable smoke tested | login continuation prompts, Ring refresh-token input, text/JSON list output, all typed command parsing, device matching, capability validation, sensitive-command `--yes` gate, production factory construction |
 | homecore-cli production entry point | smoke tested locally without credentials | `swift run homecore-cli help` prints usage; `swift run homecore-cli list ring` exits 1 with `Ring credentials are missing` and does not contact Ring |
+| Frontend integration lifecycle facade | unit tested with in-memory persistence/fake adapters | canonical integration factory, configure/restore/lookup, persistent production database path, adapter-health persistence |
+| Device removal reconciliation | unit tested | full `.devicesChanged` refreshes remove missing devices from facade cache and SQLite and emit `.deviceRemoved` |
+| Frontend contract/licensing documentation | documentation complete, not runtime evidence | `docs/frontend-contract.md` and `docs/licenses.md` now exist and describe implemented APIs/gaps/provenance |
 | Foreground resume | unit tested | adapters are restarted before refresh after backgrounding |
 
 ## Implemented but not yet proven against real devices or live accounts

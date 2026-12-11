@@ -1,0 +1,373 @@
+# HOMEos frontend contract
+
+Last updated: 2026-12-11
+
+This document is the exact backend contract for the later native SwiftUI phase. It describes what exists now, what the UI may call, and what the UI must not assume. It does not add UI requirements and it does not license use of a web view, server or bridge.
+
+The backend target is iOS/iPadOS 15.0. HomeCore is Swift concurrency (`async`/`await` and `AsyncStream`) and contains no SwiftUI or UIKit types.
+
+---
+
+## 1. Startup and lifecycle
+
+Use `HomeController` as the facade. Direct adapter access is allowed only for interactive authentication and explicitly documented adapter-specific media helpers.
+
+```swift
+let controller = try await HomeController.makeDefault()
+try await controller.start()
+await controller.applicationDidEnterForeground()
+```
+
+`HomeController.makeDefault()` uses:
+
+- SQLite at `HomeController.defaultDatabasePath()` — currently Application Support `HOMEos/homeos.sqlite`;
+- `KeychainCredentialStore` on Apple platforms;
+- an in-process `HomeEventBus`.
+
+For tests, construct `PersistenceController()` without a path (in memory) and inject `InMemoryCredentialStore`.
+
+Lifecycle calls:
+
+```swift
+await controller.applicationDidEnterForeground()
+await controller.applicationDidEnterBackground()
+```
+
+Foreground marks cached device state stale, restarts adapters and refreshes them. Background stops adapter polling/work. HomeCore does not promise background execution on the iPad. Call the foreground method once after startup as well as when the scene becomes active.
+
+`stop()` is for tests/shutdown; ordinary UI lifecycle should use the foreground/background methods.
+
+---
+
+## 2. Integration configuration and restoration
+
+Canonical first-party integration instance IDs are:
+
+| Kind | Canonical ID |
+|---|---|
+| Tapo | `tapo.main` |
+| Hive | `hive.main` |
+| Ring | `ring.main` |
+
+`IntegrationAdapterFactory.canonicalInstanceID(for:)` is the authoritative helper.
+
+### Configure a new integration
+
+```swift
+let adapter = try await controller.configureIntegration(.hive)
+```
+
+`configureIntegration(_:displayName:config:)`:
+
+1. creates the canonical `IntegrationInstance`;
+2. constructs the matching adapter;
+3. persists the instance in SQLite;
+4. registers it with `HomeController` for device/health event observation;
+5. returns the adapter so the UI can authenticate it.
+
+It does **not** complete login or guarantee that discovery has succeeded. Call authentication first when needed, then `try await adapter.start()`.
+
+Passing `config` replaces the persisted adapter configuration for that canonical integration. Do not put secrets in `config`; adapter configuration is SQLite, not a secret store.
+
+`.homeAssistant` and `.ringBridge` are currently unsupported and throw `HomeCoreError.unsupported`.
+
+### Restoration after launch
+
+`controller.start()` loads persisted integration instances and recreates supported adapters automatically. Use these snapshot methods for settings/onboarding state:
+
+```swift
+let integrations = await controller.integrations()
+let integration = await controller.integration(id: IntegrationAdapterFactory.canonicalInstanceID(for: .ring))
+let adapter = await controller.adapter(id: IntegrationAdapterFactory.canonicalInstanceID(for: .ring))
+```
+
+`adapter(id:)` is needed for reauthentication and documented adapter-specific helpers. Do not use it for normal device commands; use `HomeController.execute`.
+
+There is not yet a uniform remove/sign-out API in `HomeController`. Do not build UI that promises integration removal until that backend gap is closed.
+
+---
+
+## 3. Interactive authentication flow
+
+All three first-party adapters implement `InteractiveAuthenticatingAdapter`:
+
+```swift
+guard let auth = adapter as? any InteractiveAuthenticatingAdapter else { return }
+var continuation = try await auth.beginAuthentication(
+    .usernamePassword(username: username, password: password)
+)
+
+while true {
+    switch continuation {
+    case .authenticated:
+        try await adapter.start()
+        return
+    case .needsOneTimeCode(let prompt):
+        let code = collectCodeFromUser(prompt)
+        continuation = try await auth.continueAuthentication(.oneTimeCode(code))
+    case .needsPassword(let prompt), .needsBridgeConfiguration(let prompt):
+        showNonSecretConfigurationPrompt(prompt)
+        return
+    case .failed(let message):
+        showAuthenticationError(message)
+        return
+    }
+}
+```
+
+The exact continuation flow is adapter-dependent. Do not hard-code that 2FA always or never appears.
+
+Ring also supports refresh-token onboarding:
+
+```swift
+let continuation = try await auth.beginAuthentication(.refreshToken(token))
+```
+
+Treat refresh tokens as secrets. Collect them in a secure text entry; never write them to files, SQLite, logs or analytics.
+
+`cancelAuthentication()` abandons a pending interactive flow.
+
+Credential rules:
+
+- usernames may be non-secret UI state;
+- passwords, one-time codes, refresh/access tokens, hardware/session secrets and Hive remembered-device secrets are secrets;
+- persisted secrets belong behind `CredentialStore`/Keychain only;
+- HomeCore health/error text is redacted defensively, but the UI must still avoid logging it as a diagnostic channel for secrets.
+
+---
+
+## 4. Homes, rooms and device snapshots
+
+Snapshot reads are synchronous value returns on the `HomeController` actor and therefore use `await` from UI code:
+
+```swift
+let homes = await controller.homes()
+let rooms = await controller.rooms()
+let devices = await controller.devices()
+let roomDevices = await controller.devices(in: room.id)
+let device = await controller.device(id: deviceID)
+let health = await controller.adapterHealth()
+let events = await controller.recentEvents(limit: 100)
+```
+
+Room operations currently available:
+
+```swift
+let room = try await controller.createRoom(name: "Kitchen", sortOrder: 0)
+try await controller.assignDevice(device.id, to: room.id)
+try await controller.assignDevice(device.id, to: nil) // unassign
+```
+
+Room rename/delete and multiple-home management are not implemented.
+
+Device room assignment is local HOMEos state. `HomeController` preserves it when adapters refresh full device state.
+
+---
+
+## 5. Event streaming model
+
+Use `eventStream()` for live invalidation and activity events:
+
+```swift
+let stream = await controller.eventStream()
+let initialDevices = await controller.devices()
+
+Task {
+    for await event in stream {
+        // Re-read the affected snapshot or the full device list.
+    }
+}
+```
+
+Subscribe before reading the initial snapshot to avoid missing an update between the two calls. The stream is live-only; use `recentEvents(limit:)` for history.
+
+Important `HomeEventKind` values for the UI:
+
+| Kind | Meaning |
+|---|---|
+| `.deviceUpdated` | Adapter device metadata/capabilities changed or rediscovered. |
+| `.deviceRemoved` | A full adapter refresh no longer contains a previously cached device. |
+| `.deviceStateChanged` | Device state changed. |
+| `.adapterHealthChanged` | Integration health changed. |
+| `.commandCompleted` | Command completed through the facade. |
+| `.commandFailed` | Command failed or was rejected. |
+| `.ringMotion` | Ring motion appeared in cloud history; polling-delayed, not realtime. |
+| `.ringDing` | Ring doorbell ding appeared in cloud history; polling-delayed, not realtime. |
+| `.diagnostic` | Redacted diagnostic/user-actionable backend note. |
+
+AI and bridge event cases exist in the enum for forward compatibility but are not produced by the implemented backend milestone.
+
+`AdapterEvent.devicesChanged` is a full replacement for that integration. `HomeController` removes cache/persistence rows missing from the new full list and emits `.deviceRemoved`.
+
+---
+
+## 6. Devices, capabilities and state
+
+A `Device` is a value type with stable identity:
+
+- `id`: canonical HomeCore ID, normally `<integration-id>:<native-id>`;
+- `integrationID` and `nativeID`;
+- optional `roomID`;
+- display/model/firmware metadata;
+- `capabilities: [Capability]`;
+- `state: DeviceState`;
+- `connectivity`;
+- integration-specific `metadata`.
+
+Always drive available controls from `capabilities`, never from device name/model guesses. Check `device.validate(command)` indirectly by calling `HomeController.execute`; validation errors are typed as `CommandValidationError`.
+
+### Capability and command mapping
+
+| Capability | Commands | Main state keys |
+|---|---|---|
+| `.power` | `.setPower(Bool)` | `.power` |
+| `.brightness` | `.setBrightness(percent:)` | `.brightnessPercent` |
+| `.colorHSV` | `.setColorHSV(hue:saturation:brightness:)` | `.hueDegrees`, `.saturationPercent` |
+| `.colorTemperature` | `.setColorTemperature(kelvin:brightness:)` | `.colorTemperatureKelvin` |
+| `.lightEffect` | `.setLightEffect(effectID:)`, `.clearLightEffect` | `.lightEffectID` |
+| `.thermostat` | `.setThermostatSetpoint(celsius:)`, `.setThermostatMode(_:)` | `.temperatureCelsius`, `.targetTemperatureCelsius`, `.thermostatMode`, `.heatingAction` |
+| `.heatingBoost` | `.startHeatingBoost(minutes:targetCelsius:)`, `.stopHeatingBoost` | `.boostRemainingMinutes` |
+| `.hotWater` | `.setHotWaterMode(_:)`, `.startHotWaterBoost(minutes:)`, `.stopHotWaterBoost` | `.hotWaterMode`, `.boostRemainingMinutes` |
+| `.camera` | no generic stream/snapshot command yet | capability metadata only |
+| `.motionSensor` | read-only | `.motionDetected` |
+| `.motionEvents` | read-only/event capability | event stream/history, not necessarily current state |
+| `.dingEvents` | read-only/event capability | event stream/history |
+| `.battery` | read-only | `.batteryPercent` |
+| `.connectivity` | read-only | `.online`, `.signalStrength` |
+| `.energyMetering` | read-only | `.energyWatts`, `.todayEnergyKWh`, `.monthEnergyKWh` |
+| `.contactSensor` | read-only | `.contactOpen` |
+| `.cameraLight` | `.setCameraLight(Bool)` | `.cameraLightOn` |
+| `.siren` | `.setSiren(Bool)` | `.sirenActive` |
+
+`DeviceState` also carries `updatedAt`, `isReachable`, `isStale` and optional `source`. Show staleness honestly; cloud polling is not realtime.
+
+### Command execution
+
+```swift
+let result = try await controller.execute(.setBrightness(percent: 60), on: device.id)
+```
+
+`CommandResult` includes status, whether a verification refresh was performed, an optional message and completion time.
+
+The facade validates capability support and value ranges before routing to the owning adapter. Adapter implementations may apply stricter ecosystem constraints.
+
+Sensitive commands are:
+
+- thermostat setpoint/mode;
+- heating boost start/stop;
+- hot-water mode/boost start/stop;
+- siren on/off.
+
+The UI must present an explicit confirmation for these. There is no backend `--yes` flag; confirmation is a UI responsibility.
+
+### Hive light caveat
+
+Hive cannot atomically apply colour temperature and brightness in the pinned upstream command path. `HiveAdapter` rejects `.setColorTemperature(kelvin:brightness:)` when brightness is non-nil instead of silently dropping it. Send colour temperature and brightness as separate commands.
+
+---
+
+## 7. Adapter health semantics
+
+Read health snapshots with `adapterHealth()` and update from `.adapterHealthChanged` events.
+
+States:
+
+| State | UI meaning |
+|---|---|
+| `.notConfigured` | No usable credential/configuration yet. |
+| `.authenticating` | Login/token/session validation in progress. |
+| `.needsAuthentication` | User action is required. |
+| `.ready` | Adapter is operating normally. |
+| `.degraded` | Some capabilities are unavailable or polling/push is degraded. |
+| `.offline` | Adapter/service/device path is currently unreachable; cached state may remain. |
+| `.unsupported` | Requested integration/feature is not supported. |
+
+Health may include a redacted message, retry time and affected capabilities. Do not treat `.ready` as proof that every device is online; inspect each device's connectivity/state too.
+
+---
+
+## 8. Ecosystem-specific behavior the UI must expose honestly
+
+### Tapo
+
+- Direct local LAN control; no cloud service is used by the adapter.
+- UDP discovery and local-network permission are required on iOS.
+- Login validates the TP-Link/Tapo account against discovered local devices. A login attempt on a LAN with no compatible discovered device can fail even if the account credentials are correct.
+- Implemented first scope is SMART plugs/bulbs/switches: power plus evidenced brightness/HSV/colour-temperature/light-effect/energy capabilities.
+- Polling is foreground-only. IP changes/device churn need live validation.
+
+### Hive
+
+- Cloud polling only; no realtime push.
+- Normal effective polling cadence is about 120 seconds, with immediate verification refresh after writes.
+- Interactive Cognito login may require SMS 2FA and remembered-device registration.
+- Canonical internal temperature is Celsius. Fahrenheit account conversion occurs at the adapter boundary.
+- Current implementation covers mapped heating/TRV control, hot water, active plugs, supported lights, contact sensors and motion sensors.
+- Schedules, Heat on Demand, Sense safety events, alarm/siren panel semantics and Hive actions are not implemented.
+
+### Ring
+
+- Native reverse-engineered cloud baseline only.
+- Password/2FA or refresh-token login stores a hardware-ID/token session in Keychain; passwords are not persisted.
+- Device/event polling is normally one minute. Ring motion/ding events are delayed cloud-history events, not realtime push.
+- Realtime push and WebRTC live view are unavailable under the no-server/no-bridge constraint. Do not show a live-view control as available.
+- Camera light and siren are exposed only when payload evidence supports them. Siren is sensitive.
+- Snapshot/recording availability depends on connectivity, subscription, Ring Edge/end-to-end-encryption and Ring service behavior.
+
+Ring-specific public helpers may be called after casting the configured adapter:
+
+```swift
+if let ring = adapter as? RingAdapter {
+    let history = try await ring.eventHistory(deviceID: device.id, limit: 10)
+    let jpegData = try await ring.snapshot(deviceID: device.id)
+    let url = try await ring.recordingURL(deviceID: device.id, dingID: dingID)
+}
+```
+
+These are adapter-specific helpers, not generic capabilities. They throw when the device is unknown/offline, credentials expire, the subscription/encryption state does not permit media, or Ring rejects the request.
+
+---
+
+## 9. Errors and user-facing presentation
+
+Public errors are typed but still need UI copy. Important categories:
+
+- `HomeCoreError.notConfigured` — integration/adapter missing or incomplete;
+- `HomeCoreError.authenticationRequired` / `.authenticationFailed` — user reauthentication path;
+- `HomeCoreError.deviceUnavailable` — unknown/offline device;
+- `HomeCoreError.unsupported` — unsupported integration/feature;
+- `CommandValidationError.unsupportedCapability` — device does not expose the capability;
+- `CommandValidationError.invalidValue` — value outside capability/ecosystem constraints;
+- ecosystem-specific errors such as `RingError` may escape adapter-specific helper calls.
+
+Messages are intended to be redacted, but UI should present concise copy rather than dumping underlying errors into banners. Preserve detailed text only in local diagnostics if needed.
+
+---
+
+## 10. Explicitly not available in this backend milestone
+
+Do not design UI that depends on these yet:
+
+- SwiftUI/frontend code itself;
+- AI assistant service or AI confirmation pipeline;
+- Home Assistant or Ring bridge adapters;
+- uniform integration removal/sign-out across all ecosystems;
+- room rename/delete or multi-home management;
+- Ring realtime push, WebRTC live view or guaranteed missed-event collection while suspended;
+- heating/hot-water schedule editing;
+- background execution guarantees;
+- live-account/live-device validation results.
+
+These are product gaps, not hidden functionality.
+
+---
+
+## 11. UI implementation rules
+
+1. Use `HomeController` for snapshots, rooms, commands, refresh and lifecycle.
+2. Use adapter objects directly only for interactive authentication and the documented Ring media/history helpers.
+3. Render controls from capabilities, never product-name guesses.
+4. Require explicit confirmation for sensitive commands.
+5. Show polling delay/staleness and degraded health honestly.
+6. Never write secrets to UserDefaults, files, SQLite, logs, analytics or the repository.
+7. Keep the UI value-type oriented and small enough for the iPad mini 4/A8/2 GB RAM target; avoid unbounded event/model copies in memory.
