@@ -236,18 +236,29 @@ public actor HomeController {
 
     private func handleAdapterHealth(_ health: AdapterHealth, integrationID: IntegrationID, generation: UInt64) async {
         guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
+        let previousHealth = healthCache[integrationID]
+        let healthChanged = previousHealth.map { !semanticallyEquivalent($0, health) } ?? true
         healthCache[integrationID] = health
         if var integration = integrationCache[integrationID] {
             integration.health = health
             integration.updatedAt = Date()
             integrationCache[integrationID] = integration
-            try? await persistence.saveIntegration(integration)
+            if healthChanged {
+                try? await persistence.saveIntegration(integration)
+            }
         }
-        guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
+        guard healthChanged, adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
         await publish(HomeEvent(kind: .adapterHealthChanged, integrationID: integrationID, summary: "Adapter \(integrationID.rawValue) is \(health.state.rawValue)", payload: [
             "state": .string(health.state.rawValue),
             "message": health.message.map(StateValue.string) ?? .null
         ]))
+    }
+
+    private func semanticallyEquivalent(_ lhs: AdapterHealth, _ rhs: AdapterHealth) -> Bool {
+        lhs.state == rhs.state
+            && lhs.message == rhs.message
+            && (lhs.retryAt != nil) == (rhs.retryAt != nil)
+            && Set(lhs.affectedCapabilities) == Set(rhs.affectedCapabilities)
     }
 
     public func homes() -> [Home] {

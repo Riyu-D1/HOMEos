@@ -192,6 +192,39 @@ struct HomeControllerTests {
     }
 
 
+    @Test func repeatedUnchangedAdapterHealthUpdatesSnapshotWithoutDuplicateActivityEvents() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        let device = Device(
+            id: DeviceID(integrationID: "mock", nativeID: "plug"),
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let adapter = MockAdapter(device: device)
+        await controller.registerAdapter(adapter)
+
+        let firstReadyAt = Date(timeIntervalSince1970: 100)
+        let duplicateReadyAt = Date(timeIntervalSince1970: 200)
+        await adapter.publishHealth(AdapterHealth(state: .ready, updatedAt: firstReadyAt))
+        await adapter.publishHealth(AdapterHealth(state: .ready, updatedAt: duplicateReadyAt))
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        var events = await controller.recentEvents(limit: 50)
+        #expect(events.filter { $0.kind == .adapterHealthChanged }.count == 1)
+        #expect(await controller.adapterHealth()[adapter.integrationID]?.updatedAt == duplicateReadyAt)
+
+        await adapter.publishHealth(AdapterHealth(state: .ready, message: "Recovered with detail"))
+        for _ in 0..<20 {
+            events = await controller.recentEvents(limit: 50)
+            if events.filter({ $0.kind == .adapterHealthChanged }).count == 2 { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(events.filter { $0.kind == .adapterHealthChanged }.count == 2)
+    }
+
     @Test func adapterRefreshesPreserveAssignedRooms() async throws {
         let persistence = try PersistenceController()
         let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())

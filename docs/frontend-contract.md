@@ -390,7 +390,7 @@ AI loading is UI-local because `propose`/`approve` are direct async calls; these
 
 ## 9. Adapter health semantics
 
-Read health snapshots with `adapterHealth()` and update from `.adapterHealthChanged` events.
+Read health snapshots with `adapterHealth()` and update from `.adapterHealthChanged` events. Repeated reports with the same state, message, retry-at presence and affected-capability set only refresh the snapshot timestamps/retry estimate; they do not emit duplicate activity events, so use a local timer if a countdown or “last checked” label needs second-by-second freshness.
 
 States:
 
