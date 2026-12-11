@@ -83,11 +83,13 @@ if [[ "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP_ROOT/Info.pl
     echo "error: Info.plist MinimumOSVersion is not 15.0" >&2
     exit 1
 fi
-if ! lipo -info "$APP_ROOT/HOMEos" | grep -q 'arm64'; then
+LIPO_INFO="$(lipo -info "$APP_ROOT/HOMEos")"
+if [[ "$LIPO_INFO" != *arm64* ]]; then
     echo "error: packaged executable is not an arm64 binary" >&2
     exit 1
 fi
-if ! otool -l "$APP_ROOT/HOMEos" | grep -A3 LC_BUILD_VERSION | grep -q 'minos 15.0'; then
+LOAD_COMMANDS="$(otool -l "$APP_ROOT/HOMEos")"
+if [[ "$LOAD_COMMANDS" != *"minos 15.0"* ]]; then
     echo "error: packaged executable does not target iOS 15.0" >&2
     exit 1
 fi
@@ -97,12 +99,16 @@ codesign \
     --entitlements "$ROOT/AppShell/TrollStoreEntitlements.plist" \
     --timestamp=none \
     "$APP_ROOT"
-if ! codesign -dv "$APP_ROOT" 2>&1 | grep -q 'Signature=adhoc'; then
+SIGNATURE_INFO="$(codesign -dv "$APP_ROOT" 2>&1)"
+if [[ "$SIGNATURE_INFO" != *"Signature=adhoc"* ]]; then
     echo "error: packaged app is not ad-hoc signed" >&2
+    printf '%s\n' "$SIGNATURE_INFO" >&2
     exit 1
 fi
-if ! codesign -dv --entitlements - "$APP_ROOT" 2>/dev/null | grep -q 'TROLLTROLL.com.riyud1.homeos'; then
+ENTITLEMENTS_INFO="$(codesign -dv --entitlements - "$APP_ROOT" 2>&1)"
+if [[ "$ENTITLEMENTS_INFO" != *"TROLLTROLL.com.riyud1.homeos"* ]]; then
     echo "error: packaged app does not contain the TrollStore keychain entitlement" >&2
+    printf '%s\n' "$ENTITLEMENTS_INFO" >&2
     exit 1
 fi
 
