@@ -190,10 +190,12 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             let result = try await service.login()
             return try await handleLoginResult(result, username: normalizedUsername, password: password, epoch: epoch)
         } catch {
-            authenticationEpoch = nil
             let message = redactedErrorMessage(error).replacingOccurrences(of: password, with: "<redacted>")
-            pendingPassword = nil
-            publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
+            if authenticationEpoch == epoch {
+                authenticationEpoch = nil
+                pendingPassword = nil
+                publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
+            }
             return .failed(message: message)
         }
     }
@@ -209,9 +211,11 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             let result = try await service.sms2FA(code: code, challengeResult: challenge)
             return try await handleLoginResult(result, username: await service.username, password: pendingPassword, epoch: epoch)
         } catch {
-            authenticationEpoch = nil
             let message = redactedErrorMessage(error).replacingOccurrences(of: code, with: "<redacted>")
-            publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
+            if authenticationEpoch == epoch {
+                authenticationEpoch = nil
+                publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
+            }
             return .failed(message: message)
         }
     }
@@ -268,7 +272,9 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             pendingChallenge = nil
             pendingPassword = nil
             try await persist(session: session, expectedEpoch: epoch)
-            authenticationEpoch = nil
+            if authenticationEpoch == epoch {
+                authenticationEpoch = nil
+            }
             publishHealth(AdapterHealth(state: .ready))
             if started {
                 startPollingIfNeeded()
