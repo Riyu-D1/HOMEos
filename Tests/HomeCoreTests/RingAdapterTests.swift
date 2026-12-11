@@ -186,6 +186,24 @@ struct RingAdapterTests {
     }
 
 
+    @Test func authenticationFailureSuspendsRingPolling() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        try await adapter.start()
+        #expect(await adapter.isPollingActive)
+
+        await cloud.setUnauthorizedAllRequests(true)
+        _ = await adapter.pollTick()
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        #expect(await adapter.isPollingActive == false)
+        await adapter.stop()
+    }
+
     @Test func pollingReportsEventHistoryFailureSeparatelyFromDeviceRefreshFailure() async throws {
         let cloud = RingFixtureCloud()
         let http = ScriptedHTTPClient { request in
@@ -752,6 +770,7 @@ actor RingFixtureCloud {
     private var lateMotion = false
     private var failAllRequests = false
     private var rateLimitAllRequests = false
+    private var unauthorizedAllRequests = false
     private var failEventHistory = false
     private var rateLimitEventHistory = false
     private var failDoorbellHistory = false
@@ -782,6 +801,10 @@ actor RingFixtureCloud {
         rateLimitAllRequests = value
     }
 
+    func setUnauthorizedAllRequests(_ value: Bool) {
+        unauthorizedAllRequests = value
+    }
+
     func setFailEventHistory(_ value: Bool) {
         failEventHistory = value
     }
@@ -805,6 +828,9 @@ actor RingFixtureCloud {
     func handle(_ request: HTTPRequest) throws -> HTTPResponse {
         if rateLimitAllRequests {
             return HTTPResponse(statusCode: 429, headers: ["Retry-After": "120"], body: Data())
+        }
+        if unauthorizedAllRequests, request.url.host != "oauth.ring.com" {
+            return HTTPResponse(statusCode: 401, headers: [:], body: Data())
         }
         if failAllRequests {
             return HTTPResponse(statusCode: 500, headers: [:], body: Data())
