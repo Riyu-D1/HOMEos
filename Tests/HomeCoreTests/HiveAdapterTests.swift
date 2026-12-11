@@ -115,6 +115,14 @@ actor HiveAdapterEventCollector {
     }
 }
 
+
+actor HiveSMSRaceTracker {
+    private(set) var started = false
+    func markStarted() {
+        started = true
+    }
+}
+
 struct HiveAdapterTests {
     private static let username = "hive-fixture@example.com"
     private static let password = "hive-fixture-password"
@@ -545,6 +553,100 @@ struct HiveAdapterTests {
         #expect(sms["ChallengeResponses"]?["USERNAME"]?.stringValue == "synthetic-user-001")
         #expect(recorded[3].headers["x-amz-target"] == "AWSCognitoIdentityProviderService.ConfirmDevice")
         #expect(recorded[4].headers["x-amz-target"] == "AWSCognitoIdentityProviderService.UpdateDeviceStatus")
+    }
+
+
+    @Test func staleFailedVerificationDoesNotInvalidateReplacementLogin() async throws {
+        let wrongCodeStarted = HiveSMSRaceTracker()
+        let client = ScriptedHTTPClient { request in
+            switch request.headers["x-amz-target"] {
+            case "AWSCognitoIdentityProviderService.InitiateAuth":
+                return try jsonResponse(.object([
+                    "ChallengeName": .string("PASSWORD_VERIFIER"),
+                    "ChallengeParameters": .object([
+                        "USER_ID_FOR_SRP": .string("synthetic-user-001"),
+                        "SALT": .string("aa801234567890ab"),
+                        "SRP_B": .string("abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"),
+                        "SECRET_BLOCK": .string("c3ludGhldGljIHNlY3JldCBibG9jaw==")
+                    ])
+                ]))
+            case "AWSCognitoIdentityProviderService.RespondToAuthChallenge":
+                guard let data = request.body, let body = try? JSONValue.decode(data: data) else {
+                    return HTTPResponse(statusCode: 400, headers: [:], body: Data())
+                }
+                if body["ChallengeName"]?.stringValue == "PASSWORD_VERIFIER" {
+                    return try jsonResponse(.object([
+                        "ChallengeName": .string("SMS_MFA"),
+                        "Session": .string("synthetic-mfa-session")
+                    ]))
+                }
+                let code = body["ChallengeResponses"]?["SMS_MFA_CODE"]?.stringValue
+                if code == "000000" {
+                    await wrongCodeStarted.markStarted()
+                    try await Task.sleep(nanoseconds: 100_000_000)
+                    return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"CodeMismatchException","message":"invalid code"}"#.utf8))
+                }
+                guard code == "123456" else {
+                    return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"CodeMismatchException","message":"unexpected code"}"#.utf8))
+                }
+                return try jsonResponse(.object([
+                    "AuthenticationResult": .object([
+                        "AccessToken": .string("replacement-access"),
+                        "IdToken": .string("replacement-id"),
+                        "RefreshToken": .string("replacement-refresh"),
+                        "ExpiresIn": .number(3600),
+                        "NewDeviceMetadata": .object([
+                            "DeviceGroupKey": .string("synthetic-group"),
+                            "DeviceKey": .string("synthetic-device-key")
+                        ])
+                    ])
+                ]))
+            case "AWSCognitoIdentityProviderService.ConfirmDevice", "AWSCognitoIdentityProviderService.UpdateDeviceStatus":
+                return try jsonResponse(.object([:]))
+            default:
+                return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"UnexpectedTestRequest","message":"unexpected request"}"#.utf8))
+            }
+        }
+        let store = InMemoryCredentialStore()
+        let instance = IntegrationInstance(id: "hive-stale-verification-test", kind: .hive, displayName: "Hive Stale Verification Test")
+        let adapter = HiveAdapter(
+            instance: instance,
+            credentialStore: store,
+            httpClient: client,
+            configurationProvider: {
+                HiveLoginConfiguration(poolID: "eu-west-1_synthetic", clientID: "fixture-client", region: "eu-west-1")
+            },
+            dateProvider: Date.init,
+            sleep: { _ in },
+            requestedSmallA: BigUInt("1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef", radix: 16),
+            pollInterval: 120
+        )
+
+        let first = try await adapter.beginAuthentication(.usernamePassword(username: "fixture@example.com", password: "correct fixture password"))
+        guard case .needsOneTimeCode = first else {
+            Issue.record("Expected first SMS continuation, got \(first)")
+            return
+        }
+        let staleAttempt = Task {
+            try await adapter.continueAuthentication(.oneTimeCode("000000"))
+        }
+        for _ in 0..<30 {
+            if await wrongCodeStarted.started { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+
+        let replacement = try await adapter.beginAuthentication(.usernamePassword(username: "fixture@example.com", password: "correct fixture password"))
+        guard case .needsOneTimeCode = replacement else {
+            Issue.record("Expected replacement SMS continuation, got \(replacement)")
+            return
+        }
+        _ = try? await staleAttempt.value
+
+        let final = try await adapter.continueAuthentication(.oneTimeCode("123456"))
+        guard case .authenticated = final else {
+            Issue.record("Expected replacement login to authenticate, got \(final)")
+            return
+        }
     }
 
     @Test func signOutForgetsRememberedDeviceThenDeletesLocalSession() async throws {
