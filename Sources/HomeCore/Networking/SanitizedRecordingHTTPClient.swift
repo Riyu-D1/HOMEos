@@ -223,7 +223,7 @@ enum HTTPCaptureSanitizer {
 
     private static func isSSIDKey(_ key: String) -> Bool {
         let lowercased = key.lowercased()
-        return lowercased == "ssid" || lowercased.hasSuffix("_ssid") || lowercased.hasSuffix("-ssid") || key.hasSuffix("SSID")
+        return lowercased.hasSuffix("ssid")
     }
 
     private static func isLocationKey(_ key: String) -> Bool {
