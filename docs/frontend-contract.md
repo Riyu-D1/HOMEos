@@ -201,7 +201,7 @@ Task {
 }
 ```
 
-Subscribe before reading the initial snapshot to avoid missing an update between the two calls. The stream is live-only; use `recentEvents(limit:)` for history.
+Subscribe before reading the initial snapshot to avoid missing an update between the two calls. The stream is live-only; use `recentEvents(limit:)` for history. Persisted activity history is bounded for the 2 GB target: event inserts retain at most the newest 1,000 events and delete events older than seven days; command-result inserts retain at most 500 results and delete results older than 30 days. These bounds are deletion caps, not a promise that any particular event remains available.
 
 Important `HomeEventKind` values for the UI:
 

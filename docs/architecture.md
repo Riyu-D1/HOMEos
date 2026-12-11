@@ -625,7 +625,7 @@ Initial tables:
 | `settings` | non-secret app/core settings |
 | `ai_pending_confirmations` | deterministic pending action payloads and expiry |
 
-Migrations are versioned. JSON columns are acceptable for capability/state extensibility, but stable IDs, timestamps and indexes are relational. Event history is pruned by count/age to protect memory/storage.
+Migrations are versioned. JSON columns are acceptable for capability/state extensibility, but stable IDs, timestamps and indexes are relational. Event history is pruned to the newest 1,000 events within seven days and command history to the newest 500 results within 30 days to protect memory/storage.
 
 ### Offline cache and resume
 
