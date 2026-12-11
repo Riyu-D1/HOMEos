@@ -438,7 +438,7 @@ struct HiveAdapterTests {
         let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
 
         let schedule = try await adapter.heatingSchedule(deviceID: heating.id)
-        #expect(schedule.days[.monday]?.first?.value == .heating(targetCelsius: (69 - 32) * 5 / 9))
+        #expect(schedule.days[.monday]?.first?.value == .heating(targetCelsius: (69.0 - 32.0) * 5.0 / 9.0))
         try await adapter.replaceHeatingSchedule(deviceID: heating.id, with: schedule)
 
         let requests = await client.requests()
