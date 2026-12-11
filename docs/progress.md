@@ -28,21 +28,65 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | `./scripts/test-local.sh` | **PASS**, 58 tests in 14 suites | Still passes, but its licence workaround is no longer needed on this cloud Mac. |
 | iOS `xcodebuild` check | **PASS**, exit 0, using iPhoneOS 26.5 SDK with `arm64-apple-ios15.0` target | Prior handoff said Xcode licence exit 69 on the user's local Mac. |
 | unsigned `.ipa` script | **ABSENT** | No such script exists on `main`, so there is nothing to run yet. |
-| GitHub Actions on `main` | **FAILING**, one `macos-build-test-ios` job | The job log is unavailable through the integration, so the exact failure is unverified. It cannot yet be honestly attributed to source or billing. |
+| GitHub Actions on `main` | **FAILING**, one `macos-build-test-ios` job | Earlier jobs failed before startup with reported account payment/spending-limit restrictions for macOS runners. Current job logs remain unavailable, but the full command sequence passes from a clean local checkout, so no source-build failure has been reproduced. |
 | `docs/licenses.md` | **ABSENT** | The user's orientation list expected it, but it was never committed. |
 | `docs/frontend-contract.md` | **ABSENT** | Matches the previous handoff: still to be written. |
+
+## Backend-refinement catch-up review — 2026-12-11
+
+The refinement session re-reviewed the open cloud stack rather than assuming the prior summary. None of the five PRs is being closed: each is small enough to review, builds in the final stacked state, follows the native/no-server constraint, and is covered by fixture/unit/smoke tests appropriate to its layer. They remain unmerged because GitHub Actions is red and the private-repository visibility/billing blocker is unresolved; this is a process blocker, not a newly found source defect.
+
+| PR | Review result | Caveats |
+|---|---|---|
+| #6 cloud orientation | Keep/merge when checks allow | Documentation-only correction; no product behaviour. |
+| #7 Ring adapter | Keep/merge when checks allow | Scripted/synthetic verification only; no live Ring account. Devin Review clean. |
+| #9 homecore-cli | Keep/merge when checks allow | Fake-adapter/unit and no-credential smoke verification only. The automated hidden-prompt redirection finding is not accepted as a normal-terminal defect because sensitive input deliberately uses `/dev/tty`; true non-terminal use fails closed instead of being a supported login path. |
+| #10 frontend contract/lifecycle | Keep/merge when checks allow | The automated missing-device finding was already fixed and covered by lossy-rediscovery tests. No live integration restoration yet. |
+| #11 unsigned IPA | Keep/merge when checks allow | Packaging/simulator smoke passes locally; physical iPad/TrollStore and iPadOS 15 runtime remain unverified. Devin Review clean after packaging-safety fixes. |
+| #12 bridge/server cleanup | Keep/merge when checks allow | Native/no-server constraint cleanup; no live behaviour implication. |
+| #13 facade lifecycle refinement | Keep/merge when checks allow | Unit-tested lifecycle/loading behaviour; no live integration restoration yet. |
+| #14 AI confirmations | Keep/merge when checks allow | Confirmation flow unit tested; no live AI/provider validation. |
+| #15 Hive schedules | Keep/merge when checks allow | Fixture-tested whole-week read/replace and now/next/later; no live schedule validation. |
+| #16 diagnostics shell | Keep/merge when checks allow | Simulator smoke/screens verified; physical iPad and real login/device control pending. |
+| #17 Ring reconnect health | Keep/merge when checks allow | Scripted failure/recovery and Retry-After coverage only; no live outage validation. |
+| #18 overlapping facade loading | Keep/merge when checks allow | Concurrent loading-count semantics unit tested. |
+| #19 sanitized live HTTP capture | Keep/merge when checks allow | Capture harness is unit tested and now exercised against live negative Hive/Ring logins; valid user-account capture remains pending. |
+| #20 live validation handoff | Documentation only | Updates handoff state, user-action blockers and current stack/test counts after the live negative-login probes. |
+| #21 CI/release validation refinement | Keep/merge when checks allow | Uses the GitHub `macos-26` runner so the default Xcode 26.6 image matches the locally validated toolchain; also records optimized Hive SRP evidence. Runner availability still depends on making the private repository public/fixing Actions billing. |
+| #22 diagnostics stability counters | Keep/merge when checks allow | Simulator compile/smoke verified; physical battery/thermal/memory validation remains pending. |
+| #23 Ring post-write lag suppression | Keep/merge when checks allow | Scripted unit coverage verifies upstream-style suppression of stale cloud light/siren state during the post-write lag window and expiry after that window; no live Ring write validation. |
+| #24 parallel facade refresh | Keep/merge when checks allow | Unit coverage verifies independent facade refreshes overlap and loading state clears; live network behaviour remains unverified. |
+| #25 sanitized diagnostic error text | Keep/merge when checks allow | Unit coverage verifies key/value tokens, bearer/authorization/cookie material, emails and spaced quoted secrets are redacted before facade diagnostics persist; live error capture remains partial best effort. |
+
+A history scan was run before considering public visibility: every object reachable from all refs (169 blobs) was scanned for private keys, common cloud/provider token formats, JWTs and high-entropy string literals, with binary blobs scanned as raw bytes for strong token markers. No real secret was found. Hits were synthetic fixture values, example emails, test vectors, or upstream/default Tapo setup credentials embedded as protocol constants. Fixture/test emails are example/test domains. This scan does not prove future commits are safe; real-device fixtures still need sanitisation.
+
+Fresh validation of the exact pre-refinement top-of-stack commit `39eb38d6c26e1e9cf038266ba54d645e84b41404` on this machine:
+
+| Check | Result |
+|---|---|
+| `swift build` | **PASS** |
+| `swift test` | **PASS**, 94/94 tests in 17 suites |
+| `./scripts/test-local.sh` | **PASS**, 94/94 tests in 17 suites |
+| `scripts/build-unsigned-ipa.sh` | **PASS**, produced `build/unsigned-ipa/HOMEos-unsigned.ipa` |
+| `scripts/test-ios-simulator.sh` | **PASS**, `HOMEOS_SIMULATOR_TEST: PASS` on an available modern iPad simulator |
+
+The repository is still private. CI remains red and current logs are unavailable, but earlier startup failures reported account payment/spending-limit restrictions and a clean local checkout passes the full CI command sequence.
 
 ## Verified locally
 
 | Area | Status | Evidence |
 |---|---|---|
 | HomeCore foundation | macOS `swift build` passes | domain model, adapter protocol, persistence, credential-store abstraction, event bus, `HomeController` facade |
-| Complete HomeCore test suite | **88 tests in 16 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac after the homecore-cli milestone |
+| No-server/no-bridge cleanup | **94/94 tests pass on macOS after cleanup** | `IntegrationKind` is limited to Tapo/Hive/Ring; bridge configuration/auth/event/error cases and Node-bridge ignore rules are removed; architecture/contract no longer describe a HOMEos bridge or Home Assistant-server adapter |
+| HomeController lifecycle refinement | **103/103 tests pass on macOS at its reviewed head** | uniform adapter sign-out, integration removal, room rename/delete with device unassignment, persisted lifecycle/command events, live loading state, replacement-adapter shutdown, and Tapo/Hive start retry after missing credentials are fixed |
+| Facade concurrent loading state | scripted unit tested only | overlapping same-integration refreshes and same-device commands keep their public loading IDs occupied until the last operation finishes; manual refresh APIs are now explicit in the frontend contract |
+| Complete HomeCore test suite | **175 tests in 19 suites pass on macOS** | plain `swift test` on the cloud Mac after Ring rate-limit backoff, concurrent facade loading, sanitized capture and Ring post-write suppression and parallel facade refresh, diagnostic-redaction, foreground lifecycle/start-retry, Tapo startup classification/fallback/recovery, bounded persistence-retention, adapter-health-deduplication and authentication-failure polling-suspension coverage |
+| Hive SRP release-mode cost | release-build test verified on the cloud arm64 Mac, not on A8 | the focused Hive password-SRP test passes in **0.064 seconds** in a release build versus roughly 18 seconds in unoptimised debug test runs; this confirms the debug cost is dominated by optimisation level, but physical iPad mini 4/A8 release performance still requires measurement |
 | Tapo KLAP v1/v2 crypto | fixture/reference-vector tested | exact upstream-derived vectors for auth hashes, handshake digests, AES-CBC payloads, sequence/signature validation |
-| Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough |
+| Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough; fallback login remains available after transport-failure session reset |
 | Tapo UDP discovery framing | reference-vector tested | XOR algorithm, CRC32, modern discovery header/CRC framing, RSA OAEP-SHA1 round trip |
 | Tapo SMART protocol | scripted fixture tested | single-request envelopes, 5-method batching with fallback to individual requests, terminal UUID/time fields, authentication/non-retryable error mapping |
-| Tapo adapter | scripted end-to-end KLAP fixture tested | discovery-provider initialisation, component negotiation, bulb mapping, power/brightness/HSV/colour-temperature/effect writes plus verified refresh |
+| Tapo adapter | scripted end-to-end KLAP fixture tested | discovery-provider initialisation, component negotiation, bulb mapping, power/brightness/HSV/colour-temperature/effect writes plus verified refresh; startup falls back to direct refresh of known devices when broadcast rediscovery is empty, rejected-credential/unsupported-only startup is classified as user-action/permanent rather than offline retry, and transport failure resets KLAP session state so recovery can return to ready health |
 | Tapo component/capability mapping | synthetic fixture tested | brightness, HSV, colour-temperature range/degenerate range, light effects, energy milliwatt→watt conversion, stable IDs |
 | Hive Cognito SRP | deterministic synthetic reference-vector tested | password and remembered-device authentication keys/signatures, Cognito padding, timestamps, HKDF truncation, device salt/verifier encoding |
 | Hive SSO/Cognito HTTP behaviour | scripted fixture tested | SSO script-value parsing, exact Cognito targets, error-to-authentication mapping, device registration/remembered status, access-token use for Cognito device APIs |
@@ -53,17 +97,55 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | Hive commands | scripted end-to-end fixture tested | heating setpoint/mode/boost start/stop, hot-water mode/boost start/stop, plug/light power, brightness, colour temperature and HSV payloads; writes are followed by whole-home verification refresh; offline devices reject writes before network I/O |
 | Hive polling/cache failure behaviour | scripted fixture tested | 120-second effective gate, no duplicate immediate refresh, failed cloud fetch marks cached state stale without changing the last known connectivity state, empty product/device data requires reauthentication |
 | Hive temperature-unit boundary | synthetic fixture tested only | canonical Celsius internally; Fahrenheit-labelled account values convert at read/write boundaries; physical 5–32 °C limits are not incorrectly converted |
+| Hive weekly schedules | scripted end-to-end fixture tested only | heating/TRV and hot-water whole-week read/replace, exact seven-day/non-empty/unique-minute validation, canonical Celsius values, account timezone annotation, nested JSON writes, forced post-write refresh, exact verification failure when a write is accepted but not stored, CLI JSON/file round trip, and deterministic pyhive-style now/next/later boundary, week-wrap and clock-change derivation; no live Hive account has been contacted |
 | Ring OAuth/session/device API | scripted cloud fixture tested | form/Basic-auth OAuth shape, hardware id, 2FA continuation/retry, wrapped refresh-token decoding, single-flight refresh rotation, unauthorized retry, 12-hour session refresh, bearer/hardware headers |
 | Ring capability mapping | synthetic fixture tested | camera metadata, connectivity, battery, motion/ding event-history capability, camera light and siren from modelled Ring payload fields |
 | Ring commands/history | scripted end-to-end fixture tested | floodlight/siren endpoint selection with JSON-null PUT bodies, capability rejection, post-write verification refresh, pinned doorbell-history parsing including lossless 64-bit ding IDs, HomeController capability routing |
+| Ring post-write lag suppression | scripted unit tested only | successful camera-light/siren writes keep their commanded state authoritative for the same post-write lag window used before verification, preventing concurrent or lagging cloud reads from immediately overwriting them; expiry back to cloud state is fixture-tested |
+| Parallel facade refresh | scripted unit tested only | `refreshAll` fans independent integration refreshes out concurrently while preserving per-integration failure isolation and overlapping loading-state accounting |
+| Foreground lifecycle sync/start retry | scripted unit tested only | stopped adapters use their initial `start()` sync without a duplicate facade refresh; already-running adapters still refresh on foreground; transiently offline failed starts retry at adapter health deadlines while foregrounded, authentication failures do not, and backgrounding cancels pending retries |
+| Authentication-failure polling suspension | scripted fixture tested only | Tapo, Hive and Ring cancel their polling loops when normal operation definitively detects rejected/expired credentials, preventing continuous service hammering; transient Cognito outages remain retryable offline failures, and user-initiated sign-in prompts/cancellations/mistyped replacement passwords do not stop an existing working session |
+| Bounded persisted history | scripted unit tested only | event insertion automatically retains at most 1,000 events within seven days; command-result insertion retains at most 500 results within 30 days, protecting long-running storage on the 2 GB iPad target |
+| Adapter health event churn | scripted unit tested only | repeated unchanged adapter health refreshes the snapshot without emitting duplicate `.adapterHealthChanged` activity events, preventing normal polling from flooding bounded history |
+| CI trigger cost | implemented only | CI now runs for pull requests, manual dispatches and pushes to `main` only, avoiding duplicate push+pull_request macOS jobs on every stacked-branch update; this does not prove the existing private-repo runner failure is fixed |
+| Diagnostic error redaction | scripted unit tested only | facade diagnostics/command failures and adapter health/error paths apply shared key-value, bearer/authorization/cookie, email, JWT and long-token redaction before diagnostics persist; embedded malformed/escaped responses remain best-effort rather than a secrecy proof |
+| Ring polling reconnect health | scripted failure/recovery fixture tested only | failed device polling publishes offline health with a retry timestamp; startup preserves long Ring Retry-After delays in offline health; event-history failure is reported as degraded motion/ding capability health instead of falsely claiming recovered history, with the latest Ring Retry-After rate-limit delay honoured across mixed device failures and applied to startup/manual polling schedules; successful polling restores the explicit native degraded realtime/live-view limitation state; no live Ring outage has been tested |
 | Adapter device snapshots | unit tested | late `HomeController` observers replay the latest adapter device snapshot, avoiding missed initial discovery races |
 | homecore-cli command surface | fake-adapter unit tested plus executable smoke tested | login continuation prompts, Ring refresh-token input, text/JSON list output, all typed command parsing, device matching, capability validation, sensitive-command `--yes` gate, production factory construction |
 | homecore-cli production entry point | smoke tested locally without credentials | `swift run homecore-cli help` prints usage; `swift run homecore-cli list ring` exits 1 with `Ring credentials are missing` and does not contact Ring |
+| Sanitized live HTTP capture | unit tested plus live negative-login capture verified | opt-in `HOMECORE_CAPTURE_DIR` wraps adapter HTTP traffic, redacts credentials/tokens/emails/stable identifiers/serials/locations/binary media before writing JSONL, applies user-only capture permissions, rejects symlinked capture files, fails closed if evidence cannot be written and is documented as diagnostic evidence rather than committable fixture data; live negative-login captures now exist locally for Hive and Ring, but no valid user-account capture exists yet |
+| Hive wrong-password failure path | **live Hive cloud verified once with a deliberately invalid example account** | SSO scraping reached the live Cognito `PASSWORD_VERIFIER` challenge, Hive returned `400 NotAuthorizedException`, and `homecore-cli login hive` exited 2 with `Hive password was rejected`; the three-record capture contains no raw fake username/password or account identifier markers. Valid login, SMS 2FA, remembered-device login and real device state remain unverified. |
+| Ring wrong-password failure path | **live Ring cloud attempted once with a deliberately invalid example account; not yet a behavioural match proof** | `oauth.ring.com` returned HTTP 406 `text/plain` from Cloudflare through HOMEos. A direct curl probe using `ring-client-api`'s JSON/no-Basic wire shape and the pinned `ring-doorbell==0.11.0` Python client both also returned 406 from this VM, so the evidence points away from a HOMEos-only wire-shape defect but still does not isolate account rejection from cloud-edge/TLS blocking. Valid-account/user-network evidence is still required. |
+| Frontend integration lifecycle facade | unit tested with in-memory persistence/fake adapters | canonical integration factory, configure/restore/lookup, persistent production database path, adapter-health persistence |
+| Lossy rediscovery safety | unit tested | `.devicesChanged` refreshes preserve missing cached/persisted devices and room assignments while marking them stale/unreachable |
+| Frontend contract/licensing documentation | documentation complete, not runtime evidence | `docs/frontend-contract.md` and `docs/licenses.md` now exist and describe implemented APIs/gaps/provenance |
+| Unsigned TrollStore IPA script | built and structurally validated locally | `scripts/build-unsigned-ipa.sh` produced `build/unsigned-ipa/HOMEos-unsigned.ipa`; arm64 executable reports minimum iOS 15.0; ad-hoc signature embeds TrollStore keychain/multicast entitlements; signature/entitlement checks now match captured tool output and print the actual evidence if validation fails |
+| iOS simulator smoke test | passed on an available modern iPad simulator | `scripts/test-ios-simulator.sh` installed/launched the smoke shell and observed `HOMEOS_SIMULATOR_TEST: PASS` for HomeCore startup, Keychain CRUD and Security RSA key generation |
+| iPad diagnostics shell | implemented and simulator smoke verified; physical validation pending | `AppShell/main.swift` now exposes integration sign-in/refresh/sign-out, device state, safe one-touch controls, event log, uptime, current/peak memory, start/current/lowest battery, current/worst thermal state and command counters; `docs/trollstore-debug-install.md` gives exact TrollStore installation steps. No real account/device or physical iPad validation is claimed. |
+| Keychain/Security unit tests | pass on macOS | two focused Swift Testing tests cover Keychain CRUD/update/delete and Security RSA key generation |
+| AI assistant command flow | unit tested with scripted providers/HTTP responses | redacted opaque-reference snapshots, OpenAI-compatible/Anthropic request-response shapes, deterministic command parsing/validation, immediate normal commands, sensitive/bulk durable confirmations, approve/reject/expiry, persistence and event publication; no live model account has been contacted |
 | Foreground resume | unit tested | adapters are restarted before refresh after backgrounding |
+
+## Backend definition-of-done audit — 2026-12-11
+
+| Requirement | Honest status | Evidence/gap |
+|---|---|---|
+| Tapo, Hive and Ring adapters work through the capability model and `HomeController` | **Implemented and fixture/unit verified; not live verified** | 94/94 macOS tests pass, including adapter command/capability routing tests with fake transports/responses. No real account or device has been contacted. |
+| `homecore-cli` can log in, list devices and control each ecosystem | **Implemented; not live verified** | Fake-adapter tests cover login continuation, list output, command parsing, matching, validation and sensitive-command gates for all three integrations. Production executable smoke tests run without credentials. |
+| `swift test` green | **Yes locally; no CI result** | 94 tests in 17 suites pass with both `swift test` and `./scripts/test-local.sh` on the cloud Mac. |
+| iOS 15 xcodebuild passes | **Yes locally as a compile/package check; not an iOS 15 runtime test** | Generic iOS Release build succeeds inside `scripts/build-unsigned-ipa.sh`; linked executable is arm64 with minimum iOS 15.0. The cloud image has no iPadOS 15 simulator runtime. |
+| Simulator Keychain/Security tests pass | **Yes as an app smoke test on a modern simulator; not the full Swift test suite and not iOS 15** | `scripts/test-ios-simulator.sh` observes `HOMEOS_SIMULATOR_TEST: PASS` for `HomeController` startup, Keychain CRUD/update/delete and Security RSA generation on an available iPadOS 26.5 iPad simulator. SwiftPM's simulator XCTest host could not receive the required Keychain entitlement, so the unit suite itself is macOS-only. |
+| Unsigned `.ipa` builds | **Yes locally; physical install unverified** | `scripts/build-unsigned-ipa.sh` produces `build/unsigned-ipa/HOMEos-unsigned.ipa` with no Apple identity, an ad-hoc/fake signature, TrollStore keychain/multicast entitlements and validated ZIP/plist/Mach-O structure. It has not been installed through TrollStore on the iPad mini 4. |
+| CI green on main | **No** | All stacked PR checks currently fail before usable logs (`BlobNotFound`). Earlier startup failures reported account payment/spending-limit restrictions for macOS runners; the repository is still private. Nothing has merged to `main`, so there is no green-main result. |
+| `docs/frontend-contract.md` fully describes the UI-phase API | **Yes, with gaps explicitly stated** | The contract covers startup/lifecycle, canonical integrations, restoration, interactive auth, snapshots/events, room assignment, capability/state/command mapping, sensitive commands, adapter health, ecosystem caveats, Ring helper APIs, credential rules and unavailable features. |
+| `docs/progress.md` and `docs/HANDOFF.md` honest/current | **Yes after this audit** | Remaining gaps are listed here and in `docs/HANDOFF.md`. |
+| PRs merged into main | **No** | Stack #8 is open: PRs #6, #7, #9, #10 and #11 are mergeable but unmerged because checks are failing and the repository visibility/billing blocker is unresolved. Current `main` remains `94ad0c26d035fc37b7231ba543ae11185fc7f3d9`. |
+
+The backend implementation therefore reaches the requested code/test/package milestone locally, but it does **not** yet meet the full definition of done because CI/main merging and physical/live validation are unresolved.
 
 ## Implemented but not yet proven against real devices or live accounts
 
-- **No real Tapo, Hive or Ring device/account has been contacted yet.** Every Tapo, Hive and Ring result above is fixture/scripted-reference validation only. The CLI has not yet been used with a live account/device.
+- **No real user-owned Tapo, Hive or Ring device/account has been validated yet.** Hive and Ring cloud negative-login paths have been probed once with deliberately invalid example credentials, but every successful adapter/device result above is still fixture/scripted-reference validation only. The CLI has not yet been used with a valid live account/device.
 - Hive live SSO scraping, Cognito SRP, SMS delivery, remembered-device registration, token rotation and Beekeeper acceptance may differ from the scripted responses.
 - Hive account temperature-unit behaviour needs live evidence. The implementation follows HA/pyhive semantics (raw values are labelled with the account unit), but the pinned fixture account is Celsius and current pyhive documentation often describes heating values simply as Celsius.
 - Hive TRV writes, grouped heating products, boost restoration of `props.previous`, plug power-consumption freshness and light colour-mode edge cases need live-account validation.
@@ -81,7 +163,7 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 
 ### Hive
 
-- Heating/hot-water schedule reading/editing as a canonical capability. pyhive supports whole-week replacement, but this needs careful timezone/account-unit semantics and real-device verification.
+- Heating/hot-water schedules as a generic canonical capability. Adapter-specific whole-week read/replace and pyhive-style now/next/later derivation are implemented and fixture-tested, but still need real-device verification before they are treated as proven.
 - Heat on Demand (`autoBoost`) control.
 - Sense smoke/CO/glass-break/dog-bark detection. These need accurate safety-sensor capability types; they must not be misrepresented as generic motion events.
 - Siren/alarm control panel and standalone hub diagnostic devices. Security semantics need deliberate modelling and confirmations.
@@ -107,15 +189,15 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 ## Environment blockers
 
 - Local plain `swift test` fails before running tests with `no such module 'Testing'` because `xcode-select` points at Command Line Tools and the Xcode licence is not accepted. Use `./scripts/test-local.sh` locally; the final run passed 58 tests in 14 suites.
-- Local `xcodebuild`/iOS validation exits 69 until the Xcode licence is accepted with administrator privileges (`sudo xcodebuild -license`). `.github/workflows/ci.yml` has been added and does trigger on push/PR, but the first macOS jobs failed before any step because GitHub reports failed account payments/spending-limit restrictions; no CI build/test result is available yet.
+- Local `xcodebuild`/iOS validation exits 69 until the Xcode licence is accepted with administrator privileges (`sudo xcodebuild -license`). `.github/workflows/ci.yml` now triggers on pull requests, manual dispatches and `main` pushes rather than duplicating push+pull_request jobs for every stacked-branch update. Earlier macOS jobs failed before startup with reported account payment/spending-limit restrictions; newer log fetches return `BlobNotFound`. The same command sequence passes from a clean local checkout, but no hosted CI build/test result is available yet.
 - The Mac's system disk was nearly full during earlier implementation. HOMEos build artifacts were cleaned once with `swift package clean`; no user data was removed. Disk space is sufficient at the time of this update, but the broader disk issue still needs attention.
 
 ## Security and credential handling notes
 
 - Hive passwords, tokens and remembered-device secrets are stored only behind `CredentialStore` (Keychain in production, in-memory in tests), not SQLite or fixture files.
-- Hive error/health messages redact the currently stored username/password/tokens/device secrets, pending passwords, SMS codes at the authentication boundary and JWT-shaped token strings. This is defence in depth, not a substitute for avoiding secret logging.
+- Hive error/health messages redact the currently stored username/password/tokens/device secrets, pending passwords, SMS codes at the authentication boundary, JWT-shaped token strings and common key/value secret forms. This is defence in depth, not a substitute for avoiding secret logging.
 - The CLI always uses interactive hidden entry for passwords, verification codes and refresh tokens; secret values are rejected if supplied as process arguments.
-- Ring passwords are held only while interactive authentication is pending and are never persisted. The persisted Ring credential is a hardware-ID/token session behind `CredentialStore`; Ring errors redact current access/refresh tokens and pending passwords.
+- Ring passwords are held only while interactive authentication is pending and are never persisted. The persisted Ring credential is a hardware-ID/token session behind `CredentialStore`; Ring errors redact current access/refresh tokens, pending passwords and common key/value secret forms.
 - No real credentials are present in fixtures or documentation.
 
 ## Licensing/fixture hygiene

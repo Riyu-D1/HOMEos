@@ -72,6 +72,7 @@ actor AesTransport: TapoTransport {
         encryptionSession = nil
         sessionCookie = [:]
         sessionExpiresAt = nil
+        triedDefaultTapoLogin = false
     }
 
     private func performHandshake() async throws {

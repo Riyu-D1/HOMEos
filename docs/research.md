@@ -24,8 +24,8 @@ This document is intentionally conservative. “Feasible” means a credible imp
 | TP-Link Tapo plugs/bulbs | Direct local reverse-engineered AES/KLAP client | **High** for KLAP and legacy `securePassthrough` | **No** | No public stable spec; firmware can migrate devices to TPAP; discovery needs local-network and multicast/broadcast permission; crypto/session bugs require real-device testing. |
 | TP-Link Tapo cameras | Direct RTSP/ONVIF using the camera account configured in the Tapo app | **Medium**; control plane and video are separate | **No for control**, optional for video transcoding | RTSP playback is not supported by AVPlayer; battery cameras often lack RTSP; official streams depend on model/settings. |
 | Hive | Direct cloud reverse-engineered Beekeeper API with AWS Cognito SRP | **Medium** | **No** | Undocumented API; complex SRP/device-registration flow; SMS 2FA recovery may require user interaction; polling only; unknown rate limits. |
-| Ring | Baseline: reverse-engineered native client for account/device/media metadata plus optional local Node bridge for push and live video. Alternative: official private-app backend bridge if the user accepts developer onboarding and Ring Protect requirements. | **Medium** for REST/auth/media metadata; **low** for push/live WebRTC entirely in Swift | **Yes for full events/live view** | Unofficial APIs can break; FCM/WebRTC are substantial on iOS 15; recordings and official media access depend on subscription/encryption; official path requires a server backend and is mostly read-only for device configuration. |
-| Home Assistant | Optional direct REST/WebSocket adapter to a user-run HA server | **High** | **No additional HOMEos bridge**; HA itself is the user's server | User must operate HA; access token/network reachability; background event delivery impossible while iPad app is suspended. |
+| Ring | Reverse-engineered native client for account/device/history/media metadata and capability-gated controls | **Medium** for REST/auth/media metadata; **low** for push/live WebRTC entirely in Swift | **No server/bridge is permitted**; realtime push and live view are unavailable | Unofficial APIs can break; FCM/WebRTC are substantial on iOS 15; recordings and official media access depend on subscription/encryption; official path requires a server backend and is mostly read-only for device configuration. |
+| Home Assistant | Behavioural reference only; no runtime adapter or user-run server | N/A | **No** | Treating HA as a runtime dependency would violate the product constraint. |
 | AI assistant | Provider-independent HTTPS tool-calling layer (OpenAI-compatible and Anthropic-shaped providers) | **High** as a cloud client | **No HOMEos bridge** | Requires internet and user-supplied provider key; no useful on-device LLM on A8/2 GB; safety confirmations must be deterministic rather than delegated to the model. |
 
 The most important architectural consequence is unchanged: **Tapo and Hive can and should work fully inside the app. Ring is the only ecosystem where full realtime/video functionality would technically benefit from external infrastructure.**
@@ -43,7 +43,7 @@ Exact dependency pins read from the integration manifests:
 |---|---|---|---|---|
 | `homeassistant/components/tplink` | `local_polling`, platinum quality | `python-kasa[speedups]==0.13.0` | GPL-3.0 | Behavioural source of truth for discovery, transport selection, polling, error handling and feature mapping. Reference only; clean-room Swift implementation. |
 | `homeassistant/components/hive` | `cloud_polling` | `pyhive-integration==1.0.10` | MIT | Behavioural source of truth for Beekeeper endpoints, Cognito SRP/device auth, token refresh, polling throttling and state mappings. |
-| `homeassistant/components/ring` | `cloud_polling`, bronze quality | `ring-doorbell==0.11.0` | LGPL-3.0-or-later | Behavioural source of truth for OAuth/session refresh, polling/event indexing, capability mapping and WebRTC signalling. The Node bridge should still use MIT `ring-client-api` where practical. |
+| `homeassistant/components/ring` | `cloud_polling`, bronze quality | `ring-doorbell==0.11.0` | LGPL-3.0-or-later | Behavioural source of truth for OAuth/session refresh, polling/event indexing, capability mapping and WebRTC signalling. MIT `ring-client-api` remains useful evidence for reverse-engineered wire behaviour, not a runtime dependency. |
 
 Cross-integration implementation lessons that apply everywhere:
 
@@ -107,6 +107,7 @@ Verified in [`kasa/transports/klaptransport.py`](https://github.com/python-kasa/
   - a 28-byte signature prefix from `sha256("ldk" + local_seed + remote_seed + user_hash)[:28]`.
 - Each encrypted command uses AES-CBC/PKCS7 with the sequence encoded into the IV. The message is prefixed by a SHA-256 signature over signature prefix + sequence + ciphertext. The sequence increments per request.
 - iOS implementation therefore needs SHA-1, SHA-256, MD5, AES-CBC/PKCS7 and secure random bytes. These are available through CryptoKit/CommonCrypto/Security, though MD5 may require CommonCrypto or a small implementation depending on SDK visibility.
+- Fixture failure-injection exposed one implementation-specific recovery rule: because the client increments the KLAP sequence before the encrypted request can reach the device, a transport failure desynchronises the session even when the device never saw the request. Transport failures must reset the KLAP session before retrying/returning the failure, or recovery is blocked by later signature mismatches.
 
 ### Legacy `securePassthrough`
 
@@ -198,6 +199,7 @@ The inspected fixture corpus shows why capabilities must be negotiated rather th
 | Source | Commit/link inspected | Licence | How it was used |
 |---|---|---|---|
 | `pyhive-integration` / `apyhiveapi` | [`Pyhass/Pyhiveapi`](https://github.com/Pyhass/Pyhiveapi), shallow clone at `2cba27f` | MIT | Beekeeper endpoints, Cognito flow, token refresh, polling/cache behaviour, product shapes, fixture shape. |
+| `pyhive-integration` `2.0.0b5` wheel | [PyPI release](https://pypi.org/project/pyhive-integration/2.0b5/) | MIT metadata | Supplemental schedule-write evidence: exact seven-day/non-empty/unique-minute validation, heating `target` versus hot-water `status`, key dropping/sorting and post-write verification because Hive can echo success while ignoring the write. |
 | Home Assistant Hive integration docs | [home-assistant.io/integrations/hive](https://www.home-assistant.io/integrations/hive/) | official HA docs | Confirms cloud-polling classification, supported entity types, owner/2FA requirements. |
 | AWS Cognito SRP examples/docs | AWS Cognito `InitiateAuth` / `RespondToAuthChallenge` API references and AWS sample implementations | official AWS docs | Confirms standard-ish Cognito SRP operations, though Hive-specific wrapping is undocumented. |
 | `attaswift/BigInt` | [`attaswift/BigInt`](https://github.com/attaswift/BigInt), shallow clone at `96fb3b1` | MIT | Validates pure-Swift modular exponentiation for the SRP implementation. |
@@ -295,7 +297,7 @@ Pinned HA behaviour (`pyhive-integration==1.0.10`) is more nuanced than “poll 
 | Heating mode `SCHEDULE`/`MANUAL`/`OFF` | Reverse-engineered | High | Implement with confirmation gates for changes | Write through `/nodes/{type}/{id}` and verify state. |
 | Heating boost on/off | Reverse-engineered | High | Implement | Validate target and positive duration. |
 | Hot water mode and boost | Reverse-engineered | High | Implement | Same mutation pattern, different state shape. |
-| Heating/TRV schedules | Reverse-engineered | Medium/high | Defer write support until after real-device validation | Hive accepts whole-week replacement; slots use lowercase weekday keys, minute offsets and `target`/`status` values. Must verify after write. Current pyhive documentation treats heating schedule targets as Celsius; account-unit edge cases need live evidence. |
+| Heating/TRV schedules | Reverse-engineered | Medium/high | Implemented adapter-specific whole-week read/replace; real-device validation still required | Hive accepts whole-week replacement; slots use lowercase weekday keys, minute offsets and `target`/`status` values. HOMEos validates the complete week, sends nested JSON, refreshes and compares the stored week because upstream warns Hive can echo success while ignoring writes. Fahrenheit conversion is fixture-tested only and needs live evidence. |
 | Hive plugs/lights/contact/motion sensors | Reverse-engineered | Medium/high | Implement in the first Hive adapter milestone | Fixture coverage is strong. Motion/contact are poll-derived state, not realtime events. |
 | Sense smoke/CO/glass/bark detection | Reverse-engineered | Medium | Defer domain-model support | pyhive exposes these as separate binary sensors from `sense` product props. HomeCore does not yet have accurate safety-sensor capability types, so they must not be misrepresented as motion events. |
 | Hub/siren alarm and hub diagnostics | Reverse-engineered | Medium | Defer | `siren` devices map to an HA alarm control panel upstream; security semantics need a deliberate model and confirmation design. Hub connectivity diagnostics are useful but not required for basic control. |
@@ -316,18 +318,24 @@ The pinned pyhive 1.0.10 anonymised fixture (`src/data/data.json`) has:
 
 The MIT licence makes this fixture much safer to use as a reference than the Tapo GPL corpus. If copied/adapted, include attribution and the MIT licence text.
 
+## 2.7 Live negative-authentication evidence — 2026-12-11
+
+A deliberately invalid `example.com` Hive login was attempted once through `homecore-cli` with sanitized HTTP capture enabled. Live behaviour matched the ported shape through the rejection boundary: the SSO page exposed the expected Cognito pool/client script values, password SRP began with `USER_SRP_AUTH`, Cognito returned `PASSWORD_VERIFIER`, and the verifier challenge was rejected with `400 NotAuthorizedException` / `Incorrect username or password.` HOMEos mapped that to `Hive password was rejected` and CLI exit 2. The capture contained no raw fake username, password, SRP secret or account identifier markers after sanitiser correction.
+
+This validates live SSO scraping and the SRP wire path only up to wrong-password rejection. It does **not** validate a successful login, SMS 2FA, remembered-device registration, token refresh, Beekeeper acceptance or any real Hive device.
+
 ---
 
 # 3. Ring
 
-Ring requires the most nuanced decision because there are now **two credible but imperfect paths**.
+Ring requires the most nuanced decision because the credible technical paths have different product constraints. Under the current no-server/no-bridge requirement, only the reverse-engineered native cloud baseline is in scope.
 
 ## 3.1 Sources inspected
 
 | Source | Commit/link inspected | Licence | How it was used |
 |---|---|---|---|
 | `ring-client-api` | [`dgreif/ring`](https://github.com/dgreif/ring), shallow clone at `356655a` | MIT | Unofficial auth/session/device/media/push/live-view implementation and fixtures. |
-| `ring-mqtt` | [`tsightler/ring-mqtt`](https://github.com/tsightler/ring-mqtt), shallow clone at `59aab41` | MIT | Production bridge architecture lessons, especially use of go2rtc/ffmpeg-style streaming. |
+| `ring-mqtt` | [`tsightler/ring-mqtt`](https://github.com/tsightler/ring-mqtt), shallow clone at `59aab41` | MIT | Evidence about why realtime/live-video implementations converge on external streaming infrastructure; not an implementation template under the no-server constraint. |
 | Ring Partner API docs | [Ring Partner API](https://developer.amazon.com/docs/ring/api-documentation.html), [private apps](https://developer.amazon.com/docs/ring/publish.html#private-use-apps), [configure](https://developer.amazon.com/docs/ring/configure.html) | official Ring/Amazon docs | Current official API capabilities and constraints. |
 | Home Assistant Ring integration docs/source | [Home Assistant Ring](https://www.home-assistant.io/integrations/ring/) | official HA docs | Confirms practical community support boundaries and subscription caveats. |
 
@@ -369,7 +377,7 @@ The official RTSP bridge is real and useful server-side infrastructure:
 - tokens expire, so long-running sessions need proactive refresh/reconnect;
 - SDP must be inspected rather than assuming codecs.
 
-WHEP is recommended by Ring for browser/mobile apps, but implementing a WebRTC/WHEP client natively on iOS 15 is still a significant dependency and runtime burden on A8. A local bridge using FFmpeg remains simpler and more reliable.
+WHEP is recommended by Ring for browser/mobile apps, but implementing a WebRTC/WHEP client natively on iOS 15 is still a significant dependency and runtime burden on A8. The simpler FFmpeg bridge path is technically credible but forbidden by the current product constraint.
 
 ### Official-path conclusion
 
@@ -381,7 +389,7 @@ The official private-app API is **credible and strategically important**, especi
 - real-time events need a public webhook endpoint or polling;
 - it does not obviously provide broad device control.
 
-Therefore it should be documented as an **optional alternate Ring backend**, not the default dependency for HOMEos's first implementation.
+Therefore it is **out of scope while the no-server/no-bridge constraint stands**. It can be reconsidered only if the user explicitly accepts backend infrastructure, onboarding and possible Ring Protect cost.
 
 ## 3.3 Reverse-engineered `ring-client-api` path
 
@@ -410,7 +418,7 @@ Ring motion/ding notifications are not ordinary polling events in the mature cli
 - source comments warn that TCP/5228 and `mtalk.google.com` must be reachable;
 - duplicate initial messages are ignored during the first two seconds after connect.
 
-Implementing FCM push-receiver semantics natively in Swift is theoretically possible but not justified for this project. It is a strong technical reason for the optional LAN bridge.
+Implementing FCM push-receiver semantics natively in Swift is theoretically possible but not justified for this project. Because a LAN bridge is forbidden, realtime push is an accepted product gap rather than a feature to route through external infrastructure.
 
 ### Live view
 
@@ -419,9 +427,9 @@ Implementing FCM push-receiver semantics natively in Swift is theoretically poss
 1. newer/simple SDP exchange against `https://api.ring.com/integrations/v1/liveview/start` and `/end` using `protocol: webrtc`;
 2. mature streaming connection using a signalling socket ticket from the Ring app API and a WebRTC implementation (`werift`).
 
-The mature `StreamingSession` pipes RTP packets into FFmpeg through SDP/UDP loops. Default video handling can copy the video codec rather than transcode it, while audio may be transcoded to AAC. This is exactly the sort of complexity that should remain in Node on the bridge rather than be reimplemented prematurely in Swift.
+The mature `StreamingSession` pipes RTP packets into FFmpeg through SDP/UDP loops. Default video handling can copy the video codec rather than transcode it, while audio may be transcoded to AAC. This demonstrates why robust live view is a poor fit for the A8/iPadOS 15 native baseline; because Node/FFmpeg infrastructure is forbidden, live view remains unsupported rather than reimplemented superficially.
 
-`ring-mqtt` independently validates this architecture: it uses `ring-client-api` plus `go2rtc` as a streaming engine, exposes live streams and event playback through RTSP, supports on-demand startup/shutdown, snapshots and low-latency viewing, and has a changelog full of real-world streaming reliability work.
+`ring-mqtt` independently validates that production-quality streaming tends to use external infrastructure: it combines `ring-client-api` with `go2rtc`, exposes live streams/event playback through RTSP, and has substantial real-world streaming reliability work. That is evidence for the difficulty of native live view, not permission to add a bridge.
 
 
 ## 3.4 Home Assistant Ring behaviour to port
@@ -450,8 +458,8 @@ Pinned HA behaviour (`ring-doorbell==0.11.0`) supplies the concrete implementati
 | Camera health/battery/connectivity | Reverse-engineered | Official status/capabilities | High | Expose conditionally per model. |
 | Motion/ding events | Reverse-engineered FCM push | Official public webhooks | Low natively | Native baseline polls event history and is delayed; realtime push is unavailable under the user's no-server/no-bridge constraint. |
 | Snapshots | Reverse-engineered endpoint | Official image snapshot flow, subscription gated | Medium/high | Native request/fetch for unofficial path; exact freshness/frequency needs real-device validation. |
-| Recorded event list/history | Reverse-engineered | Official event history, subscription gated | High for metadata | Native metadata listing feasible; playback/download through authenticated URL or bridge. |
-| Recording playback/download | Reverse-engineered | Official MP4 media clips, subscription/encryption caveats | Medium | Native download/play of MP4 may work; bridge can proxy/transcode if needed. |
+| Recorded event list/history | Reverse-engineered | Official event history, subscription gated | High for metadata | Native metadata listing feasible; playback/download through authenticated URL when Ring permits it. |
+| Recording playback/download | Reverse-engineered | Official MP4 media clips, subscription/encryption caveats | Medium | Native download/play of MP4 may work; no proxy/transcode path is permitted under the current constraint. |
 | Live view | Reverse-engineered WebRTC | Official WHEP/RTSPS, backend/subscription gated | Low for robust native A8 playback | Not in the native baseline. Do not pretend support; revisit only if the user explicitly relaxes the no-server/no-bridge constraint or accepts a native WebRTC dependency. |
 | Camera light/siren controls | Reverse-engineered | Mostly absent/limited in official partner surface | Medium | Implement capability-gated native control; siren remains a sensitive command. |
 | Motion/settings writes | Reverse-engineered | Mostly read-only official configurations | Medium | Defer; not core brief requirement. |
@@ -485,60 +493,30 @@ The first native Ring baseline now exists in `Sources/HomeCore/Ring/` and is fix
 - access-token refresh before expiry, refresh-token rotation persistence, one retry after an unauthorized API response, and session recreation after token refresh or after 12 hours;
 - `/clients_api/session`, `/clients_api/ring_devices`, pinned `/clients_api/doorbots/{id}/history` event history with lossless 64-bit ding-ID parsing, freshness-bounded snapshot requests, recording-URL, floodlight and siren endpoints (including the JSON `null` PUT body required by current Ring servers);
 - camera/doorbell mapping into HomeCore capabilities for camera metadata, connectivity, battery, motion/ding event history, camera light and siren;
+- upstream-style post-write suppression so recently commanded camera-light/siren state is not overwritten by lagging cloud reads during the verification delay window;
 - one-minute polling for devices and recent event history. Existing history is treated as a baseline so old events are not replayed as new after startup;
 - HomeController routing/validation, including sensitive siren commands.
 
 Important limits verified by design rather than live devices:
 
-- no live Ring account or camera has been contacted;
+- no valid live Ring account or camera has been contacted;
 - realtime motion/ding push is not implemented because the reference implementation depends on Android FCM push-receiver semantics;
 - live view/WebRTC is not implemented because robust native WebRTC playback is a poor fit for the iPad mini 4/A8 target and the user forbids a server/bridge;
 - event freshness is therefore normally up to the one-minute poll interval plus Ring cloud/history latency;
 - exact subscription, Ring Edge/end-to-end-encryption and per-model light/siren behaviour still need real-account validation if the user later chooses to provide a test account interactively.
 
+Live negative-login evidence on 2026-12-11 is inconclusive rather than a wire-shape proof: a deliberately invalid `example.com` login through HOMEos received HTTP 406 `text/plain` from Cloudflare at `oauth.ring.com`. Direct curl probes and the pinned `ring-doorbell==0.11.0` Python client from the same VM also received 406, so the current evidence points away from a HOMEos-only wire-shape defect but still does not isolate account rejection from cloud-edge/TLS blocking. This must be retested from the user's network and then with a valid interactively supplied account before changing the pinned wire format.
+
 
 ---
 
-# 4. Home Assistant
+# 4. Home Assistant reference boundary
 
-## 4.1 Status
+Home Assistant core is the primary behavioural reference because its integrations are maintained, evidence-rich implementations of Tapo, Hive and Ring behaviour. It is not a HOMEos runtime component.
 
-Home Assistant is the lowest-risk integration because its REST and WebSocket APIs are official, documented and locally controllable.
+Research into the official Home Assistant REST/WebSocket APIs remains useful only as evidence about entity/state/service semantics. Under the user's hard constraint there is no optional Home Assistant adapter, no requirement that the user run HA, and no HOMEos server/bridge that proxies HA. The direct Tapo, Hive and Ring adapters must stand on their own.
 
-Relevant official docs:
-
-- [REST API](https://developers.home-assistant.io/docs/api/rest/)
-- [WebSocket API](https://developers.home-assistant.io/docs/api/websocket/)
-- [Long-lived access tokens](https://developers.home-assistant.io/docs/auth_api/#long-lived-access-token)
-
-## 4.2 API facts
-
-### WebSocket
-
-- Connect to `/api/websocket`.
-- Server sends `auth_required`.
-- Client sends `auth` with an access token.
-- Server replies `auth_ok` or `auth_invalid`.
-- Commands use incrementing numeric ids.
-- Supported message types include `subscribe_events`, `subscribe_trigger`, `call_service`, `get_states`, `get_config`, `get_services` and ping/pong.
-
-### REST
-
-- Bearer token auth, normally a long-lived access token created in the HA profile UI.
-- Useful endpoints include `/api/`, `/api/config`, `/api/states`, `/api/services/<domain>/<service>`, `/api/events` and history endpoints.
-- REST is suitable for initial state and command execution; WebSocket is better for continuous state updates.
-
-## 4.3 Feasibility table
-
-| Feature | Classification | Native feasibility | Decision |
-|---|---|---:|---|
-| Long-lived token auth | Official API | High | Implement. Token in Keychain, never in files/logs/AI context. |
-| Initial entity/state sync | Official API | High | Implement via WebSocket `get_states` or REST `/api/states`. |
-| Service calls | Official API | High | Implement generic but schema-aware service-call command mapping. |
-| Event subscription | Official API | High while foreground | Implement WebSocket subscription. |
-| Background event ingestion | Not realistically available on iPad directly | Low | Do not promise; iPad app is suspended. HA remains authoritative and events can be re-fetched. |
-| TLS/private CA | Officially possible but deployment-specific | Medium | Configuration option; validate with user server. Avoid insecure plaintext default. |
-| Using HA as a fallback for difficult devices | Supported integration pattern | High | Document as optional escape hatch, not a mandatory dependency. |
+This also means Home Assistant's realtime WebSocket architecture is not a valid product workaround for iPad suspension or Ring push/video gaps. Foreground resume refresh, persisted state and honest degraded capabilities are the in-scope answers.
 
 ---
 
@@ -619,8 +597,8 @@ Architecture consequences:
 - foreground/resume refresh hooks are mandatory;
 - adapters must reconnect with backoff rather than assume permanent sockets;
 - persistence must distinguish last-known cached state from fresh state;
-- the optional bridge is the right place to continuously capture Ring events if the user cares about missed events;
-- when the app returns to foreground it can ask the bridge/core database what happened.
+- Ring events missed while suspended cannot be captured continuously under the no-server/no-bridge constraint;
+- when the app returns to foreground it can refresh cloud/device history and persist what is still available, while honestly showing that realtime/missed-event coverage is not guaranteed.
 
 ## 6.3 A8 video and memory constraints
 
@@ -637,7 +615,7 @@ Relevant constraints:
 Architecture consequences:
 
 - camera grid should prefer snapshots or one active low-resolution H.264 stream;
-- bridge should transcode/transmux to H.264/AAC HLS at conservative resolution/bitrate when needed;
+- no server-side transcoding path is available; if native playback is impractical, the feature is unavailable rather than hidden behind infrastructure;
 - never decode multiple streams just to display thumbnails;
 - core networking/persistence must remain lightweight and avoid large in-memory history.
 
@@ -654,15 +632,15 @@ Options assessed:
 | FFmpeg/custom VideoToolbox | Yes with effort | Medium/low | Powerful but complex, large and easy to get wrong on A8. |
 | `IPCamKit` pure Swift | No; requires newer OS/Swift | Low | Attractive design but not compatible with hard iOS 15 requirement. |
 | `swift2rtc`/other pure Swift experiments | Unclear | Medium/low | Needs deeper validation before committing. |
-| Bridge RTSP/WebRTC → HLS | Yes | High operationally | Best initial path for Ring and optional fallback for Tapo cameras. Latency is seconds rather than sub-second, but reliability matters more. |
+| Server/bridge RTSP/WebRTC → HLS | Yes technically | Rejected by product constraint | Technically proven, but forbidden because all connection logic must run in Swift inside the app. |
 
-**Decision for architecture:** HomeCore should expose stream metadata/capabilities, not a custom video decoder. The bridge should provide an AVPlayer-compatible HLS URL for Ring. Tapo camera RTSP can remain a frontend integration decision, with optional bridge transcoding documented as a fallback.
+**Decision for architecture:** HomeCore exposes stream metadata/capabilities, not a custom video decoder. Ring live view is unavailable in the native baseline. Tapo camera RTSP is a later frontend/playback decision (for example a native player library such as MobileVLCKit if acceptable), not a backend bridge feature.
 
 ## 6.5 Swift/concurrency/platform APIs
 
 - Swift async/await, `AsyncStream` and Combine are available on iOS 15.
 - Observation framework is iOS 17+ and must not be used.
-- `URLSessionWebSocketTask` is available on iOS 15 and suitable for Home Assistant/bridge WebSockets.
+- `URLSessionWebSocketTask` is available on iOS 15 if a future first-party cloud protocol requires WebSockets; there are no Home Assistant/bridge WebSockets in the product architecture.
 - Network.framework can be used for UDP discovery and reachability, but should sit behind protocols for testability.
 - Keychain/Security, AVFoundation and UIKit integrations must be behind protocols with in-memory/fake implementations for tests.
 
@@ -694,6 +672,8 @@ Therefore the TrollStore build script should not merely strip signing and zip an
 6. document that Keychain, local-network permission and multicast discovery must be smoke-tested on the physical iPad.
 
 This must be validated on the real device. Simulator success does not prove TrollStore keychain behaviour.
+
+Implementation status on 2026-12-11: `scripts/build-unsigned-ipa.sh` follows this model with `codesign --sign -` rather than a completely signatureless binary, embeds `TROLLTROLL.com.riyud1.homeos` keychain access plus multicast networking, and validates the resulting ad-hoc signature locally. `scripts/test-ios-simulator.sh` uses a separate simulator-only entitlement embedded in the executable's `__TEXT,__entitlements` section because ad-hoc simulator signatures claiming application/keychain entitlements were rejected by the simulator runtime in local experiments. That simulator path proves the Security/Keychain calls work when the entitlement is visible, but it does not prove TrollStore installation or iPadOS 15 runtime behaviour.
 
 ## 6.8 TrollStore installation compatibility
 
@@ -733,12 +713,8 @@ For CI, the honest validation target is:
 | GRDB.swift | SQLite persistence | Yes; current docs state iOS 13+ | MIT | Use, pinned exactly. Version 7.x supports iOS 13+ but requires Swift 6.1/Xcode 16.3+, which the local Xcode 26 toolchain satisfies. |
 | attaswift/BigInt | Hive Cognito SRP modular arithmetic | Yes; iOS 12+ per package metadata | MIT | Use, pinned exactly (v6.0.1 or a verified compatible release). Provides modular exponentiation needed for SRP. |
 | CryptoKit/CommonCrypto/Security | Hashes, AES, RSA, randomness, Keychain | Yes | system | Use system APIs behind protocols. Validate MD5/AES-CBC/RSA details on both macOS and iOS builds. |
-| stasel/WebRTC | Native WebRTC | claims iOS 15+ | BSD-like | Do not use initially; heavy dependency and poor fit for A8/bridge-first design. Revisit only if direct WHEP becomes necessary. |
+| stasel/WebRTC | Native WebRTC | claims iOS 15+ | BSD-like | Do not use in the current backend; heavy dependency and poor fit for A8. Revisit only if direct WHEP becomes necessary and real-device evidence justifies it. |
 | MobileVLCKit | RTSP playback | broad legacy support | LGPL/VLC ecosystem | Frontend choice later, not a HomeCore dependency. Binary size/linking burden is significant. |
-| Node.js ring-client-api | Ring bridge | Node, not iOS | MIT | Use in optional bridge. Current main package metadata expects modern Node (^22.19/^24/^26); installed Node 24.4.1 is suitable. Pin exact stable version at implementation time. |
-| `@eneris/push-receiver` | FCM push ingestion in bridge | Node dependency of ring-client-api | check before implementation | Let ring-client-api manage it rather than integrating directly if possible. |
-| FFmpeg | Ring video transmux/transcode in bridge | bridge host dependency | LGPL/GPL depending build | Use externally installed binary or documented dependency. Prefer copying H.264 video and transcoding only audio to AAC. |
-| go2rtc | streaming gateway alternative | bridge host dependency | MIT | Strong proven alternative inspired by ring-mqtt, but adds operational complexity. Evaluate during bridge implementation; do not bundle blindly. |
 
 No dependency should use `latest` or floating versions. Exact pins belong in `Package.swift`/package-lock files once implementation begins.
 
@@ -755,11 +731,11 @@ No dependency should use `latest` or floating versions. Exact pins belong in `Pa
 | Hive undocumented API changes | High | Medium | Isolate adapter, versioned payload decoding, fixture tests, honest progress docs. |
 | Hive SMS/2FA recovery requires user interaction | High | Medium | Implement remembered-device flow; clear re-authentication UI/CLI path; never pretend unattended recovery is guaranteed. |
 | Hive rate limiting/account lockout | Medium | Unknown | Conservative polling, jittered backoff, single-flight refresh, cache responses. |
-| Ring unofficial API breakage/token invalidation | High | Medium/high | Isolated adapter, persist rotating tokens, clear reauth path, bridge health status. |
-| Ring FCM/WebRTC complexity exceeds bridge scope | High | Medium | Use mature ring-client-api and FFmpeg/go2rtc rather than reimplementing. Start with snapshots/events before live view. |
+| Ring unofficial API breakage/token invalidation | High | Medium/high | Isolated adapter, persist rotating tokens, clear reauth path, honest adapter health. |
+| Ring FCM/WebRTC complexity cannot be solved inside the app | High | Medium | Do not implement realtime push/live view in the current product; document the limitation and revisit only if constraints change or a viable native dependency emerges. |
 | Ring subscription or E2EE prevents recordings/video | Medium | User-dependent | Detect capabilities/errors; document requirement; do not fake support. |
-| Ring official private-app onboarding is too burdensome | Medium | Medium | Keep it optional; baseline uses unofficial path. |
-| iPad suspension misses events | Medium | Certain | Bridge captures Ring events; foreground resume refresh; persisted event history. |
+| Ring official private-app onboarding is too burdensome/server-dependent | Medium | Medium | Exclude it under the current no-server constraint; baseline uses the unofficial native path. |
+| iPad suspension misses events | Medium | Certain | Accept/document the gap; use foreground resume refresh and persisted cloud history where the ecosystem retains it. |
 | A8 memory pressure during video | High | Medium | H.264 only, one active stream, snapshot-first UI contract, low resolution/bitrate. |
 | Keychain fails in TrollStore build | High | Unknown | ldid entitlements, physical-device smoke test, fallback encrypted-at-rest design only if absolutely necessary. |
 | Local network permission denied | High | User-dependent | Clear error state/instructions; retry logic; manual cloud integrations still work. |
@@ -773,15 +749,15 @@ No dependency should use `latest` or floating versions. Exact pins belong in `Pa
 
 These are not final implementation details, but they should constrain `docs/architecture.md`:
 
-1. **Adapter isolation is mandatory.** Tapo, Hive, Ring and Home Assistant must fail independently. No shared mutable auth/session state.
+1. **Adapter isolation is mandatory.** Tapo, Hive and Ring must fail independently. No shared mutable auth/session state.
 2. **Capabilities are evidence-driven.** Use component negotiation, fixture data and real model metadata; do not infer energy monitoring, colour or effects from product family alone.
 3. **Tapo is direct/local.** Follow HA/python-kasa 0.13.0: discovery + manual IP, KLAP v1/v2 and AES `securePassthrough`; TPAP-only devices are detected and reported unsupported in milestone 1.
 4. **Hive is direct/cloud.** Implement HA/pyhive 1.0.10 Cognito SRP, remembered-device login and token lifecycle natively. Use pyhive's effective conservative polling/retry behaviour and expose cloud staleness.
-5. **Ring is split honestly.** Follow HA/ring-doorbell 0.11.0 for native auth/session/device/media metadata; use the MIT Node client in the bridge for push/live view and missed events. Official private-app API is an optional future backend mode, not a prerequisite.
-6. **Home Assistant is optional and official.** Implement after the direct adapters or in parallel once the adapter protocol stabilises.
-7. **Bridge scope stays tiny.** LAN-only token-auth HTTP/WebSocket API, ring auth/event ingestion, snapshots, HLS live stream lifecycle. It is not a general home automation server.
+5. **Ring is native and honestly degraded.** Follow HA/ring-doorbell 0.11.0 for native auth/session/device/history/media metadata. Realtime push, guaranteed missed-event capture and live view are unavailable under the no-server/no-bridge constraint; the official private-app backend mode is also out of scope.
+6. **Home Assistant is reference-only.** Do not implement a runtime HA adapter or require the user to run HA.
+7. **No bridge exists.** There is no Node service, LAN helper, server API, FFmpeg/go2rtc component or hidden always-on process in the HOMEos architecture.
 8. **The app is foreground-centred.** Persistence and refresh-on-resume are first-class. No promise of background execution on iPad.
-9. **Video is capability metadata plus external playback.** HomeCore does not decode video. Bridge outputs AVPlayer-compatible HLS; frontend chooses how to present it.
+9. **Video is capability metadata plus honest availability.** HomeCore does not decode video. Ring live view is unavailable; any future Tapo camera playback decision must be native to the app/frontend.
 10. **Security boundaries are explicit.** Keychain for credentials; SQLite is not a secret store; AI never receives credentials; sensitive commands require typed confirmations.
 11. **Licence hygiene matters.** Do not vendor GPL Tapo code/fixtures. MIT upstream fixtures may be adapted with attribution.
 12. **Real-device validation gates completion.** Fixture-only success is useful but not proof. `docs/progress.md` must label what is unverified.
@@ -818,6 +794,7 @@ Research clones were shallow and temporary under `/tmp/homeos-research/`; they m
 | `tapo-rs` | `d97dc99` | MIT |
 | `pyhive` / `pyhive-integration` main reference | `2cba27f` | MIT |
 | `pyhive-integration` pinned release | `1.0.10`, commit `f2412f28293e1abb6d93053f41d04ac72f6cbacf` | MIT |
+| `pyhive-integration` supplemental wheel release | `2.0.0b5` | MIT metadata |
 | `dgreif/ring` | `356655a` | MIT |
 | `python-ring-doorbell` pinned release | `0.11.0`, commit `e71ae39f77bff9a9b969eff398eaa2900ac0b179` | LGPL-3.0-or-later |
 | `ring-mqtt` | `59aab41` | MIT |
@@ -843,6 +820,6 @@ Additional web sources used:
 The requested architecture is feasible, but only if it is honest about two things:
 
 1. **There is no fully local/official path for Hive or Ring.** Hive is necessarily cloud polling; Ring is either reverse-engineered cloud/mobile-protocol access or official backend-mediated partner access.
-2. **Video and persistent events are the real bridge justification.** The bridge should not become a mandatory server for Tapo/Hive; it exists because iOS 15/A8 plus Ring push/WebRTC make a small always-on helper genuinely useful.
+2. **Video and persistent Ring events cannot be solved by a bridge in this product.** The user forbids external infrastructure, so those features are explicit gaps rather than hidden server dependencies.
 
-The next document, `docs/architecture.md`, can now be written with these constraints as fixed inputs rather than aspirations.
+`docs/architecture.md` implements these constraints as fixed inputs rather than aspirations.

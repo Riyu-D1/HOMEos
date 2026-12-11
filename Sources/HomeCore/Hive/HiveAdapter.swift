@@ -8,13 +8,17 @@ struct HiveDeviceContext: Sendable {
     var linkedDeviceID: String?
     var product: JSONValue
     var temperatureUnit: String
+    var accountTimeZoneIdentifier: String
 }
 
-public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
+public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, SigningOutAdapter, HiveSchedulingAdapter {
     public typealias Sleep = @Sendable (TimeInterval) async -> Void
 
     public let integrationID: IntegrationID
     public let kind: IntegrationKind = .hive
+    public var isStarted: Bool { started }
+    public var healthSnapshot: AdapterHealth { healthBroadcaster.health() }
+    var isPollingActive: Bool { pollingTask != nil }
 
     private let instance: IntegrationInstance
     private let credentialStore: any CredentialStore
@@ -27,9 +31,11 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     private let eventBroadcaster = AdapterEventBroadcaster()
     private let healthBroadcaster = AdapterHealthBroadcaster(initial: .notConfigured)
     private let refreshSemaphore = AsyncSemaphore(value: 1)
+    private var credentialEpoch = 0
+    private var authenticationEpoch: Int?
     private let fetchSemaphore = AsyncSemaphore(value: 1)
 
-    private var authService: HiveAuthService?
+    private var pendingAuthService: HiveAuthService?
     private var storedSession: HiveStoredSession?
     private var pendingChallenge: JSONValue?
     private var pendingPassword: String?
@@ -91,6 +97,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         started = true
         storedSession = try await loadSession()
         guard let session = storedSession else {
+            started = false
             publishHealth(AdapterHealth(state: .needsAuthentication, message: "Hive username and password are required"))
             return
         }
@@ -141,24 +148,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
             return CommandResult(deviceID: deviceID, command: command, status: .rejected, message: "Boost is not active")
         }
         let fields = try commandFields(command, context: context)
-        let session = try await ensureFreshSession()
-        do {
-            _ = try await apiClient().setState(
-                idToken: session.tokens.idToken,
-                nodeType: context.productType,
-                nodeID: context.productID,
-                fields: fields
-            )
-        } catch HiveError.unauthorized {
-            try await retryLogin()
-            let refreshedSession = try await ensureFreshSession()
-            _ = try await apiClient().setState(
-                idToken: refreshedSession.tokens.idToken,
-                nodeType: context.productType,
-                nodeID: context.productID,
-                fields: fields
-            )
-        }
+        try await postState(fields: fields.mapValues { .string($0) }, context: context)
 
         var refreshed = false
         var message: String?
@@ -171,21 +161,45 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         return CommandResult(deviceID: deviceID, command: command, status: .completed, refreshPerformed: refreshed, message: message)
     }
 
+    public func heatingSchedule(deviceID: DeviceID) async throws -> HiveWeeklySchedule {
+        try schedule(deviceID: deviceID, kind: .heating, supportedProductTypes: ["heating", "trvcontrol"])
+    }
+
+    public func hotWaterSchedule(deviceID: DeviceID) async throws -> HiveWeeklySchedule {
+        try schedule(deviceID: deviceID, kind: .hotWater, supportedProductTypes: ["hotwater"])
+    }
+
+    public func replaceHeatingSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws {
+        try await replaceSchedule(deviceID: deviceID, schedule: schedule, kind: .heating, supportedProductTypes: ["heating", "trvcontrol"])
+    }
+
+    public func replaceHotWaterSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws {
+        try await replaceSchedule(deviceID: deviceID, schedule: schedule, kind: .hotWater, supportedProductTypes: ["hotwater"])
+    }
+
     public func beginAuthentication(_ input: AuthenticationInput) async throws -> AuthenticationContinuation {
         guard case .usernamePassword(let username, let password) = input else {
             return .needsPassword(prompt: "Enter the Hive account username and password")
         }
+        credentialEpoch += 1
+        let epoch = credentialEpoch
+        authenticationEpoch = epoch
         let normalizedUsername = username.lowercased()
         publishHealth(AdapterHealth(state: .authenticating, message: "Authenticating with Hive"))
         pendingPassword = password
         let service = try await makeAuthService(username: normalizedUsername, password: password, deviceCredentials: nil, accessToken: nil)
+        pendingAuthService = service
         do {
             let result = try await service.login()
-            return try await handleLoginResult(result, username: normalizedUsername, password: password)
+            return try await handleLoginResult(result, username: normalizedUsername, password: password, epoch: epoch, service: service)
         } catch {
             let message = redactedErrorMessage(error).replacingOccurrences(of: password, with: "<redacted>")
-            pendingPassword = nil
-            publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
+            if authenticationEpoch == epoch {
+                authenticationEpoch = nil
+                pendingPassword = nil
+                pendingAuthService = nil
+                publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
+            }
             return .failed(message: message)
         }
     }
@@ -194,26 +208,39 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         guard case .oneTimeCode(let code) = input else {
             return .needsOneTimeCode(prompt: "Enter the Hive verification code")
         }
-        guard let challenge = pendingChallenge, let service = authService else {
+        guard let challenge = pendingChallenge, let service = pendingAuthService, let epoch = authenticationEpoch else {
             return .failed(message: "Hive authentication session expired; start again")
         }
         do {
             let result = try await service.sms2FA(code: code, challengeResult: challenge)
-            return try await handleLoginResult(result, username: await service.username, password: pendingPassword)
+            return try await handleLoginResult(result, username: await service.username, password: pendingPassword, epoch: epoch, service: service)
         } catch {
             let message = redactedErrorMessage(error).replacingOccurrences(of: code, with: "<redacted>")
-            publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
+            if authenticationEpoch == epoch {
+                authenticationEpoch = nil
+                pendingAuthService = nil
+                publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
+            }
             return .failed(message: message)
         }
     }
 
     public func cancelAuthentication() async {
+        credentialEpoch += 1
+        authenticationEpoch = nil
         pendingChallenge = nil
         pendingPassword = nil
+        pendingAuthService = nil
         publishHealth(AdapterHealth(state: .needsAuthentication, message: "Hive authentication was cancelled"))
     }
 
+    public func signOut() async throws {
+        try await signOut(forgetDevice: true)
+    }
+
     public func signOut(forgetDevice: Bool = true) async throws {
+        credentialEpoch += 1
+        authenticationEpoch = nil
         pollingTask?.cancel()
         pollingTask = nil
         started = false
@@ -232,6 +259,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         storedSession = nil
         pendingChallenge = nil
         pendingPassword = nil
+        pendingAuthService = nil
         contexts = [:]
         let emptySession: HiveStoredSession? = nil
         try await credentialStore.setValue(emptySession, for: credentialKey())
@@ -239,18 +267,22 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         if let forgetError { throw forgetError }
     }
 
-    private func handleLoginResult(_ result: JSONValue, username: String, password: String?) async throws -> AuthenticationContinuation {
+    private func handleLoginResult(_ result: JSONValue, username: String, password: String?, epoch: Int, service: HiveAuthService) async throws -> AuthenticationContinuation {
         if result["AuthenticationResult"] != nil {
             let existingRefresh = storedSession?.tokens.refreshToken
             var session = try tokenSetSession(from: result, username: username, password: password, existingRefreshToken: existingRefresh)
-            if result["AuthenticationResult"]?["NewDeviceMetadata"] != nil, let service = authService {
+            if result["AuthenticationResult"]?["NewDeviceMetadata"] != nil {
                 session.deviceCredentials = try await service.registerDevice(deviceName: ProcessInfo.processInfo.hostName)
             } else if let existing = storedSession?.deviceCredentials {
                 session.deviceCredentials = existing
             }
             pendingChallenge = nil
             pendingPassword = nil
-            try await persist(session: session)
+            pendingAuthService = nil
+            try await persist(session: session, expectedEpoch: epoch)
+            if authenticationEpoch == epoch {
+                authenticationEpoch = nil
+            }
             publishHealth(AdapterHealth(state: .ready))
             if started {
                 startPollingIfNeeded()
@@ -264,25 +296,26 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
             publishHealth(AdapterHealth(state: .needsAuthentication, message: "Hive verification code required"))
             return .needsOneTimeCode(prompt: "Enter the Hive SMS verification code")
         case "DEVICE_SRP_AUTH":
-            let final = try await completeDeviceLogin()
-            return try await handleLoginResult(final, username: username, password: password)
+            let final = try await completeDeviceLogin(service: service)
+            return try await handleLoginResult(final, username: username, password: password, epoch: epoch, service: service)
         case .some(let challenge):
             let message = "Unsupported Hive authentication challenge \(challenge)"
             pendingChallenge = nil
             pendingPassword = nil
+            pendingAuthService = nil
             publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
             return .failed(message: message)
         case .none:
             let message = "Hive authentication did not return tokens or a supported challenge"
             pendingChallenge = nil
             pendingPassword = nil
+            pendingAuthService = nil
             publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
             return .failed(message: message)
         }
     }
 
-    private func completeDeviceLogin() async throws -> JSONValue {
-        guard let service = authService else { throw HiveError.missingSession }
+    private func completeDeviceLogin(service: HiveAuthService) async throws -> JSONValue {
         let deviceIsRemembered = try await service.isDeviceRegistered()
         guard deviceIsRemembered else {
             throw HiveError.invalidDeviceAuthentication
@@ -316,12 +349,13 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     }
 
     private func performWholeHomeFetch() async throws -> [Device] {
+        let epoch = credentialEpoch
         let session = try await ensureFreshSession()
         let response: JSONValue
         do {
             response = try await apiClient().getAll(idToken: session.tokens.idToken)
         } catch HiveError.unauthorized {
-            try await retryLogin()
+            try await retryLogin(expectedEpoch: epoch)
             response = try await fetchAfterRelogin()
         }
 
@@ -338,6 +372,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
             return []
         }
 
+        let accountTimeZoneIdentifier = response["user"]?["timezone"]?.stringValue ?? TimeZone.current.identifier
         var devices: [Device] = []
         var newContexts: [DeviceID: HiveDeviceContext] = [:]
         for item in mapped {
@@ -355,7 +390,8 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
                 productType: item.productType,
                 linkedDeviceID: item.linkedDeviceID,
                 product: product,
-                temperatureUnit: item.temperatureUnit
+                temperatureUnit: item.temperatureUnit,
+                accountTimeZoneIdentifier: accountTimeZoneIdentifier
             )
             newContexts[device.id] = context
             devices.append(device)
@@ -381,7 +417,9 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     }
 
     private func ensureFreshSession() async throws -> HiveStoredSession {
+        let epoch = credentialEpoch
         guard let session = storedSession else {
+            suspendPollingForReauthentication()
             publishHealth(AdapterHealth(state: .needsAuthentication, message: "Hive username and password are required"))
             throw HomeCoreError.notConfigured("Hive credentials are missing")
         }
@@ -389,6 +427,10 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
 
         await refreshSemaphore.wait()
         do {
+            guard credentialEpoch == epoch else {
+                await refreshSemaphore.signal()
+                throw HiveError.reauthenticationRequired
+            }
             var current = storedSession ?? session
             if !current.tokens.refreshDue(at: dateProvider()) {
                 await refreshSemaphore.signal()
@@ -398,10 +440,10 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
                 let service = try await makeAuthService(session: current)
                 let result = try await service.refreshToken(current.tokens.refreshToken)
                 let refreshed = try tokenSetSession(from: result, username: current.username, password: current.password, existingRefreshToken: current.tokens.refreshToken, deviceCredentials: current.deviceCredentials)
-                try await persist(session: refreshed)
+                try await persist(session: refreshed, expectedEpoch: epoch)
                 current = refreshed
             } catch HiveError.refreshTokenExpired, HiveError.invalidPassword {
-                try await retryLogin()
+                try await retryLogin(expectedEpoch: epoch)
                 guard let refreshed = storedSession else { throw HiveError.reauthenticationRequired }
                 current = refreshed
             }
@@ -413,7 +455,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         }
     }
 
-    private func retryLogin() async throws {
+    private func retryLogin(expectedEpoch: Int) async throws {
         guard let session = storedSession else { throw HiveError.reauthenticationRequired }
         var lastError: Error?
         for delay in [0.0, 5.0, 10.0] {
@@ -426,22 +468,27 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
                 }
                 var finalResult = result
                 if result["ChallengeName"]?.stringValue == "DEVICE_SRP_AUTH" {
-                    finalResult = try await completeDeviceLogin()
+                    finalResult = try await completeDeviceLogin(service: service)
                 }
                 if finalResult["AuthenticationResult"] != nil {
                     let refreshed = try tokenSetSession(from: finalResult, username: session.username, password: session.password, existingRefreshToken: session.tokens.refreshToken, deviceCredentials: session.deviceCredentials)
-                    try await persist(session: refreshed)
+                    try await persist(session: refreshed, expectedEpoch: expectedEpoch)
                     return
                 }
                 throw HiveError.missingAuthenticationResult
             } catch HiveError.invalidUsername, HiveError.invalidPassword, HiveError.invalidDeviceAuthentication, HiveError.reauthenticationRequired {
+                suspendPollingForReauthentication()
                 publishHealth(AdapterHealth(state: .needsAuthentication, message: redactedErrorMessage(HiveError.reauthenticationRequired)))
                 throw HiveError.reauthenticationRequired
             } catch {
                 lastError = error
             }
         }
-        publishHealth(AdapterHealth(state: .needsAuthentication, message: redactedErrorMessage(lastError ?? HiveError.reauthenticationRequired)))
+        if let lastError {
+            throw lastError
+        }
+        suspendPollingForReauthentication()
+        publishHealth(AdapterHealth(state: .needsAuthentication, message: redactedErrorMessage(HiveError.reauthenticationRequired)))
         throw HiveError.reauthenticationRequired
     }
 
@@ -463,6 +510,82 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
             tokens: HiveTokenSet(idToken: idToken, accessToken: accessToken, refreshToken: refreshToken, expiresIn: expiresIn, createdAt: dateProvider()),
             deviceCredentials: deviceCredentials ?? storedSession?.deviceCredentials
         )
+    }
+
+    private func schedule(deviceID: DeviceID, kind: HiveScheduleKind, supportedProductTypes: Set<String>) throws -> HiveWeeklySchedule {
+        guard let context = contexts[deviceID] else {
+            throw HomeCoreError.deviceUnavailable("Unknown Hive device \(deviceID.rawValue)")
+        }
+        guard supportedProductTypes.contains(context.productType) else {
+            throw HomeCoreError.unsupported("Hive device \(deviceID.rawValue) does not expose a \(kind.rawValue) schedule")
+        }
+        return try HiveScheduleCodec.decode(
+            product: context.product,
+            kind: kind,
+            temperatureUnit: context.temperatureUnit,
+            timeZoneIdentifier: context.accountTimeZoneIdentifier
+        )
+    }
+
+    private func replaceSchedule(deviceID: DeviceID, schedule: HiveWeeklySchedule, kind: HiveScheduleKind, supportedProductTypes: Set<String>) async throws {
+        guard let context = contexts[deviceID] else {
+            throw HomeCoreError.deviceUnavailable("Unknown Hive device \(deviceID.rawValue)")
+        }
+        guard supportedProductTypes.contains(context.productType) else {
+            throw HomeCoreError.unsupported("Hive device \(deviceID.rawValue) does not expose a \(kind.rawValue) schedule")
+        }
+        guard context.device.connectivity == .online else {
+            throw HomeCoreError.deviceUnavailable("Hive device \(deviceID.rawValue) is offline")
+        }
+        let normalized = try schedule.validated()
+        guard normalized.kind == kind else {
+            throw HiveScheduleValidationError.wrongScheduleKind(expected: kind, actual: normalized.kind)
+        }
+        if kind == .heating {
+            try validateHeatingScheduleTemperatures(normalized, context: context)
+        }
+        let wireSchedule = try HiveScheduleCodec.wireObject(schedule: normalized, temperatureUnit: context.temperatureUnit)
+        try await postState(fields: ["schedule": wireSchedule], context: context)
+        _ = try await fetchWholeHome(force: true)
+        guard let refreshedContext = contexts[deviceID],
+              let storedWireSchedule = try? HiveScheduleCodec.normalizedWireObject(product: refreshedContext.product, kind: kind),
+              storedWireSchedule == wireSchedule else {
+            throw HiveError.api("Hive accepted the schedule write but verification did not match")
+        }
+    }
+
+    private func validateHeatingScheduleTemperatures(_ schedule: HiveWeeklySchedule, context: HiveDeviceContext) throws {
+        guard case .thermostat(let thermostat)? = context.device.capability(.thermostat) else { return }
+        for day in HiveScheduleDay.allCases {
+            for slot in schedule.days[day] ?? [] {
+                guard case .heating(let targetCelsius) = slot.value else { continue }
+                guard targetCelsius >= thermostat.minimumCelsius && targetCelsius <= thermostat.maximumCelsius else {
+                    throw CommandValidationError.invalidValue("Hive heating schedule target must be \(trimmedNumber(thermostat.minimumCelsius))...\(trimmedNumber(thermostat.maximumCelsius)) °C")
+                }
+            }
+        }
+    }
+
+    private func postState(fields: [String: JSONValue], context: HiveDeviceContext) async throws {
+        let epoch = credentialEpoch
+        let session = try await ensureFreshSession()
+        do {
+            _ = try await apiClient().setStateJSON(
+                idToken: session.tokens.idToken,
+                nodeType: context.productType,
+                nodeID: context.productID,
+                fields: fields
+            )
+        } catch HiveError.unauthorized {
+            try await retryLogin(expectedEpoch: epoch)
+            let refreshedSession = try await ensureFreshSession()
+            _ = try await apiClient().setStateJSON(
+                idToken: refreshedSession.tokens.idToken,
+                nodeType: context.productType,
+                nodeID: context.productID,
+                fields: fields
+            )
+        }
     }
 
     private func commandFields(_ command: DeviceCommand, context: HiveDeviceContext) throws -> [String: String] {
@@ -559,11 +682,6 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     }
 
     private func makeAuthService(username: String, password: String, deviceCredentials: HiveDeviceCredentials?, accessToken: String?) async throws -> HiveAuthService {
-        if let authService {
-            await authService.updateCredentials(username: username, password: password, deviceCredentials: deviceCredentials)
-            await authService.setAccessToken(accessToken)
-            return authService
-        }
         let provider: HiveAuthService.ConfigurationProvider
         if let configurationProviderOverride {
             provider = configurationProviderOverride
@@ -581,7 +699,6 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
             requestedSmallA: requestedSmallA
         )
         await service.setAccessToken(accessToken)
-        authService = service
         return service
     }
 
@@ -638,7 +755,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         }
     }
 
-    private func pollTick() async -> Bool {
+    func pollTick() async -> Bool {
         guard started else { return false }
         do {
             try await refreshAll()
@@ -646,6 +763,9 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
             return true
         } catch {
             let state: AdapterHealthState = isAuthenticationFailure(error) ? .needsAuthentication : .offline
+            if state == .needsAuthentication {
+                suspendPollingForReauthentication()
+            }
             publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? dateProvider().addingTimeInterval(30) : nil))
             return false
         }
@@ -660,9 +780,15 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         try await credentialStore.value(for: credentialKey(), as: HiveStoredSession.self)
     }
 
-    private func persist(session: HiveStoredSession) async throws {
+    private func persist(session: HiveStoredSession, expectedEpoch: Int) async throws {
+        guard credentialEpoch == expectedEpoch else { throw HiveError.reauthenticationRequired }
         storedSession = session
         try await credentialStore.setValue(session, for: credentialKey())
+    }
+
+    private func suspendPollingForReauthentication() {
+        pollingTask?.cancel()
+        pollingTask = nil
     }
 
     private func publishHealth(_ health: AdapterHealth) {
@@ -701,6 +827,6 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
                 message = message.replacingOccurrences(of: device.deviceGroupKey, with: "<redacted>")
             }
         }
-        return message
+        return SensitiveTextSanitizer.sanitize(message)
     }
 }

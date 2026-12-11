@@ -5,8 +5,22 @@ public actor PersistenceController {
     private let dbQueue: DatabaseQueue
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    private let eventRetentionCount: Int
+    private let eventRetentionAge: TimeInterval
+    private let commandRetentionCount: Int
+    private let commandRetentionAge: TimeInterval
 
-    public init(path: String? = nil) throws {
+    public init(
+        path: String? = nil,
+        eventRetentionCount: Int = 1_000,
+        eventRetentionAge: TimeInterval = 7 * 24 * 60 * 60,
+        commandRetentionCount: Int = 500,
+        commandRetentionAge: TimeInterval = 30 * 24 * 60 * 60
+    ) throws {
+        self.eventRetentionCount = eventRetentionCount
+        self.eventRetentionAge = eventRetentionAge
+        self.commandRetentionCount = commandRetentionCount
+        self.commandRetentionAge = commandRetentionAge
         if let path {
             let url = URL(fileURLWithPath: path)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -133,6 +147,13 @@ public actor PersistenceController {
         }
     }
 
+    public func deleteRoomAndUnassignDevices(id: RoomID) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE devices SET roomID = NULL WHERE roomID = ?", arguments: [id.rawValue])
+            try db.execute(sql: "DELETE FROM rooms WHERE id = ?", arguments: [id.rawValue])
+        }
+    }
+
     public func saveIntegration(_ integration: IntegrationInstance) throws {
         let configJSON = String(data: try encoder.encode(integration.config), encoding: .utf8) ?? "{}"
         let healthJSON = String(data: try encoder.encode(integration.health), encoding: .utf8) ?? "{}"
@@ -166,6 +187,13 @@ public actor PersistenceController {
                     updatedAt: Date(timeIntervalSince1970: row["updatedAt"])
                 )
             }
+        }
+    }
+
+    public func deleteIntegrationAndDevices(id: IntegrationID) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM integration_instances WHERE id = ?", arguments: [id.rawValue])
+            try db.execute(sql: "DELETE FROM devices WHERE integrationID = ?", arguments: [id.rawValue])
         }
     }
 
@@ -268,6 +296,7 @@ public actor PersistenceController {
                 INSERT OR REPLACE INTO events (id, kind, integrationID, deviceID, occurredAt, summary, payloadJSON)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [event.id.uuidString, event.kind.rawValue, event.integrationID?.rawValue, event.deviceID?.rawValue, event.occurredAt.timeIntervalSince1970, event.summary, payloadJSON])
+            try pruneEvents(in: db, keeping: eventRetentionCount, olderThan: Date().addingTimeInterval(-eventRetentionAge))
         }
     }
 
@@ -295,12 +324,20 @@ public actor PersistenceController {
 
     public func pruneEvents(keeping count: Int) throws {
         try dbQueue.write { db in
-            try db.execute(sql: """
-                DELETE FROM events WHERE id NOT IN (
-                    SELECT id FROM events ORDER BY occurredAt DESC LIMIT ?
-                )
-                """, arguments: [count])
+            try pruneEvents(in: db, keeping: count)
         }
+    }
+
+    private func pruneEvents(in db: Database, keeping count: Int, olderThan cutoff: Date? = nil) throws {
+        if let cutoff {
+            try db.execute(sql: "DELETE FROM events WHERE occurredAt < ?", arguments: [cutoff.timeIntervalSince1970])
+        }
+        guard count >= 0 else { return }
+        try db.execute(sql: """
+            DELETE FROM events WHERE id NOT IN (
+                SELECT id FROM events ORDER BY occurredAt DESC LIMIT ?
+            )
+            """, arguments: [count])
     }
 
     public func saveCommandResult(_ result: CommandResult) throws {
@@ -310,7 +347,116 @@ public actor PersistenceController {
                 INSERT INTO commands (deviceID, commandJSON, status, refreshPerformed, message, completedAt)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """, arguments: [result.deviceID.rawValue, commandJSON, result.status.rawValue, result.refreshPerformed, result.message, result.completedAt.timeIntervalSince1970])
+            try pruneCommandResults(in: db, keeping: commandRetentionCount, olderThan: Date().addingTimeInterval(-commandRetentionAge))
         }
+    }
+
+    public func pruneCommandResults(keeping count: Int) throws {
+        try dbQueue.write { db in
+            try pruneCommandResults(in: db, keeping: count)
+        }
+    }
+
+    private func pruneCommandResults(in db: Database, keeping count: Int, olderThan cutoff: Date? = nil) throws {
+        if let cutoff {
+            try db.execute(sql: "DELETE FROM commands WHERE completedAt < ?", arguments: [cutoff.timeIntervalSince1970])
+        }
+        guard count >= 0 else { return }
+        try db.execute(sql: """
+            DELETE FROM commands WHERE id NOT IN (
+                SELECT id FROM commands ORDER BY completedAt DESC LIMIT ?
+            )
+            """, arguments: [count])
+    }
+
+    func eventCount() throws -> Int {
+        try dbQueue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM events") ?? 0
+        }
+    }
+
+    func commandResultCount() throws -> Int {
+        try dbQueue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM commands") ?? 0
+        }
+    }
+
+
+    public func saveAIConfirmation(_ confirmation: AIPendingConfirmation) throws {
+        let commandsJSON = String(data: try encoder.encode(confirmation.commands), encoding: .utf8) ?? "[]"
+        try dbQueue.write { db in
+            try db.execute(sql: """
+                INSERT INTO ai_pending_confirmations (id, createdAt, expiresAt, summary, commandsJSON, status)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    createdAt = excluded.createdAt,
+                    expiresAt = excluded.expiresAt,
+                    summary = excluded.summary,
+                    commandsJSON = excluded.commandsJSON,
+                    status = excluded.status
+                """, arguments: [
+                    confirmation.id.uuidString,
+                    confirmation.createdAt.timeIntervalSince1970,
+                    confirmation.expiresAt.timeIntervalSince1970,
+                    confirmation.summary,
+                    commandsJSON,
+                    confirmation.status.rawValue
+                ])
+        }
+    }
+
+
+    public func transitionAIConfirmationStatus(id: UUID, from expectedStatus: AIConfirmationStatus, to newStatus: AIConfirmationStatus) throws -> AIPendingConfirmation? {
+        try dbQueue.write { db in
+            try db.execute(
+                sql: "UPDATE ai_pending_confirmations SET status = ? WHERE id = ? AND status = ?",
+                arguments: [newStatus.rawValue, id.uuidString, expectedStatus.rawValue]
+            )
+            guard db.changesCount > 0 else { return nil }
+            guard let row = try Row.fetchOne(db, sql: "SELECT * FROM ai_pending_confirmations WHERE id = ?", arguments: [id.uuidString]) else {
+                throw HomeCoreError.persistence("AI confirmation disappeared during status update")
+            }
+            return decodeAIConfirmation(row: row)
+        }
+    }
+
+    public func aiConfirmation(id: UUID) throws -> AIPendingConfirmation? {
+        try dbQueue.read { db in
+            guard let row = try Row.fetchOne(db, sql: "SELECT * FROM ai_pending_confirmations WHERE id = ?", arguments: [id.uuidString]) else {
+                return nil
+            }
+            return decodeAIConfirmation(row: row)
+        }
+    }
+
+    public func aiConfirmations(status: AIConfirmationStatus? = nil) throws -> [AIPendingConfirmation] {
+        try dbQueue.read { db in
+            let rows: [Row]
+            if let status {
+                rows = try Row.fetchAll(db, sql: "SELECT * FROM ai_pending_confirmations WHERE status = ? ORDER BY createdAt DESC", arguments: [status.rawValue])
+            } else {
+                rows = try Row.fetchAll(db, sql: "SELECT * FROM ai_pending_confirmations ORDER BY createdAt DESC")
+            }
+            return rows.compactMap(decodeAIConfirmation(row:))
+        }
+    }
+
+    private func decodeAIConfirmation(row: Row) -> AIPendingConfirmation? {
+        guard let idString = row["id"] as String?,
+              let id = UUID(uuidString: idString),
+              let commandsData = (row["commandsJSON"] as String).data(using: .utf8),
+              let commands = try? decoder.decode([AIAction].self, from: commandsData),
+              let status = AIConfirmationStatus(rawValue: row["status"]) else {
+            return nil
+        }
+        return AIPendingConfirmation(
+            id: id,
+            createdAt: Date(timeIntervalSince1970: row["createdAt"]),
+            expiresAt: Date(timeIntervalSince1970: row["expiresAt"]),
+            summary: row["summary"],
+            commands: commands,
+            status: status
+        )
     }
 
     public func setting(forKey key: String) throws -> String? {

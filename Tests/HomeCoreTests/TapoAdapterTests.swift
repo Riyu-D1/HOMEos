@@ -3,7 +3,7 @@ import Testing
 @testable import HomeCore
 
 actor TapoKlapSmartFixtureDevice {
-    let credentials: TapoCredentials
+    private(set) var credentials: TapoCredentials
     let remoteSeed = Data(hexString: "202122232425262728292a2b2c2d2e2f")!
     private var encryptionSession: KlapEncryptionSession?
 
@@ -15,18 +15,36 @@ actor TapoKlapSmartFixtureDevice {
     private(set) var effectEnabled = false
     private(set) var activeEffectID = "L1"
     private(set) var plaintextMethods: [String] = []
+    private var networkFailureEnabled = false
+    private var rejectedHosts: Set<String> = []
 
     init(credentials: TapoCredentials) {
         self.credentials = credentials
     }
 
+    func setNetworkFailureEnabled(_ enabled: Bool) {
+        networkFailureEnabled = enabled
+    }
+
+    func setCredentials(_ credentials: TapoCredentials) {
+        self.credentials = credentials
+    }
+
+    func setRejectedHosts(_ hosts: Set<String>) {
+        rejectedHosts = hosts
+    }
+
     func handle(_ request: HTTPRequest) throws -> HTTPResponse {
+        if networkFailureEnabled {
+            throw TapoTransportError.transport("fixture network unavailable")
+        }
         switch request.url.path {
         case "/app/handshake1":
             guard let localSeed = request.body, localSeed.count == 16 else {
                 return HTTPResponse(statusCode: 400, headers: [:], body: Data())
             }
-            let authHash = KlapAuthentication.authHash(credentials: credentials, version: .v2)
+            let activeCredentials = rejectedHosts.contains(request.url.host ?? "") ? TapoCredentials(username: credentials.username, password: "wrong-fixture-password") : credentials
+            let authHash = KlapAuthentication.authHash(credentials: activeCredentials, version: .v2)
             let serverHash = KlapAuthentication.handshake1Hash(localSeed: localSeed, remoteSeed: remoteSeed, authHash: authHash, version: .v2)
             encryptionSession = KlapEncryptionSession(localSeed: localSeed, remoteSeed: remoteSeed, authHash: authHash)
             return HTTPResponse(
@@ -161,20 +179,80 @@ actor TapoKlapSmartFixtureDevice {
             colorTemperature = value
         }
     }
+
+}
+
+
+private actor MutableTapoDiscovery {
+    private var endpoints: [TapoDiscoveredDevice]
+
+    init(endpoints: [TapoDiscoveredDevice]) {
+        self.endpoints = endpoints
+    }
+
+    func setEndpoints(_ endpoints: [TapoDiscoveredDevice]) {
+        self.endpoints = endpoints
+    }
+
+    func discover() -> [TapoDiscoveredDevice] {
+        endpoints
+    }
+}
+
+private actor BlockingDiscoveryGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private(set) var started = false
+
+    func wait() async {
+        started = true
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+        }
+    }
+
+    func release() {
+        continuation?.resume()
+        continuation = nil
+    }
+}
+
+private actor TapoRecoveryGate {
+    private var enabled = false
+    private var continuation: CheckedContinuation<Void, Never>?
+    private(set) var started = false
+
+    func enable() {
+        enabled = true
+    }
+
+    func waitIfEnabled() async {
+        guard enabled else { return }
+        started = true
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+        }
+    }
+
+    func release() {
+        enabled = false
+        continuation?.resume()
+        continuation = nil
+    }
 }
 
 struct TapoAdapterTests {
-    private func makeAdapter(server: TapoKlapSmartFixtureDevice) async throws -> (TapoAdapter, ScriptedHTTPClient) {
+    private func makeAdapter(server: TapoKlapSmartFixtureDevice, storedCredentials: TapoCredentials? = nil, deviceType: String = "SMART.TAPOBULB") async throws -> (TapoAdapter, ScriptedHTTPClient) {
         let client = ScriptedHTTPClient { request in
             try await server.handle(request)
         }
         let store = InMemoryCredentialStore()
-        try await store.setValue(server.credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        let fixtureCredentials = await server.credentials
+        try await store.setValue(storedCredentials ?? fixtureCredentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
         let instance = IntegrationInstance(id: "tapo-test", kind: .tapo, displayName: "Tapo Test")
         let endpoint = TapoDiscoveredDevice(
             host: "192.0.2.30",
             discoveryPort: 20002,
-            deviceType: "SMART.TAPOBULB",
+            deviceType: deviceType,
             deviceModel: "L530",
             deviceID: "fixture-device-id",
             encryptionType: .klap,
@@ -205,6 +283,71 @@ struct TapoAdapterTests {
         #expect(device.supports(.lightEffect))
         #expect(device.state[.brightnessPercent]?.intValue == 73)
         await adapter.stop()
+    }
+
+    @Test func startFallsBackToKnownDevicesWhenBroadcastDiscoveryFindsNone() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let client = ScriptedHTTPClient { request in
+            try await server.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        let instance = IntegrationInstance(id: "tapo-test", kind: .tapo, displayName: "Tapo Test")
+        let endpoint = TapoDiscoveredDevice(
+            host: "192.0.2.30",
+            discoveryPort: 20002,
+            deviceType: "SMART.TAPOBULB",
+            deviceModel: "L530",
+            deviceID: "fixture-device-id",
+            encryptionType: .klap,
+            loginVersion: 2,
+            supportsHTTPS: false,
+            httpPort: 80
+        )
+        let discovery = MutableTapoDiscovery(endpoints: [endpoint])
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+            await discovery.discover()
+        }
+
+        try await adapter.start()
+        await adapter.stop()
+        await discovery.setEndpoints([])
+
+        try await adapter.start()
+        #expect(await adapter.isStarted)
+        #expect(await adapter.healthSnapshot.state == .ready)
+        let deviceID = DeviceID(integrationID: instance.id, nativeID: "fixture-device-id")
+        _ = try await adapter.execute(.setPower(false), on: deviceID)
+        #expect(await server.deviceOn == false)
+        await adapter.stop()
+    }
+
+    @Test func rejectedTapoCredentialsPublishNeedsAuthenticationInsteadOfOfflineRetry() async throws {
+        let serverCredentials = TapoCredentials(username: "fixture@example.com", password: "correct-password")
+        let storedCredentials = TapoCredentials(username: "fixture@example.com", password: "wrong-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: serverCredentials)
+        let (adapter, _) = try await makeAdapter(server: server, storedCredentials: storedCredentials)
+
+        do {
+            try await adapter.start()
+            Issue.record("Tapo start unexpectedly succeeded with rejected credentials")
+        } catch {}
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        #expect(await adapter.isStarted == false)
+    }
+
+    @Test func unsupportedOnlyTapoDiscoveryPublishesUnsupportedInsteadOfOfflineRetry() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server, deviceType: "SMART.TAPOCAMERA")
+
+        do {
+            try await adapter.start()
+            Issue.record("Tapo start unexpectedly succeeded with only unsupported devices")
+        } catch {}
+        #expect(await adapter.healthSnapshot.state == .unsupported)
+        #expect(await adapter.isStarted == false)
     }
 
     @Test func adapterExecutesPowerBrightnessColorAndEffectCommands() async throws {
@@ -244,4 +387,255 @@ struct TapoAdapterTests {
         #expect(methods.contains("set_dynamic_light_effect_rule_enable"))
         await adapter.stop()
     }
+
+    @Test func refreshFailureMarksTapoOfflineAndRecoveryRestoresReadyHealth() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        #expect(await adapter.healthSnapshot.state == .ready)
+
+        await server.setNetworkFailureEnabled(true)
+        do {
+            try await adapter.refreshAll()
+            Issue.record("Tapo refresh unexpectedly succeeded while the fixture network was unavailable")
+        } catch TapoTransportError.transport {
+        }
+        let offlineHealth = await adapter.healthSnapshot
+        #expect(offlineHealth.state == .offline)
+        #expect(offlineHealth.retryAt != nil)
+
+        await server.setNetworkFailureEnabled(false)
+        try await adapter.refreshAll()
+        #expect(await adapter.healthSnapshot.state == .ready)
+        await adapter.stop()
+    }
+
+    @Test func authenticationFailureSuspendsTapoPolling() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        #expect(await adapter.isPollingActive)
+
+        await server.setNetworkFailureEnabled(true)
+        do {
+            try await adapter.refreshAll()
+            Issue.record("Tapo refresh unexpectedly succeeded while the fixture network was unavailable")
+        } catch TapoTransportError.transport {
+        }
+        await server.setNetworkFailureEnabled(false)
+        await server.setCredentials(TapoCredentials(username: "fixture@example.com", password: "replacement-password"))
+
+        await adapter.pollTick()
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        #expect(await adapter.isPollingActive == false)
+        await adapter.stop()
+    }
+
+    @Test func rediscoveryAuthenticationFailureDoesNotStopPollingWhileKnownDeviceRemainsReachable() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let client = ScriptedHTTPClient { request in
+            try await server.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        let instance = IntegrationInstance(id: "tapo-test", kind: .tapo, displayName: "Tapo Test")
+        let knownEndpoint = TapoDiscoveredDevice(
+            host: "192.0.2.30",
+            discoveryPort: 20002,
+            deviceType: "SMART.TAPOBULB",
+            deviceModel: "L530",
+            deviceID: "fixture-device-id",
+            encryptionType: .klap,
+            loginVersion: 2,
+            supportsHTTPS: false,
+            httpPort: 80
+        )
+        let rejectingEndpoint = TapoDiscoveredDevice(
+            host: "192.0.2.31",
+            discoveryPort: 20002,
+            deviceType: "SMART.TAPOBULB",
+            deviceModel: "L530",
+            deviceID: "rejecting-device-id",
+            encryptionType: .klap,
+            loginVersion: 2,
+            supportsHTTPS: false,
+            httpPort: 80
+        )
+        let discovery = MutableTapoDiscovery(endpoints: [knownEndpoint])
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+            await discovery.discover()
+        }
+
+        try await adapter.start()
+        #expect(await adapter.isPollingActive)
+        await discovery.setEndpoints([rejectingEndpoint])
+        await server.setRejectedHosts(["192.0.2.31"])
+
+        let devices = try await adapter.discoverDevices()
+        #expect(devices.map(\.nativeID) == ["fixture-device-id"])
+        #expect(await adapter.healthSnapshot.state == .ready)
+        #expect(await adapter.isPollingActive)
+        await adapter.stop()
+    }
+
+    @Test func signOutDuringKnownDeviceRecoveryDoesNotRestoreSession() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let recoveryGate = TapoRecoveryGate()
+        let client = ScriptedHTTPClient { request in
+            if request.url.path == "/app/handshake1" && request.url.host == "192.0.2.30" {
+                await recoveryGate.waitIfEnabled()
+            }
+            return try await server.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        let instance = IntegrationInstance(id: "tapo-test", kind: .tapo, displayName: "Tapo Test")
+        let knownEndpoint = TapoDiscoveredDevice(
+            host: "192.0.2.30",
+            discoveryPort: 20002,
+            deviceType: "SMART.TAPOBULB",
+            deviceModel: "L530",
+            deviceID: "fixture-device-id",
+            encryptionType: .klap,
+            loginVersion: 2,
+            supportsHTTPS: false,
+            httpPort: 80
+        )
+        let rejectingEndpoint = TapoDiscoveredDevice(
+            host: "192.0.2.31",
+            discoveryPort: 20002,
+            deviceType: "SMART.TAPOBULB",
+            deviceModel: "L530",
+            deviceID: "rejecting-device-id",
+            encryptionType: .klap,
+            loginVersion: 2,
+            supportsHTTPS: false,
+            httpPort: 80
+        )
+        let discovery = MutableTapoDiscovery(endpoints: [knownEndpoint])
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+            await discovery.discover()
+        }
+
+        try await adapter.start()
+        await discovery.setEndpoints([rejectingEndpoint])
+        await server.setRejectedHosts(["192.0.2.31"])
+        await recoveryGate.enable()
+        let rediscovery = Task {
+            try await adapter.discoverDevices()
+        }
+        for _ in 0..<100 where !(await recoveryGate.started) {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(await recoveryGate.started)
+
+        try await adapter.signOut()
+        await recoveryGate.release()
+        do {
+            _ = try await rediscovery.value
+            Issue.record("stale Tapo rediscovery unexpectedly restored a signed-out session")
+        } catch is CancellationError {
+        } catch {
+            Issue.record("stale Tapo rediscovery failed with an unexpected error: \(error)")
+        }
+
+        let stored = try await store.value(for: .integration(.tapo, account: "default", kind: "cloud-credentials"), as: TapoCredentials.self)
+        #expect(stored == nil)
+        let deviceID = DeviceID(integrationID: instance.id, nativeID: "fixture-device-id")
+        do {
+            _ = try await adapter.execute(.setPower(false), on: deviceID)
+            Issue.record("stale Tapo recovery left an executable device session behind")
+        } catch HomeCoreError.deviceUnavailable {
+        } catch {
+            Issue.record("stale Tapo recovery probe failed with an unexpected error: \(error)")
+        }
+    }
+
+    @Test func startCanRetryAfterCredentialsAreAddedLater() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let client = ScriptedHTTPClient { request in
+            try await server.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        let instance = IntegrationInstance(id: "tapo-test", kind: .tapo, displayName: "Tapo Test")
+        let endpoint = TapoDiscoveredDevice(
+            host: "192.0.2.30",
+            discoveryPort: 20002,
+            deviceType: "SMART.TAPOBULB",
+            deviceModel: "L530",
+            deviceID: "fixture-device-id",
+            encryptionType: .klap,
+            loginVersion: 2,
+            supportsHTTPS: false,
+            httpPort: 80
+        )
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+            [endpoint]
+        }
+
+        try await adapter.start()
+        try await store.setValue(credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        #expect(devices.count == 1)
+        await adapter.stop()
+    }
+
+    @Test func signOutDuringAuthenticationPreventsCredentialPersistence() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let client = ScriptedHTTPClient { request in
+            try await server.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        let instance = IntegrationInstance(id: "tapo-test", kind: .tapo, displayName: "Tapo Test")
+        let endpoint = TapoDiscoveredDevice(
+            host: "192.0.2.30",
+            discoveryPort: 20002,
+            deviceType: "SMART.TAPOBULB",
+            deviceModel: "L530",
+            deviceID: "fixture-device-id",
+            encryptionType: .klap,
+            loginVersion: 2,
+            supportsHTTPS: false,
+            httpPort: 80
+        )
+        let gate = BlockingDiscoveryGate()
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+            await gate.wait()
+            return [endpoint]
+        }
+
+        let authentication = Task {
+            try await adapter.beginAuthentication(.usernamePassword(username: credentials.username, password: credentials.password))
+        }
+        for _ in 0..<100 where !(await gate.started) {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(await gate.started)
+
+        try await adapter.signOut()
+        await gate.release()
+        let continuation = try await authentication.value
+        if case .authenticated = continuation {
+            Issue.record("stale Tapo authentication unexpectedly completed as authenticated")
+        }
+        let stored = try await store.value(for: .integration(.tapo, account: "default", kind: "cloud-credentials"), as: TapoCredentials.self)
+        #expect(stored == nil)
+        let deviceID = DeviceID(integrationID: instance.id, nativeID: "fixture-device-id")
+        do {
+            _ = try await adapter.execute(.setPower(false), on: deviceID)
+            Issue.record("stale Tapo authentication left an executable device session behind")
+        } catch HomeCoreError.deviceUnavailable {
+        } catch {
+            Issue.record("stale Tapo authentication probe failed with an unexpected error: \(error)")
+        }
+        await adapter.stop()
+    }
+
 }

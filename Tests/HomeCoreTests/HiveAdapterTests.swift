@@ -8,6 +8,8 @@ actor HiveFixtureCloud {
     private(set) var getAllCount = 0
     private(set) var writeCount = 0
     private var failAllRequests = false
+    private var unauthorizedAllRequests = false
+    private var dropScheduleWrites = false
 
     init() throws {
         nodesResponse = try JSONValue.decode(string: HiveDeviceMapperTests.fixture)
@@ -17,8 +19,16 @@ actor HiveFixtureCloud {
         failAllRequests = value
     }
 
+    func setUnauthorizedAllRequests(_ value: Bool) {
+        unauthorizedAllRequests = value
+    }
+
     func replaceNodesResponse(_ response: JSONValue) {
         nodesResponse = response
+    }
+
+    func setDropScheduleWrites(_ value: Bool) {
+        dropScheduleWrites = value
     }
 
     func setUserTemperatureUnit(_ unit: String) {
@@ -63,6 +73,9 @@ actor HiveFixtureCloud {
     }
 
     func handle(_ request: HTTPRequest) throws -> HTTPResponse {
+        if unauthorizedAllRequests, request.url.path.hasPrefix("/1.0/") {
+            return HTTPResponse(statusCode: 401, headers: [:], body: Data("synthetic authentication failure".utf8))
+        }
         if failAllRequests {
             return HTTPResponse(statusCode: 500, headers: [:], body: Data("synthetic outage".utf8))
         }
@@ -80,7 +93,7 @@ actor HiveFixtureCloud {
             guard let nodeID = components.last else {
                 return HTTPResponse(statusCode: 404, headers: [:], body: Data())
             }
-            for (key, value) in object {
+            for (key, value) in object where !(dropScheduleWrites && key == "schedule") {
                 setProductState(productID: nodeID, key: key, value: value)
             }
             return try jsonResponse(.object([:]))
@@ -112,6 +125,14 @@ actor HiveAdapterEventCollector {
     private(set) var events: [AdapterEvent] = []
     func append(_ event: AdapterEvent) {
         events.append(event)
+    }
+}
+
+
+actor HiveSMSRaceTracker {
+    private(set) var started = false
+    func markStarted() {
+        started = true
     }
 }
 
@@ -151,6 +172,312 @@ struct HiveAdapterTests {
         return (adapter, client, store)
     }
 
+    private func rawSchedule(value: JSONValue, starts: [Int] = [300, 960]) -> JSONValue {
+        .object(HiveScheduleDay.allCases.map { day in
+            (day.rawValue, .array(starts.map { start in
+                .object([
+                    "start": .number(Double(start)),
+                    "value": value
+                ])
+            }))
+        })
+    }
+
+
+    private func isoDate(_ string: String) -> Date {
+        ISO8601DateFormatter().date(from: string)!
+    }
+
+    private func heatingSchedule(targetCelsius: Double, starts: [Int] = [300, 960]) throws -> HiveWeeklySchedule {
+        let slots = starts.map { HiveScheduleSlot(startMinute: $0, value: .heating(targetCelsius: targetCelsius)) }
+        return try HiveWeeklySchedule(
+            kind: .heating,
+            timeZoneIdentifier: "Europe/London",
+            days: Dictionary(uniqueKeysWithValues: HiveScheduleDay.allCases.map { ($0, slots) })
+        )
+    }
+
+    private func hotWaterSchedule(isOn: Bool, starts: [Int] = [300, 960]) throws -> HiveWeeklySchedule {
+        let slots = starts.map { HiveScheduleSlot(startMinute: $0, value: .hotWater(isOn: isOn)) }
+        return try HiveWeeklySchedule(
+            kind: .hotWater,
+            timeZoneIdentifier: "Europe/London",
+            days: Dictionary(uniqueKeysWithValues: HiveScheduleDay.allCases.map { ($0, slots) })
+        )
+    }
+
+
+
+    @Test func scheduleNowNextLaterUsesLocalWeekSlotsAndExactBoundaries() throws {
+        let schedule = try heatingSchedule(targetCelsius: 20)
+
+        let midday = try #require(schedule.nowNextLater(at: isoDate("2025-01-06T12:00:00Z")))
+        #expect(midday.now.day == .monday)
+        #expect(midday.now.slot.startMinute == 300)
+        #expect(midday.now.startsAt == isoDate("2025-01-06T05:00:00Z"))
+        #expect(midday.now.endsAt == isoDate("2025-01-06T16:00:00Z"))
+        #expect(midday.next.day == .monday)
+        #expect(midday.next.slot.startMinute == 960)
+        #expect(midday.next.endsAt == isoDate("2025-01-07T05:00:00Z"))
+        #expect(midday.later.day == .tuesday)
+        #expect(midday.later.startsAt == isoDate("2025-01-07T05:00:00Z"))
+        #expect(midday.later.endsAt == isoDate("2025-01-07T16:00:00Z"))
+
+        let boundary = try #require(schedule.nowNextLater(at: isoDate("2025-01-06T16:00:00Z")))
+        #expect(boundary.now.slot.startMinute == 960)
+        #expect(boundary.now.startsAt == isoDate("2025-01-06T16:00:00Z"))
+        #expect(boundary.next.day == .tuesday)
+        #expect(boundary.next.startsAt == isoDate("2025-01-07T05:00:00Z"))
+    }
+
+    @Test func scheduleNowNextLaterWrapsAcrossMidnightAndWeeks() throws {
+        let schedule = try heatingSchedule(targetCelsius: 20)
+
+        let earlyMonday = try #require(schedule.nowNextLater(at: isoDate("2025-01-06T04:00:00Z")))
+        #expect(earlyMonday.now.day == .sunday)
+        #expect(earlyMonday.now.slot.startMinute == 960)
+        #expect(earlyMonday.now.startsAt == isoDate("2025-01-05T16:00:00Z"))
+        #expect(earlyMonday.now.endsAt == isoDate("2025-01-06T05:00:00Z"))
+        #expect(earlyMonday.next.day == .monday)
+        #expect(earlyMonday.next.startsAt == isoDate("2025-01-06T05:00:00Z"))
+
+        let earlySunday = try #require(schedule.nowNextLater(at: isoDate("2025-01-12T04:00:00Z")))
+        #expect(earlySunday.now.day == .saturday)
+        #expect(earlySunday.now.startsAt == isoDate("2025-01-11T16:00:00Z"))
+        #expect(earlySunday.next.day == .sunday)
+        #expect(earlySunday.next.startsAt == isoDate("2025-01-12T05:00:00Z"))
+    }
+
+    @Test func scheduleNowNextLaterPrefersRealSlotWhenSpringForwardCollapsesMinutes() throws {
+        let collisionSlots = [
+            HiveScheduleSlot(startMinute: 60, value: .heating(targetCelsius: 18)),
+            HiveScheduleSlot(startMinute: 120, value: .heating(targetCelsius: 21))
+        ]
+        let schedule = try HiveWeeklySchedule(
+            kind: .heating,
+            timeZoneIdentifier: "Europe/London",
+            days: Dictionary(uniqueKeysWithValues: HiveScheduleDay.allCases.map { ($0, collisionSlots) })
+        )
+        let query = isoDate("2025-03-30T01:30:00Z")
+
+        let progression = try #require(schedule.nowNextLater(at: query))
+
+        #expect(progression.now.day == .sunday)
+        #expect(progression.now.slot.startMinute == 120)
+        #expect(progression.now.startsAt == isoDate("2025-03-30T01:00:00Z"))
+        #expect(progression.now.endsAt == isoDate("2025-03-31T00:00:00Z"))
+        #expect(progression.next.slot.startMinute == 60)
+        #expect(progression.next.startsAt == isoDate("2025-03-31T00:00:00Z"))
+        #expect(progression.now.endsAt > progression.now.startsAt)
+    }
+
+    @Test func scheduleNowNextLaterStaysChronologicalAcrossClockChanges() throws {
+        let schedule = try heatingSchedule(targetCelsius: 20, starts: [60, 120, 180, 960])
+        let queries = [
+            "2025-03-29T12:00:00Z",
+            "2025-03-30T00:30:00Z",
+            "2025-03-30T01:30:00Z",
+            "2025-10-25T12:00:00Z",
+            "2025-10-26T00:30:00Z",
+            "2025-10-26T01:30:00Z"
+        ]
+
+        for queryString in queries {
+            let query = isoDate(queryString)
+            let progression = try #require(schedule.nowNextLater(at: query))
+            #expect(progression.now.startsAt <= query)
+            #expect(progression.now.startsAt < progression.next.startsAt)
+            #expect(progression.next.startsAt < progression.later.startsAt)
+            #expect(progression.now.endsAt == progression.next.startsAt)
+            #expect(progression.next.endsAt == progression.later.startsAt)
+        }
+    }
+
+    @Test func heatingScheduleReadsCanonicalCelsiusAndAccountTimezone() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setProductStateValue(productID: "heating-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["target": .number(20)])))
+        let (adapter, _, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+
+        let schedule = try await adapter.heatingSchedule(deviceID: heating.id)
+        #expect(schedule.kind == .heating)
+        #expect(schedule.timeZoneIdentifier == "Europe/London")
+        #expect(schedule.days[.monday]?.count == 2)
+        #expect(schedule.days[.monday]?.first?.startMinute == 300)
+        #expect(schedule.days[.monday]?.first?.value == .heating(targetCelsius: 20))
+        await adapter.stop()
+    }
+
+
+    @Test func pyhiveAnonymizedFixtureSchedulesDecodeForHeatingTRVAndHotWater() async throws {
+        let server = try HiveFixtureCloud()
+        let fixtureURL = try #require(Bundle.module.url(forResource: "nodes-all-pyhive-1-0-10-anonymized", withExtension: "json", subdirectory: "Fixtures/hive"))
+        let response = try JSONValue.decode(data: Data(contentsOf: fixtureURL))
+        await server.replaceNodesResponse(response)
+        let (adapter, _, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-0000-0000-0000-000000000001" })
+        let trv = try #require(devices.first { $0.nativeID == "trv-0000-0000-0000-000000000001" })
+        let hotWater = try #require(devices.first { $0.nativeID == "hotwater-0000-0000-0000-000000000001" })
+
+        let heatingSchedule = try await adapter.heatingSchedule(deviceID: heating.id)
+        #expect(heatingSchedule.timeZoneIdentifier == "Europe/London")
+        #expect(heatingSchedule.days[.monday]?.map(\.startMinute) == [300, 960])
+        #expect(heatingSchedule.days[.monday]?.first?.value == .heating(targetCelsius: 20))
+
+        let trvSchedule = try await adapter.heatingSchedule(deviceID: trv.id)
+        #expect(trvSchedule.days[.monday]?.map(\.startMinute) == [420, 1080, 1260, 1380])
+        #expect(trvSchedule.days[.monday]?.first?.value == .heating(targetCelsius: 7))
+
+        let hotWaterSchedule = try await adapter.hotWaterSchedule(deviceID: hotWater.id)
+        #expect(hotWaterSchedule.days[.monday]?.first?.startMinute == 405)
+        #expect(hotWaterSchedule.days[.monday]?.first?.value == .hotWater(isOn: true))
+        await adapter.stop()
+    }
+
+    @Test func replaceHeatingSchedulePostsWholeWeekAndVerifiesRefresh() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setProductStateValue(productID: "heating-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["target": .number(20)])))
+        let (adapter, client, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+        let replacement = try heatingSchedule(targetCelsius: 21.5, starts: [960, 300])
+
+        try await adapter.replaceHeatingSchedule(deviceID: heating.id, with: replacement)
+
+        #expect(await server.writeCount == 1)
+        let requests = await client.requests()
+        let write = try #require(requests.last { $0.method == .post && $0.url.path == "/1.0/nodes/heating/heating-synthetic-1" })
+        let body = try JSONValue.decode(data: try #require(write.body))
+        let monday = try #require(body["schedule"]?["monday"]?.arrayValue)
+        #expect(monday.count == 2)
+        #expect(monday[0]["start"]?.intValue == 300)
+        #expect(monday[0]["value"]?["target"]?.doubleValue == 21.5)
+        #expect(monday[1]["start"]?.intValue == 960)
+        let verified = try await adapter.heatingSchedule(deviceID: heating.id)
+        #expect(verified.days[.monday]?.first?.value == .heating(targetCelsius: 21.5))
+        await adapter.stop()
+    }
+
+
+    @Test func scheduleWriteFailsWhenHiveAcceptsButDoesNotStoreIt() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setProductStateValue(productID: "heating-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["target": .number(20)])))
+        await server.setDropScheduleWrites(true)
+        let (adapter, _, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+
+        do {
+            try await adapter.replaceHeatingSchedule(deviceID: heating.id, with: heatingSchedule(targetCelsius: 21.5))
+            Issue.record("Expected schedule verification failure")
+        } catch let error as HiveError {
+            #expect(String(describing: error).contains("verification did not match"))
+        }
+        #expect(await server.writeCount == 1)
+        await adapter.stop()
+    }
+
+
+    @Test func scheduleVerificationNormalizationDropsUpstreamExtraKeysAndSortsSlots() throws {
+        var raw = rawSchedule(value: .object(["target": .number(21.5), "upstreamValueNoise": .bool(true)]), starts: [960, 300])
+        if var scheduleObject = raw.objectValue {
+            scheduleObject["weekNoise"] = .bool(true)
+            for day in HiveScheduleDay.allCases {
+                scheduleObject[day.rawValue] = scheduleObject[day.rawValue]?.arrayValue.map { slots in
+                    .array(slots.map { slot in
+                        guard var object = slot.objectValue else { return slot }
+                        object["upstreamSlotNoise"] = .bool(true)
+                        return .object(object)
+                    })
+                }
+            }
+            raw = .object(scheduleObject)
+        }
+        let product = JSONValue.object(["state": .object(["schedule": raw])])
+        let normalized = try HiveScheduleCodec.normalizedWireObject(product: product, kind: .heating)
+        let expected = try HiveScheduleCodec.wireObject(schedule: heatingSchedule(targetCelsius: 21.5, starts: [960, 300]), temperatureUnit: "C")
+        #expect(normalized == expected)
+    }
+
+    @Test func replaceHotWaterSchedulePostsOnOffWholeWeekAndVerifiesRefresh() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setProductStateValue(productID: "hotwater-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["status": .string("OFF")]), starts: [300, 600]))
+        let (adapter, client, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let hotWater = try #require(devices.first { $0.nativeID == "hotwater-synthetic-1" })
+        let replacement = try hotWaterSchedule(isOn: true, starts: [600, 300])
+
+        try await adapter.replaceHotWaterSchedule(deviceID: hotWater.id, with: replacement)
+
+        #expect(await server.writeCount == 1)
+        let requests = await client.requests()
+        let write = try #require(requests.last { $0.method == .post && $0.url.path == "/1.0/nodes/hotwater/hotwater-synthetic-1" })
+        let body = try JSONValue.decode(data: try #require(write.body))
+        let monday = try #require(body["schedule"]?["monday"]?.arrayValue)
+        #expect(monday[0]["start"]?.intValue == 300)
+        #expect(monday[0]["value"]?["status"]?.stringValue == "ON")
+        let verified = try await adapter.hotWaterSchedule(deviceID: hotWater.id)
+        #expect(verified.days[.monday]?.first?.value == .hotWater(isOn: true))
+        await adapter.stop()
+    }
+
+    @Test func fahrenheitHeatingSchedulesConvertOnlyAtTheWireBoundary() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setUserTemperatureUnit("F")
+        await server.setProductStateValue(productID: "heating-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["target": .number(69)])))
+        let (adapter, client, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+
+        let schedule = try await adapter.heatingSchedule(deviceID: heating.id)
+        #expect(schedule.days[.monday]?.first?.value == .heating(targetCelsius: (69 - 32) * 5 / 9))
+        try await adapter.replaceHeatingSchedule(deviceID: heating.id, with: schedule)
+
+        let requests = await client.requests()
+        let write = try #require(requests.last { $0.method == .post && $0.url.path == "/1.0/nodes/heating/heating-synthetic-1" })
+        let body = try JSONValue.decode(data: try #require(write.body))
+        #expect(body["schedule"]?["monday"]?.arrayValue?.first?["value"]?["target"]?.doubleValue == 69)
+        await adapter.stop()
+    }
+
+    @Test func scheduleValidationRejectsDuplicateStartsWrongValueKindsAndOutOfRangeTargets() async throws {
+        #expect(throws: HiveScheduleValidationError.duplicateStartMinute(.monday, 300)) {
+            _ = try heatingSchedule(targetCelsius: 20, starts: [300, 300])
+        }
+        let hotWaterDays = try hotWaterSchedule(isOn: true).days
+        #expect(throws: HiveScheduleValidationError.mismatchedValueKind(.monday, 300)) {
+            _ = try HiveWeeklySchedule(kind: .heating, timeZoneIdentifier: "Europe/London", days: hotWaterDays)
+        }
+        let encoded = try JSONEncoder().encode(heatingSchedule(targetCelsius: 20))
+        var encodedObject = try #require(JSONValue.decode(data: encoded).objectValue)
+        encodedObject.removeValue(forKey: "sunday")
+        #expect(throws: HiveScheduleValidationError.missingDay(.sunday)) {
+            _ = try JSONDecoder().decode(HiveWeeklySchedule.self, from: JSONValue.object(encodedObject).encodedData())
+        }
+
+        let server = try HiveFixtureCloud()
+        await server.setProductStateValue(productID: "heating-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["target": .number(20)])))
+        let (adapter, _, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+        do {
+            try await adapter.replaceHeatingSchedule(deviceID: heating.id, with: heatingSchedule(targetCelsius: 40))
+            Issue.record("Expected out-of-range schedule target rejection")
+        } catch let error as CommandValidationError {
+            #expect(String(describing: error).contains("5...32"))
+        }
+        await adapter.stop()
+    }
+
     @Test func startUsesStoredSessionAndWholeHomeFixtureWithoutBearerPrefix() async throws {
         let server = try HiveFixtureCloud()
         let (adapter, client, _) = try await makeAdapter(server: server)
@@ -188,6 +515,66 @@ struct HiveAdapterTests {
         } catch let error as HiveError {
             #expect(error == .reauthenticationRequired)
         }
+    }
+
+    @Test func authenticationFailureSuspendsHivePolling() async throws {
+        final class MutableDate: @unchecked Sendable {
+            var date = Date()
+        }
+        let mutableDate = MutableDate()
+        let server = try HiveFixtureCloud()
+        let (adapter, _, _) = try await makeAdapter(server: server, cognitoHandler: { _ in
+            HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"NotAuthorizedException","message":"incorrect username or password"}"#.utf8))
+        }, pollInterval: 120, dateProvider: { mutableDate.date })
+        try await adapter.start()
+        #expect(await adapter.isPollingActive)
+
+        mutableDate.date = mutableDate.date.addingTimeInterval(121)
+        await server.setUnauthorizedAllRequests(true)
+        let succeeded = await adapter.pollTick()
+        #expect(succeeded == false)
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        #expect(await adapter.isPollingActive == false)
+        await adapter.stop()
+    }
+
+    @Test func failedReplacementSignInDoesNotSuspendWorkingHivePolling() async throws {
+        let server = try HiveFixtureCloud()
+        let (adapter, _, _) = try await makeAdapter(server: server, cognitoHandler: { _ in
+            HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"NotAuthorizedException","message":"incorrect username or password"}"#.utf8))
+        })
+        try await adapter.start()
+        #expect(await adapter.isPollingActive)
+
+        let result = try await adapter.beginAuthentication(.usernamePassword(username: Self.username, password: "mistyped-password"))
+        guard case .failed = result else {
+            Issue.record("Expected mistyped replacement password to fail, got \(result)")
+            return
+        }
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        #expect(await adapter.isPollingActive)
+        await adapter.stop()
+    }
+
+    @Test func temporaryCognitoOutageDoesNotSuspendHivePolling() async throws {
+        final class MutableDate: @unchecked Sendable {
+            var date = Date()
+        }
+        let mutableDate = MutableDate()
+        let server = try HiveFixtureCloud()
+        let (adapter, _, _) = try await makeAdapter(server: server, cognitoHandler: { _ in
+            HTTPResponse(statusCode: 500, headers: [:], body: Data("synthetic Cognito outage".utf8))
+        }, pollInterval: 120, dateProvider: { mutableDate.date })
+        try await adapter.start()
+        #expect(await adapter.isPollingActive)
+
+        mutableDate.date = mutableDate.date.addingTimeInterval(121)
+        await server.setUnauthorizedAllRequests(true)
+        let succeeded = await adapter.pollTick()
+        #expect(succeeded == false)
+        #expect(await adapter.healthSnapshot.state == .offline)
+        #expect(await adapter.isPollingActive)
+        await adapter.stop()
     }
 
     @Test func failedWholeHomeRefreshMarksCachedDevicesStaleWithoutClaimingTheyAreOffline() async throws {
@@ -545,6 +932,182 @@ struct HiveAdapterTests {
         #expect(sms["ChallengeResponses"]?["USERNAME"]?.stringValue == "synthetic-user-001")
         #expect(recorded[3].headers["x-amz-target"] == "AWSCognitoIdentityProviderService.ConfirmDevice")
         #expect(recorded[4].headers["x-amz-target"] == "AWSCognitoIdentityProviderService.UpdateDeviceStatus")
+    }
+
+
+    @Test func operationalRefreshDoesNotMutatePendingReplacementSMSLogin() async throws {
+        final class MutableDate: @unchecked Sendable {
+            var date: Date
+            init(_ date: Date) { self.date = date }
+        }
+        let server = try HiveFixtureCloud()
+        let fixedDate = isoDate("2025-01-06T12:00:00Z")
+        let mutableDate = MutableDate(fixedDate)
+        let (adapter, _, store) = try await makeAdapter(server: server, tokenCreatedAt: fixedDate, cognitoHandler: { request in
+            guard let data = request.body, let body = try? JSONValue.decode(data: data) else {
+                return HTTPResponse(statusCode: 400, headers: [:], body: Data())
+            }
+            switch request.headers["x-amz-target"] {
+            case "AWSCognitoIdentityProviderService.InitiateAuth":
+                if body["AuthParameters"]?["REFRESH_TOKEN"] != nil {
+                    return try jsonResponse(.object([
+                        "AuthenticationResult": .object([
+                            "AccessToken": .string("refreshed-access"),
+                            "IdToken": .string("refreshed-id"),
+                            "ExpiresIn": .number(3600)
+                        ])
+                    ]))
+                }
+                #expect(body["AuthParameters"]?["USERNAME"]?.stringValue == "replacement@example.com")
+                return try jsonResponse(.object([
+                    "ChallengeName": .string("PASSWORD_VERIFIER"),
+                    "ChallengeParameters": .object([
+                        "USER_ID_FOR_SRP": .string("replacement-user-001"),
+                        "SALT": .string("aa801234567890ab"),
+                        "SRP_B": .string("abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"),
+                        "SECRET_BLOCK": .string("c3ludGhldGljIHNlY3JldCBibG9jaw==")
+                    ])
+                ]))
+            case "AWSCognitoIdentityProviderService.RespondToAuthChallenge":
+                if body["ChallengeName"]?.stringValue == "PASSWORD_VERIFIER" {
+                    return try jsonResponse(.object([
+                        "ChallengeName": .string("SMS_MFA"),
+                        "Session": .string("replacement-mfa-session")
+                    ]))
+                }
+                #expect(body["ChallengeResponses"]?["USERNAME"]?.stringValue == "replacement-user-001")
+                return try jsonResponse(.object([
+                    "AuthenticationResult": .object([
+                        "AccessToken": .string("replacement-access"),
+                        "IdToken": .string("replacement-id"),
+                        "RefreshToken": .string("replacement-refresh"),
+                        "ExpiresIn": .number(3600),
+                        "NewDeviceMetadata": .object([
+                            "DeviceGroupKey": .string("replacement-group"),
+                            "DeviceKey": .string("replacement-device-key")
+                        ])
+                    ])
+                ]))
+            case "AWSCognitoIdentityProviderService.ConfirmDevice", "AWSCognitoIdentityProviderService.UpdateDeviceStatus":
+                return try jsonResponse(.object([:]))
+            default:
+                return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"UnexpectedTestRequest","message":"unexpected request"}"#.utf8))
+            }
+        }, dateProvider: { mutableDate.date })
+
+        try await adapter.start()
+        let initial = try await adapter.beginAuthentication(.usernamePassword(username: "Replacement@Example.com", password: "replacement-password"))
+        guard case .needsOneTimeCode = initial else {
+            Issue.record("Expected SMS continuation, got \(initial)")
+            return
+        }
+
+        mutableDate.date = mutableDate.date.addingTimeInterval(3300)
+        try await adapter.refreshAll()
+        let final = try await adapter.continueAuthentication(.oneTimeCode("123456"))
+        guard case .authenticated = final else {
+            Issue.record("Expected replacement login to authenticate, got \(final)")
+            return
+        }
+
+        let credentialKey: CredentialKey = .integration(.hive, account: "default", kind: "session")
+        let persisted = try #require(try await store.value(for: credentialKey, as: HiveStoredSession.self))
+        #expect(persisted.username == "replacement@example.com")
+        #expect(persisted.password == "replacement-password")
+        #expect(persisted.tokens.idToken == "replacement-id")
+    }
+
+    @Test func staleFailedVerificationDoesNotInvalidateReplacementLogin() async throws {
+        let wrongCodeStarted = HiveSMSRaceTracker()
+        let client = ScriptedHTTPClient { request in
+            switch request.headers["x-amz-target"] {
+            case "AWSCognitoIdentityProviderService.InitiateAuth":
+                return try jsonResponse(.object([
+                    "ChallengeName": .string("PASSWORD_VERIFIER"),
+                    "ChallengeParameters": .object([
+                        "USER_ID_FOR_SRP": .string("synthetic-user-001"),
+                        "SALT": .string("aa801234567890ab"),
+                        "SRP_B": .string("abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"),
+                        "SECRET_BLOCK": .string("c3ludGhldGljIHNlY3JldCBibG9jaw==")
+                    ])
+                ]))
+            case "AWSCognitoIdentityProviderService.RespondToAuthChallenge":
+                guard let data = request.body, let body = try? JSONValue.decode(data: data) else {
+                    return HTTPResponse(statusCode: 400, headers: [:], body: Data())
+                }
+                if body["ChallengeName"]?.stringValue == "PASSWORD_VERIFIER" {
+                    return try jsonResponse(.object([
+                        "ChallengeName": .string("SMS_MFA"),
+                        "Session": .string("synthetic-mfa-session")
+                    ]))
+                }
+                let code = body["ChallengeResponses"]?["SMS_MFA_CODE"]?.stringValue
+                if code == "000000" {
+                    await wrongCodeStarted.markStarted()
+                    try await Task.sleep(nanoseconds: 100_000_000)
+                    return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"CodeMismatchException","message":"invalid code"}"#.utf8))
+                }
+                guard code == "123456" else {
+                    return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"CodeMismatchException","message":"unexpected code"}"#.utf8))
+                }
+                return try jsonResponse(.object([
+                    "AuthenticationResult": .object([
+                        "AccessToken": .string("replacement-access"),
+                        "IdToken": .string("replacement-id"),
+                        "RefreshToken": .string("replacement-refresh"),
+                        "ExpiresIn": .number(3600),
+                        "NewDeviceMetadata": .object([
+                            "DeviceGroupKey": .string("synthetic-group"),
+                            "DeviceKey": .string("synthetic-device-key")
+                        ])
+                    ])
+                ]))
+            case "AWSCognitoIdentityProviderService.ConfirmDevice", "AWSCognitoIdentityProviderService.UpdateDeviceStatus":
+                return try jsonResponse(.object([:]))
+            default:
+                return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"UnexpectedTestRequest","message":"unexpected request"}"#.utf8))
+            }
+        }
+        let store = InMemoryCredentialStore()
+        let instance = IntegrationInstance(id: "hive-stale-verification-test", kind: .hive, displayName: "Hive Stale Verification Test")
+        let adapter = HiveAdapter(
+            instance: instance,
+            credentialStore: store,
+            httpClient: client,
+            configurationProvider: {
+                HiveLoginConfiguration(poolID: "eu-west-1_synthetic", clientID: "fixture-client", region: "eu-west-1")
+            },
+            dateProvider: Date.init,
+            sleep: { _ in },
+            requestedSmallA: BigUInt("1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef", radix: 16),
+            pollInterval: 120
+        )
+
+        let first = try await adapter.beginAuthentication(.usernamePassword(username: "fixture@example.com", password: "correct fixture password"))
+        guard case .needsOneTimeCode = first else {
+            Issue.record("Expected first SMS continuation, got \(first)")
+            return
+        }
+        let staleAttempt = Task {
+            try await adapter.continueAuthentication(.oneTimeCode("000000"))
+        }
+        for _ in 0..<30 {
+            if await wrongCodeStarted.started { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+
+        let replacement = try await adapter.beginAuthentication(.usernamePassword(username: "fixture@example.com", password: "correct fixture password"))
+        guard case .needsOneTimeCode = replacement else {
+            Issue.record("Expected replacement SMS continuation, got \(replacement)")
+            return
+        }
+        _ = try? await staleAttempt.value
+
+        let final = try await adapter.continueAuthentication(.oneTimeCode("123456"))
+        guard case .authenticated = final else {
+            Issue.record("Expected replacement login to authenticate, got \(final)")
+            return
+        }
     }
 
     @Test func signOutForgetsRememberedDeviceThenDeletesLocalSession() async throws {

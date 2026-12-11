@@ -35,6 +35,4 @@ public enum IntegrationKind: String, Codable, Sendable, CaseIterable {
     case tapo
     case hive
     case ring
-    case homeAssistant
-    case ringBridge
 }

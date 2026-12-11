@@ -2,7 +2,10 @@ name: CI
 
 on:
   push:
+    branches:
+      - main
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,7 +16,7 @@ concurrency:
 
 jobs:
   macos-build-test-ios:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - name: Check out repository
@@ -30,30 +33,8 @@ jobs:
       - name: Run HomeCore tests
         run: swift test
 
-      - name: Resolve SwiftPM package scheme
-        id: package-scheme
-        run: |
-          xcodebuild -list -json > schemes.json
-          python3 - <<'PY' >> "$GITHUB_OUTPUT"
-          import json
+      - name: Build unsigned TrollStore IPA for iOS 15
+        run: ./scripts/build-unsigned-ipa.sh
 
-          with open("schemes.json", "r", encoding="utf-8") as handle:
-              data = json.load(handle)
-          container = data.get("workspace") or data.get("project") or {}
-          schemes = container.get("schemes", [])
-          print("available=" + ",".join(schemes))
-          for candidate in ("HOMEos-Package", "HomeCore"):
-              if candidate in schemes:
-                  print("name=" + candidate)
-                  break
-          else:
-              raise SystemExit("No HOMEos package scheme found in: " + ", ".join(schemes))
-          PY
-
-      - name: Build for generic iOS destination
-        run: >-
-          xcodebuild
-          -scheme "${{ steps.package-scheme.outputs.name }}"
-          -destination 'generic/platform=iOS'
-          build
-          CODE_SIGNING_ALLOWED=NO
+      - name: Run iOS simulator Keychain and Security smoke test
+        run: ./scripts/test-ios-simulator.sh

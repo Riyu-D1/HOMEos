@@ -5,21 +5,40 @@ public actor HomeController {
     private let credentialStore: any CredentialStore
     private let eventBus: HomeEventBus
     private var adapters: [IntegrationID: any IntegrationAdapter] = [:]
-    private var adapterTasks: [IntegrationID: Task<Void, Never>] = [:]
+    private var adapterTasks: [IntegrationID: [Task<Void, Never>]] = [:]
+    private var adapterGenerations: [IntegrationID: UInt64] = [:]
+    private var integrationCache: [IntegrationID: IntegrationInstance] = [:]
     private var deviceCache: [DeviceID: Device] = [:]
     private var healthCache: [IntegrationID: AdapterHealth] = [:]
     private var homeCache: [HomeID: Home] = [:]
     private var roomCache: [RoomID: Room] = [:]
+    private var currentLoadingState = LoadingState()
+    private var refreshingOperationCounts: [IntegrationID: Int] = [:]
+    private var executingOperationCounts: [DeviceID: Int] = [:]
+    private var removingIntegrationIDs: Set<IntegrationID> = []
     private var isStarted = false
+    private var isInForeground = false
+    private var adapterStartRetryTasks: [IntegrationID: Task<Void, Never>] = [:]
+    private let adapterStartRetryInterval: TimeInterval
 
     public init(persistence: PersistenceController, credentialStore: any CredentialStore, eventBus: HomeEventBus = HomeEventBus()) {
+        self.init(persistence: persistence, credentialStore: credentialStore, eventBus: eventBus, adapterStartRetryInterval: 30)
+    }
+
+    init(persistence: PersistenceController, credentialStore: any CredentialStore, eventBus: HomeEventBus = HomeEventBus(), adapterStartRetryInterval: TimeInterval) {
         self.persistence = persistence
         self.credentialStore = credentialStore
         self.eventBus = eventBus
+        self.adapterStartRetryInterval = adapterStartRetryInterval
+    }
+
+    public static func defaultDatabasePath() -> String {
+        let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return baseURL.appendingPathComponent("HOMEos", isDirectory: true).appendingPathComponent("homeos.sqlite").path
     }
 
     public static func makeDefault(databasePath: String? = nil) async throws -> HomeController {
-        let persistence = try PersistenceController(path: databasePath)
+        let persistence = try PersistenceController(path: databasePath ?? defaultDatabasePath())
         #if canImport(Security)
         let credentials: any CredentialStore = KeychainCredentialStore()
         #else
@@ -42,22 +61,41 @@ public actor HomeController {
         }
 
         roomCache = Dictionary(uniqueKeysWithValues: try await persistence.rooms().map { ($0.id, $0) })
+        let integrations = try await persistence.integrations()
+        integrationCache = Dictionary(uniqueKeysWithValues: integrations.map { ($0.id, $0) })
+        for integration in integrations where integration.isEnabled {
+            guard adapters[integration.id] == nil else { continue }
+            do {
+                let adapter = try IntegrationAdapterFactory.makeAdapter(for: integration, credentialStore: credentialStore)
+                await registerAdapter(adapter)
+            } catch {
+                await publish(HomeEvent(kind: .diagnostic, integrationID: integration.id, summary: "Integration could not be restored", payload: ["error": .string(SensitiveTextSanitizer.sanitize(String(describing: error)))]))
+            }
+        }
         let cachedDevices = try await persistence.devices()
         deviceCache = Dictionary(uniqueKeysWithValues: cachedDevices.map { ($0.id, $0) })
     }
 
     public func stop() async {
         isStarted = false
+        isInForeground = false
+        cancelAdapterStartRetries()
         for adapter in adapters.values {
             await adapter.stop()
         }
-        for task in adapterTasks.values {
-            task.cancel()
+        for tasks in adapterTasks.values {
+            for task in tasks {
+                task.cancel()
+            }
         }
         adapterTasks.removeAll()
     }
 
     public func registerAdapter(_ adapter: any IntegrationAdapter, startObserving: Bool = true) async {
+        invalidateAdapterGeneration(adapter.integrationID)
+        if let previous = adapters[adapter.integrationID] {
+            await previous.stop()
+        }
         adapters[adapter.integrationID] = adapter
         if startObserving {
             observeAdapter(adapter)
@@ -65,61 +103,175 @@ public actor HomeController {
     }
 
     public func unregisterAdapter(_ integrationID: IntegrationID) async {
-        adapterTasks[integrationID]?.cancel()
-        adapterTasks.removeValue(forKey: integrationID)
+        invalidateAdapterGeneration(integrationID)
         if let adapter = adapters.removeValue(forKey: integrationID) {
             await adapter.stop()
         }
     }
 
+    private func invalidateAdapterGeneration(_ integrationID: IntegrationID) {
+        adapterGenerations[integrationID, default: 0] &+= 1
+        if let retryTask = adapterStartRetryTasks.removeValue(forKey: integrationID) {
+            retryTask.cancel()
+        }
+        if let tasks = adapterTasks.removeValue(forKey: integrationID) {
+            for task in tasks {
+                task.cancel()
+            }
+        }
+    }
+
+    private func adapterGenerationIsCurrent(_ integrationID: IntegrationID, generation: UInt64) -> Bool {
+        !removingIntegrationIDs.contains(integrationID) && adapterGenerations[integrationID, default: 0] == generation
+    }
+
     private func observeAdapter(_ adapter: any IntegrationAdapter) {
-        adapterTasks[adapter.integrationID]?.cancel()
-        adapterTasks[adapter.integrationID] = Task { [weak self] in
+        invalidateAdapterGeneration(adapter.integrationID)
+        let generation = adapterGenerations[adapter.integrationID, default: 0]
+        let eventTask = Task { [weak self] in
             guard let self else { return }
             for await event in adapter.eventStream() {
-                await self.handleAdapterEvent(event, integrationID: adapter.integrationID)
+                await self.handleAdapterEvent(event, integrationID: adapter.integrationID, generation: generation)
             }
         }
-        Task { [weak self] in
+        let healthTask = Task { [weak self] in
             guard let self else { return }
             for await health in adapter.healthStream() {
-                await self.handleAdapterHealth(health, integrationID: adapter.integrationID)
+                await self.handleAdapterHealth(health, integrationID: adapter.integrationID, generation: generation)
             }
         }
+        adapterTasks[adapter.integrationID] = [eventTask, healthTask]
     }
 
-    private func handleAdapterEvent(_ event: AdapterEvent, integrationID: IntegrationID) async {
+    func publish(_ event: HomeEvent) async {
+        try? await persistence.appendEvent(event)
+        await eventBus.publish(event)
+    }
+
+    private func publishLoadingState() async {
+        await eventBus.publish(HomeEvent(kind: .loadingStateChanged, summary: currentLoadingState.isBusy ? "Backend work in progress" : "Backend work finished", payload: [
+            "isBusy": .bool(currentLoadingState.isBusy),
+            "refreshingIntegrationIDs": .string(currentLoadingState.refreshingIntegrationIDs.map(\.rawValue).sorted().joined(separator: ",")),
+            "executingDeviceIDs": .string(currentLoadingState.executingDeviceIDs.map(\.rawValue).sorted().joined(separator: ","))
+        ]))
+    }
+
+    private func setRefreshing(_ integrationID: IntegrationID, _ active: Bool) async {
+        if active {
+            refreshingOperationCounts[integrationID, default: 0] += 1
+            currentLoadingState.refreshingIntegrationIDs.insert(integrationID)
+        } else {
+            let count = refreshingOperationCounts[integrationID, default: 0]
+            guard count > 0 else { return }
+            if count == 1 {
+                refreshingOperationCounts.removeValue(forKey: integrationID)
+                currentLoadingState.refreshingIntegrationIDs.remove(integrationID)
+            } else {
+                refreshingOperationCounts[integrationID] = count - 1
+            }
+        }
+        await publishLoadingState()
+    }
+
+    private func setExecuting(_ deviceID: DeviceID, _ active: Bool) async {
+        if active {
+            executingOperationCounts[deviceID, default: 0] += 1
+            currentLoadingState.executingDeviceIDs.insert(deviceID)
+        } else {
+            let count = executingOperationCounts[deviceID, default: 0]
+            guard count > 0 else { return }
+            if count == 1 {
+                executingOperationCounts.removeValue(forKey: deviceID)
+                currentLoadingState.executingDeviceIDs.remove(deviceID)
+            } else {
+                executingOperationCounts[deviceID] = count - 1
+            }
+        }
+        await publishLoadingState()
+    }
+
+    private func reconciledWithLocalState(_ eventDevice: Device) -> Device {
+        var device = eventDevice
+        if let existing = deviceCache[device.id] {
+            device.roomID = existing.roomID
+        }
+        if let roomID = device.roomID, roomCache[roomID] == nil {
+            device.roomID = nil
+        }
+        return device
+    }
+
+    private func semanticallyEquivalent(_ lhs: Device, _ rhs: Device) -> Bool {
+        var left = lhs
+        var right = rhs
+        left.state.updatedAt = .distantPast
+        right.state.updatedAt = .distantPast
+        return left == right
+    }
+
+    private func handleAdapterEvent(_ event: AdapterEvent, integrationID: IntegrationID, generation: UInt64) async {
+        guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
         switch event {
         case .devicesChanged(let devices):
+            let receivedIDs = Set(devices.map { $0.id })
+            for missingID in Array(deviceCache.keys) where deviceCache[missingID]?.integrationID == integrationID && !receivedIDs.contains(missingID) {
+                guard var missing = deviceCache[missingID], !missing.state.isStale || missing.state.isReachable else { continue }
+                missing.state.isReachable = false
+                missing.state.isStale = true
+                deviceCache[missingID] = missing
+                try? await persistence.saveDevice(missing)
+                guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
+                await publish(HomeEvent(kind: .deviceStateChanged, integrationID: integrationID, deviceID: missingID, summary: "Device missing from refresh: \(missing.name)"))
+            }
             for eventDevice in devices {
-                var device = eventDevice
-                if let existingRoomID = deviceCache[device.id]?.roomID {
-                    device.roomID = existingRoomID
-                }
+                let device = reconciledWithLocalState(eventDevice)
+                let existing = deviceCache[device.id]
                 deviceCache[device.id] = device
                 try? await persistence.saveDevice(device)
-                await eventBus.publish(HomeEvent(kind: .deviceUpdated, integrationID: integrationID, deviceID: device.id, summary: "Device updated: \(device.name)"))
+                guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
+                if existing.map({ !semanticallyEquivalent($0, device) }) ?? true {
+                    await publish(HomeEvent(kind: .deviceUpdated, integrationID: integrationID, deviceID: device.id, summary: "Device updated: \(device.name)"))
+                }
             }
         case .deviceStateChanged(let eventDevice):
-            var device = eventDevice
-            if let existingRoomID = deviceCache[device.id]?.roomID {
-                device.roomID = existingRoomID
-            }
+            let device = reconciledWithLocalState(eventDevice)
+            let existing = deviceCache[device.id]
             deviceCache[device.id] = device
             try? await persistence.saveDevice(device)
-            await eventBus.publish(HomeEvent(kind: .deviceStateChanged, integrationID: integrationID, deviceID: device.id, summary: "State changed: \(device.name)"))
+            guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
+            if existing.map({ !semanticallyEquivalent($0, device) }) ?? true {
+                await publish(HomeEvent(kind: .deviceStateChanged, integrationID: integrationID, deviceID: device.id, summary: "State changed: \(device.name)"))
+            }
         case .homeEvent(let event):
-            try? await persistence.appendEvent(event)
-            await eventBus.publish(event)
+            await publish(event)
         }
     }
 
-    private func handleAdapterHealth(_ health: AdapterHealth, integrationID: IntegrationID) async {
+    private func handleAdapterHealth(_ health: AdapterHealth, integrationID: IntegrationID, generation: UInt64) async {
+        guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
+        let previousHealth = healthCache[integrationID]
+        let healthChanged = previousHealth.map { !semanticallyEquivalent($0, health) } ?? true
         healthCache[integrationID] = health
-        await eventBus.publish(HomeEvent(kind: .adapterHealthChanged, integrationID: integrationID, summary: "Adapter \(integrationID.rawValue) is \(health.state.rawValue)", payload: [
+        if var integration = integrationCache[integrationID] {
+            integration.health = health
+            integration.updatedAt = Date()
+            integrationCache[integrationID] = integration
+            if healthChanged {
+                try? await persistence.saveIntegration(integration)
+            }
+        }
+        guard healthChanged, adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
+        await publish(HomeEvent(kind: .adapterHealthChanged, integrationID: integrationID, summary: "Adapter \(integrationID.rawValue) is \(health.state.rawValue)", payload: [
             "state": .string(health.state.rawValue),
             "message": health.message.map(StateValue.string) ?? .null
         ]))
+    }
+
+    private func semanticallyEquivalent(_ lhs: AdapterHealth, _ rhs: AdapterHealth) -> Bool {
+        lhs.state == rhs.state
+            && lhs.message == rhs.message
+            && (lhs.retryAt != nil) == (rhs.retryAt != nil)
+            && Set(lhs.affectedCapabilities) == Set(rhs.affectedCapabilities)
     }
 
     public func homes() -> [Home] {
@@ -146,6 +298,91 @@ public actor HomeController {
         healthCache
     }
 
+    public func integrations() -> [IntegrationInstance] {
+        integrationCache.values.sorted { $0.displayName < $1.displayName }
+    }
+
+    public func integration(id: IntegrationID) -> IntegrationInstance? {
+        integrationCache[id]
+    }
+
+    public func adapter(id: IntegrationID) -> (any IntegrationAdapter)? {
+        adapters[id]
+    }
+
+    public func loadingState() -> LoadingState {
+        currentLoadingState
+    }
+
+    @discardableResult
+    public func configureIntegration(_ kind: IntegrationKind, displayName: String? = nil, config: [String: String] = [:]) async throws -> any IntegrationAdapter {
+        let instance = IntegrationAdapterFactory.makeInstance(kind: kind, displayName: displayName, config: config)
+        let adapter = try IntegrationAdapterFactory.makeAdapter(for: instance, credentialStore: credentialStore)
+        let replacing = adapters[instance.id] != nil || integrationCache[instance.id] != nil
+        if adapters[instance.id] != nil {
+            await unregisterAdapter(instance.id)
+        }
+        integrationCache[instance.id] = instance
+        try await persistence.saveIntegration(instance)
+        await registerAdapter(adapter)
+        await publish(HomeEvent(kind: replacing ? .integrationUpdated : .integrationAdded, integrationID: instance.id, summary: replacing ? "Integration reconfigured: \(instance.displayName)" : "Integration added: \(instance.displayName)"))
+        return adapter
+    }
+
+    public func signOutIntegration(id: IntegrationID) async throws {
+        guard var integration = integrationCache[id] else {
+            throw HomeCoreError.notConfigured("Unknown integration \(id.rawValue)")
+        }
+        guard let adapter = adapters[id] else {
+            throw HomeCoreError.notConfigured("No adapter registered for \(id.rawValue)")
+        }
+        guard let signingOutAdapter = adapter as? any SigningOutAdapter else {
+            throw HomeCoreError.unsupported("Integration \(id.rawValue) does not support sign-out")
+        }
+        var signOutError: Error?
+        do {
+            try await signingOutAdapter.signOut()
+        } catch {
+            signOutError = error
+        }
+        integration.health = .notConfigured
+        integration.updatedAt = Date()
+        integrationCache[id] = integration
+        try await persistence.saveIntegration(integration)
+        await publish(HomeEvent(kind: .integrationUpdated, integrationID: id, summary: "Integration signed out: \(integration.displayName)"))
+        if let signOutError { throw signOutError }
+    }
+
+    public func removeIntegration(id: IntegrationID, signOutFirst: Bool = true) async throws {
+        guard let integration = integrationCache[id] else {
+            throw HomeCoreError.notConfigured("Unknown integration \(id.rawValue)")
+        }
+        removingIntegrationIDs.insert(id)
+        defer { removingIntegrationIDs.remove(id) }
+        if signOutFirst, let signingOutAdapter = adapters[id] as? any SigningOutAdapter {
+            do {
+                try await signingOutAdapter.signOut()
+            } catch {
+                await publish(HomeEvent(kind: .diagnostic, integrationID: id, summary: "Remote sign-out failed; local integration removal continued", payload: ["error": .string(SensitiveTextSanitizer.sanitize(String(describing: error)))]))
+            }
+        }
+        let removedDevices = deviceCache.values.filter { $0.integrationID == id }
+        try await persistence.deleteIntegrationAndDevices(id: id)
+        await unregisterAdapter(id)
+        integrationCache.removeValue(forKey: id)
+        healthCache.removeValue(forKey: id)
+
+        for device in removedDevices {
+            deviceCache.removeValue(forKey: device.id)
+            await publish(HomeEvent(kind: .deviceRemoved, integrationID: id, deviceID: device.id, summary: "Device removed with integration: \(device.name)"))
+        }
+        await publish(HomeEvent(kind: .integrationRemoved, integrationID: id, summary: "Integration removed: \(integration.displayName)"))
+    }
+
+    public func makeAIAssistantService(provider: any AICommandProvider, confirmationLifetime: TimeInterval = 300) -> AIAssistantService {
+        AIAssistantService(controller: self, persistence: persistence, provider: provider, confirmationLifetime: confirmationLifetime)
+    }
+
     public func eventStream() async -> AsyncStream<HomeEvent> {
         await eventBus.stream()
     }
@@ -159,48 +396,125 @@ public actor HomeController {
             throw HomeCoreError.notConfigured("No adapter registered for \(device.integrationID.rawValue)")
         }
 
+        await setExecuting(deviceID, true)
+        await publish(HomeEvent(kind: .commandAccepted, integrationID: device.integrationID, deviceID: deviceID, summary: "Command accepted"))
         do {
             let result = try await adapter.execute(command, on: deviceID)
+            await setExecuting(deviceID, false)
             try? await persistence.saveCommandResult(result)
-            await eventBus.publish(HomeEvent(kind: result.status == .rejected ? .commandFailed : .commandCompleted, integrationID: device.integrationID, deviceID: deviceID, summary: result.message ?? "Command \(result.status.rawValue)"))
+            await publish(HomeEvent(kind: result.status == .rejected ? .commandFailed : .commandCompleted, integrationID: device.integrationID, deviceID: deviceID, summary: result.message ?? "Command \(result.status.rawValue)"))
             return result
         } catch {
-            await eventBus.publish(HomeEvent(kind: .commandFailed, integrationID: device.integrationID, deviceID: deviceID, summary: "Command failed", payload: ["error": .string(String(describing: error))]))
+            await setExecuting(deviceID, false)
+            await publish(HomeEvent(kind: .commandFailed, integrationID: device.integrationID, deviceID: deviceID, summary: "Command failed", payload: ["error": .string(SensitiveTextSanitizer.sanitize(String(describing: error)))]))
             throw error
         }
     }
 
     public func refreshAll() async {
-        for adapter in adapters.values {
-            do {
-                try await adapter.refreshAll()
-            } catch {
-                await eventBus.publish(HomeEvent(kind: .diagnostic, integrationID: adapter.integrationID, summary: "Refresh failed", payload: ["error": .string(String(describing: error))]))
+        await refreshAdapters(sortedAdapters())
+    }
+
+    private func sortedAdapters() -> [any IntegrationAdapter] {
+        adapters.values.sorted { $0.integrationID.rawValue < $1.integrationID.rawValue }
+    }
+
+    private func refreshAdapters(_ currentAdapters: [any IntegrationAdapter]) async {
+        await withTaskGroup(of: Void.self) { group in
+            for adapter in currentAdapters {
+                group.addTask { [self] in
+                    await refreshAdapterForRefreshAll(adapter)
+                }
             }
         }
+    }
+
+    private func refreshAdapterForRefreshAll(_ adapter: any IntegrationAdapter) async {
+        await setRefreshing(adapter.integrationID, true)
+        do {
+            try await adapter.refreshAll()
+        } catch {
+            await publish(HomeEvent(kind: .diagnostic, integrationID: adapter.integrationID, summary: "Refresh failed", payload: ["error": .string(SensitiveTextSanitizer.sanitize(String(describing: error)))]))
+        }
+        await setRefreshing(adapter.integrationID, false)
     }
 
     public func refreshIntegration(id: IntegrationID) async throws {
         guard let adapter = adapters[id] else {
             throw HomeCoreError.notConfigured("No adapter registered for \(id.rawValue)")
         }
-        try await adapter.refreshAll()
+        await setRefreshing(id, true)
+        do {
+            try await adapter.refreshAll()
+            await setRefreshing(id, false)
+        } catch {
+            await setRefreshing(id, false)
+            throw error
+        }
     }
 
     public func applicationDidEnterForeground() async {
+        isInForeground = true
         for id in deviceCache.keys {
             deviceCache[id]?.state.isStale = true
         }
-        for adapter in adapters.values {
-            try? await adapter.start()
+        var adaptersNeedingRefresh: [any IntegrationAdapter] = []
+        for adapter in sortedAdapters() {
+            let wasStarted = await adapter.isStarted
+            do {
+                try await adapter.start()
+                if wasStarted {
+                    adaptersNeedingRefresh.append(adapter)
+                }
+            } catch {
+                let health = await adapter.healthSnapshot
+                if health.state == .offline {
+                    scheduleAdapterStartRetry(for: adapter.integrationID, health: health)
+                }
+            }
         }
-        await refreshAll()
+        await refreshAdapters(adaptersNeedingRefresh)
     }
 
     public func applicationDidEnterBackground() async {
+        isInForeground = false
+        cancelAdapterStartRetries()
         for adapter in adapters.values {
             await adapter.stop()
         }
+    }
+
+    private func scheduleAdapterStartRetry(for integrationID: IntegrationID, health: AdapterHealth) {
+        guard isInForeground, adapterStartRetryTasks[integrationID] == nil else { return }
+        let retryInterval = health.retryAt.map { max(0.1, $0.timeIntervalSinceNow) } ?? adapterStartRetryInterval
+        adapterStartRetryTasks[integrationID] = Task { [weak self] in
+            guard let self else { return }
+            if retryInterval > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(retryInterval * 1_000_000_000))
+            }
+            guard !Task.isCancelled else { return }
+            await self.retryAdapterStart(integrationID)
+        }
+    }
+
+    private func retryAdapterStart(_ integrationID: IntegrationID) async {
+        adapterStartRetryTasks.removeValue(forKey: integrationID)
+        guard isInForeground, let adapter = adapters[integrationID], !(await adapter.isStarted) else { return }
+        do {
+            try await adapter.start()
+        } catch {
+            let health = await adapter.healthSnapshot
+            if health.state == .offline {
+                scheduleAdapterStartRetry(for: integrationID, health: health)
+            }
+        }
+    }
+
+    private func cancelAdapterStartRetries() {
+        for task in adapterStartRetryTasks.values {
+            task.cancel()
+        }
+        adapterStartRetryTasks.removeAll()
     }
 
     public func recentEvents(limit: Int = 100) async -> [HomeEvent] {
@@ -211,21 +525,60 @@ public actor HomeController {
     }
 
     public func createRoom(name: String, sortOrder: Int = 0) async throws -> Room {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw HomeCoreError.commandRejected("Room name cannot be empty")
+        }
         guard let home = homes().first else {
             throw HomeCoreError.persistence("No home exists")
         }
-        let room = Room(homeID: home.id, name: name, sortOrder: sortOrder)
+        let room = Room(homeID: home.id, name: trimmedName, sortOrder: sortOrder)
         try await persistence.saveRoom(room)
         roomCache[room.id] = room
+        await publish(HomeEvent(kind: .roomAdded, summary: "Room added: \(room.name)"))
         return room
     }
 
+    public func renameRoom(id: RoomID, to name: String) async throws -> Room {
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            throw HomeCoreError.commandRejected("Room name cannot be empty")
+        }
+        guard var room = roomCache[id] else {
+            throw HomeCoreError.persistence("Unknown room \(id.rawValue)")
+        }
+        room.name = trimmedName
+        try await persistence.saveRoom(room)
+        roomCache[id] = room
+        await publish(HomeEvent(kind: .roomUpdated, summary: "Room renamed: \(room.name)"))
+        return room
+    }
+
+    public func deleteRoom(id: RoomID) async throws {
+        guard let room = roomCache[id] else {
+            throw HomeCoreError.persistence("Unknown room \(id.rawValue)")
+        }
+        let affectedDevices = deviceCache.values.filter { $0.roomID == id }
+        try await persistence.deleteRoomAndUnassignDevices(id: id)
+        roomCache.removeValue(forKey: id)
+        for var device in affectedDevices {
+            device.roomID = nil
+            deviceCache[device.id] = device
+            await publish(HomeEvent(kind: .deviceUpdated, integrationID: device.integrationID, deviceID: device.id, summary: "Device unassigned from deleted room: \(device.name)"))
+        }
+        await publish(HomeEvent(kind: .roomRemoved, summary: "Room removed: \(room.name)"))
+    }
+
     public func assignDevice(_ deviceID: DeviceID, to roomID: RoomID?) async throws {
+        if let roomID, roomCache[roomID] == nil {
+            throw HomeCoreError.persistence("Unknown room \(roomID.rawValue)")
+        }
         guard var device = deviceCache[deviceID] else {
             throw HomeCoreError.deviceUnavailable("Unknown device \(deviceID.rawValue)")
         }
         device.roomID = roomID
         deviceCache[deviceID] = device
         try await persistence.saveDevice(device)
+        await publish(HomeEvent(kind: .deviceUpdated, integrationID: device.integrationID, deviceID: deviceID, summary: "Device room assignment updated: \(device.name)"))
     }
 }

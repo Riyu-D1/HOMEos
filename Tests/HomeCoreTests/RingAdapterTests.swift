@@ -136,6 +136,268 @@ struct RingAdapterTests {
         #expect(devicesRequest.headers["hardware_id"] == "fixture-hardware")
     }
 
+
+    @Test func startupRateLimitPreservesRetryAfterInOfflineHealth() async throws {
+        let cloud = RingFixtureCloud()
+        await cloud.setRateLimitAllRequests(true)
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+
+        do {
+            try await adapter.start()
+            Issue.record("Ring start unexpectedly succeeded while rate limited")
+        } catch {}
+        let health = await adapter.healthSnapshot
+        #expect(health.state == .offline)
+        let remainingRetryDelay = try #require(health.retryAt?.timeIntervalSinceNow)
+        #expect(remainingRetryDelay > 60)
+        #expect(remainingRetryDelay <= 120)
+    }
+
+    @Test func pollingPublishesOfflineRetryAndRecoveredNativeHealth() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        let healthStream = adapter.healthStream()
+        try await adapter.start()
+        let initial = await nextHealth(from: healthStream, state: .degraded)
+        #expect(initial?.message?.contains("realtime push and live view are unavailable") == true)
+
+        await cloud.setFailAllRequests(true)
+        let retryDelay = await adapter.pollTick()
+        #expect(retryDelay == 30)
+        let offline = await nextHealth(from: healthStream, state: .offline)
+        #expect(offline?.retryAt != nil)
+
+        await cloud.setFailAllRequests(false)
+        let recoveredDelay = await adapter.pollTick()
+        #expect(recoveredDelay == 3600)
+        let recovered = await nextHealth(from: healthStream, state: .degraded)
+        #expect(recovered?.message?.contains("realtime push and live view are unavailable") == true)
+        await adapter.stop()
+    }
+
+
+    @Test func authenticationFailureSuspendsRingPolling() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        try await adapter.start()
+        #expect(await adapter.isPollingActive)
+
+        await cloud.setUnauthorizedAllRequests(true)
+        _ = await adapter.pollTick()
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        #expect(await adapter.isPollingActive == false)
+        await adapter.stop()
+    }
+
+    @Test func cancelledReplacementVerificationDoesNotSuspendWorkingRingPolling() async throws {
+        let cloud = RingFixtureCloud(require2FA: true)
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        try await adapter.start()
+        #expect(await adapter.isPollingActive)
+
+        let continuation = try await adapter.beginAuthentication(.usernamePassword(username: "fixture@example.invalid", password: "replacement-password"))
+        guard case .needsOneTimeCode = continuation else {
+            Issue.record("Expected Ring verification continuation, got \(continuation)")
+            return
+        }
+        await adapter.cancelAuthentication()
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        #expect(await adapter.isPollingActive)
+        await adapter.stop()
+    }
+
+    @Test func startupAuthenticationFailureDoesNotStartRingPolling() async throws {
+        let cloud = RingFixtureCloud()
+        await cloud.setUnauthorizedEventHistory(true)
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+
+        try await adapter.start()
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        #expect(await adapter.isPollingActive == false)
+        await adapter.stop()
+    }
+
+    @Test func pollingReportsEventHistoryFailureSeparatelyFromDeviceRefreshFailure() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        let healthStream = adapter.healthStream()
+        try await adapter.start()
+        _ = await nextHealth(from: healthStream, state: .degraded)
+
+        await cloud.setFailEventHistory(true)
+        let retryDelay = await adapter.pollTick()
+        #expect(retryDelay == 30)
+        let historyFailure = await nextHealth(from: healthStream, state: .degraded)
+        #expect(historyFailure?.message?.contains("Ring event history is unavailable") == true)
+        #expect(historyFailure?.retryAt != nil)
+        #expect(historyFailure?.affectedCapabilities == [.motionEvents, .dingEvents])
+
+        await cloud.setFailEventHistory(false)
+        _ = await adapter.pollTick()
+        let recovered = await nextHealth(from: healthStream, state: .degraded)
+        #expect(recovered?.message?.contains("polled history are available") == true)
+        await adapter.stop()
+    }
+
+
+    @Test func pollingHonoursRingHistoryRateLimitRetryAfter() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        let healthStream = adapter.healthStream()
+        try await adapter.start()
+        _ = await nextHealth(from: healthStream, state: .degraded)
+
+        await cloud.setRateLimitEventHistory(true)
+        let retryDelay = await adapter.pollTick()
+        #expect(retryDelay == 90)
+        let rateLimited = await nextHealth(from: healthStream, state: .degraded)
+        #expect(rateLimited?.retryAt != nil)
+        #expect(rateLimited?.message?.contains("Ring event history is unavailable") == true)
+        await adapter.stop()
+    }
+
+
+    @Test func pollingUsesLatestRateLimitAcrossMixedHistoryFailures() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        try await adapter.start()
+        await cloud.setFailDoorbellHistory(true)
+        await cloud.setRateLimitGardenHistory(true)
+
+        let retryDelay = await adapter.pollTick()
+
+        #expect(retryDelay == 90)
+        await adapter.stop()
+    }
+
+    @Test func startupHistoryRateLimitDelaysFirstPollingRetry() async throws {
+        let cloud = RingFixtureCloud()
+        await cloud.setRateLimitEventHistory(true)
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store, pollInterval: 0.2)
+
+        try await adapter.start()
+        let initialCount = await cloud.historyRequestCountValue
+        #expect(initialCount == 2)
+        try await Task.sleep(nanoseconds: 450_000_000)
+
+        #expect(await cloud.historyRequestCountValue == initialCount)
+        await adapter.stop()
+    }
+
+    @Test func manualRateLimitedRefreshReplacesPollingSchedule() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store, pollInterval: 0.2)
+        try await adapter.start()
+        await cloud.setRateLimitEventHistory(true)
+
+        try await adapter.refreshAll()
+        let countAfterManualRefresh = await cloud.historyRequestCountValue
+        try await Task.sleep(nanoseconds: 450_000_000)
+
+        #expect(await cloud.historyRequestCountValue == countAfterManualRefresh)
+        await adapter.stop()
+    }
+
+
+    @Test func manualRateLimitWithoutRetryAfterDoesNotShortenExistingBackoff() async throws {
+        let cloud = RingFixtureCloud()
+        await cloud.setRateLimitGardenHistory(true)
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        try await adapter.start()
+        let originalDeadline = await adapter.nextPollNotBefore
+        #expect(originalDeadline != nil)
+
+        await cloud.setRateLimitGardenOmitsRetryAfter(true)
+        try await adapter.refreshAll()
+
+        #expect(await adapter.nextPollNotBefore == originalDeadline)
+        await adapter.stop()
+    }
+
+    @Test func staleCloudStateDoesNotOverwriteRecentCommandDuringSuppressionWindow() async throws {
+        final class MutableDate: @unchecked Sendable {
+            var date = Date(timeIntervalSince1970: 1_000)
+        }
+        let mutableDate = MutableDate()
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(
+            http: http,
+            store: store,
+            commandRefreshDelay: 5,
+            dateProvider: { mutableDate.date }
+        )
+        _ = try await adapter.discoverDevices()
+
+        let result = try await adapter.execute(.setCameraLight(true), on: DeviceID(integrationID: "ring.test", nativeID: "48291001"))
+        #expect(result.status == .completed)
+        var devices = try await adapter.discoverDevices()
+        #expect(devices.first { $0.nativeID == "48291001" }?.state[.cameraLightOn]?.boolValue == true)
+
+        mutableDate.date = mutableDate.date.addingTimeInterval(6)
+        devices = try await adapter.discoverDevices()
+        #expect(devices.first { $0.nativeID == "48291001" }?.state[.cameraLightOn]?.boolValue == false)
+    }
+
     @Test func cameraLightAndSirenCommandsUseCapabilityValidationAndVerifiedRefresh() async throws {
         let cloud = RingFixtureCloud()
         let http = ScriptedHTTPClient { request in
@@ -369,20 +631,116 @@ struct RingAdapterTests {
         #expect(deviceRequests[1].headers["authorization"] == "Bearer fixture-access-refreshed-1")
     }
 
-    private func makeAdapter(http: ScriptedHTTPClient, store: InMemoryCredentialStore) -> RingAdapter {
+
+    @Test func signOutDuringTokenRefreshDoesNotRestoreCredentials() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            if request.url.host == "oauth.ring.com",
+               let body = request.body,
+               formFields(body)["grant_type"] == "refresh_token" {
+                try await Task.sleep(nanoseconds: 150_000_000)
+            }
+            return try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        let key = CredentialKey(rawValue: "homeos.ring.ring.test.session")
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "expired-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(-10))), for: key)
+        let adapter = makeAdapter(http: http, store: store)
+
+        let refreshTask = Task {
+            try? await adapter.refreshAll()
+        }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        try await adapter.signOut()
+        await refreshTask.value
+
+        let restored = try await store.value(for: key, as: RingStoredSession.self)
+        #expect(restored == nil)
+    }
+
+
+    @Test func invalidatedQueuedRefreshDoesNotReleaseRefreshPermitTwice() async throws {
+        let cloud = RingFixtureCloud()
+        let concurrency = RefreshConcurrencyTracker()
+        let http = ScriptedHTTPClient { request in
+            if request.url.host == "oauth.ring.com",
+               let body = request.body,
+               formFields(body)["grant_type"] == "refresh_token" {
+                await concurrency.enter()
+                try await Task.sleep(nanoseconds: 80_000_000)
+                await concurrency.exit()
+            }
+            return try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        let key = CredentialKey(rawValue: "homeos.ring.ring.test.session")
+        let expiredSession = RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "expired-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(-10)))
+        try await store.setValue(expiredSession, for: key)
+        let adapter = makeAdapter(http: http, store: store)
+
+        let firstRefresh = Task { try? await adapter.refreshAll() }
+        for _ in 0..<20 {
+            if await concurrency.activeCount > 0 { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let queuedRefresh = Task { try? await adapter.refreshAll() }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        try await adapter.signOut()
+        await firstRefresh.value
+        await queuedRefresh.value
+
+        try await store.setValue(expiredSession, for: key)
+        let refreshedFirst = Task { try? await adapter.refreshAll() }
+        let refreshedSecond = Task { try? await adapter.refreshAll() }
+        await refreshedFirst.value
+        await refreshedSecond.value
+
+        #expect(await concurrency.maximumActiveCount == 1)
+    }
+
+    private func makeAdapter(
+        http: ScriptedHTTPClient,
+        store: InMemoryCredentialStore,
+        pollInterval: TimeInterval = 3600,
+        commandRefreshDelay: TimeInterval = 0,
+        dateProvider: @escaping @Sendable () -> Date = Date.init
+    ) -> RingAdapter {
         RingAdapter(
             instance: IntegrationInstance(id: "ring.test", kind: .ring, displayName: "Ring"),
             credentialStore: store,
             client: RingAPIClient(httpClient: http),
-            pollInterval: 3600,
-            commandRefreshDelay: 0,
-            sleep: { _ in }
+            pollInterval: pollInterval,
+            commandRefreshDelay: commandRefreshDelay,
+            sleep: { _ in },
+            dateProvider: dateProvider
         )
     }
 
     private func loadRingDevicesFixture() throws -> JSONValue {
         let url = try #require(Bundle.module.url(forResource: "ring-devices-synthetic", withExtension: "json", subdirectory: "Fixtures/ring"))
         return try JSONValue.decode(data: Data(contentsOf: url))
+    }
+}
+
+
+private func nextHealth(from stream: AsyncStream<AdapterHealth>, state: AdapterHealthState) async -> AdapterHealth? {
+    await withTaskGroup(of: AdapterHealth?.self) { group in
+        group.addTask {
+            var iterator = stream.makeAsyncIterator()
+            while let health = await iterator.next() {
+                if health.state == state {
+                    return health
+                }
+            }
+            return nil
+        }
+        group.addTask {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            return nil
+        }
+        let result = await group.next() ?? nil
+        group.cancelAll()
+        return result
     }
 }
 
@@ -426,6 +784,21 @@ private extension AuthenticationContinuation {
     }
 }
 
+
+actor RefreshConcurrencyTracker {
+    private(set) var activeCount = 0
+    private(set) var maximumActiveCount = 0
+
+    func enter() {
+        activeCount += 1
+        maximumActiveCount = max(maximumActiveCount, activeCount)
+    }
+
+    func exit() {
+        activeCount -= 1
+    }
+}
+
 actor RingFixtureCloud {
     let require2FA: Bool
     let refreshFails: Bool
@@ -433,6 +806,18 @@ actor RingFixtureCloud {
     private var unauthorizedDeviceFetchOnce: Bool
     private var unauthorizedSessionOnce: Bool
     private var lateMotion = false
+    private var failAllRequests = false
+    private var rateLimitAllRequests = false
+    private var unauthorizedAllRequests = false
+    private var unauthorizedEventHistory = false
+    private var failEventHistory = false
+    private var rateLimitEventHistory = false
+    private var failDoorbellHistory = false
+    private var rateLimitGardenHistory = false
+    private var rateLimitGardenOmitsRetryAfter = false
+    private var historyRequestCount = 0
+
+    var historyRequestCountValue: Int { historyRequestCount }
 
     var refreshCountValue: Int { refreshCount }
 
@@ -447,7 +832,71 @@ actor RingFixtureCloud {
         lateMotion = true
     }
 
+    func setFailAllRequests(_ value: Bool) {
+        failAllRequests = value
+    }
+
+    func setRateLimitAllRequests(_ value: Bool) {
+        rateLimitAllRequests = value
+    }
+
+    func setUnauthorizedAllRequests(_ value: Bool) {
+        unauthorizedAllRequests = value
+    }
+
+    func setUnauthorizedEventHistory(_ value: Bool) {
+        unauthorizedEventHistory = value
+    }
+
+    func setFailEventHistory(_ value: Bool) {
+        failEventHistory = value
+    }
+
+    func setRateLimitEventHistory(_ value: Bool) {
+        rateLimitEventHistory = value
+    }
+
+    func setFailDoorbellHistory(_ value: Bool) {
+        failDoorbellHistory = value
+    }
+
+    func setRateLimitGardenHistory(_ value: Bool) {
+        rateLimitGardenHistory = value
+    }
+
+    func setRateLimitGardenOmitsRetryAfter(_ value: Bool) {
+        rateLimitGardenOmitsRetryAfter = value
+    }
+
     func handle(_ request: HTTPRequest) throws -> HTTPResponse {
+        if rateLimitAllRequests {
+            return HTTPResponse(statusCode: 429, headers: ["Retry-After": "120"], body: Data())
+        }
+        if unauthorizedAllRequests, request.url.host != "oauth.ring.com" {
+            return HTTPResponse(statusCode: 401, headers: [:], body: Data())
+        }
+        if failAllRequests {
+            return HTTPResponse(statusCode: 500, headers: [:], body: Data())
+        }
+        if request.url.path.hasSuffix("/history") {
+            historyRequestCount += 1
+        }
+        if unauthorizedEventHistory, request.url.path.hasSuffix("/history") {
+            return HTTPResponse(statusCode: 401, headers: [:], body: Data())
+        }
+        if failEventHistory, request.url.path.hasSuffix("/history") {
+            return HTTPResponse(statusCode: 500, headers: [:], body: Data())
+        }
+        if rateLimitEventHistory, request.url.path.hasSuffix("/history") {
+            return HTTPResponse(statusCode: 429, headers: ["Retry-After": "90"], body: Data())
+        }
+        if failDoorbellHistory, request.url.path == "/clients_api/doorbots/48291001/history" {
+            return HTTPResponse(statusCode: 500, headers: [:], body: Data())
+        }
+        if rateLimitGardenHistory, request.url.path == "/clients_api/doorbots/48291002/history" {
+            let headers = rateLimitGardenOmitsRetryAfter ? [:] : ["Retry-After": "90"]
+            return HTTPResponse(statusCode: 429, headers: headers, body: Data())
+        }
         if request.url.host == "oauth.ring.com" {
             return oauthResponse(request)
         }
@@ -500,6 +949,8 @@ actor RingFixtureCloud {
   """# : "")
 ]
 """#)
+        case "/clients_api/doorbots/48291002/history":
+            return jsonResponse(raw: "[]")
         case "/clients_api/doorbots/48291001/floodlight_light_on", "/clients_api/doorbots/48291001/floodlight_light_off", "/clients_api/doorbots/48291001/siren_on", "/clients_api/doorbots/48291001/siren_off":
             return HTTPResponse(statusCode: 204, headers: [:], body: Data())
         case "/snapshots/next/48291001":

@@ -1,10 +1,18 @@
 import Foundation
 
-public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
+public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, SigningOutAdapter {
     public typealias Sleep = @Sendable (TimeInterval) async -> Void
+
+    private struct CommandStateOverride {
+        var value: StateValue
+        var suppressUntil: Date
+    }
 
     public let integrationID: IntegrationID
     public let kind: IntegrationKind = .ring
+    public var isStarted: Bool { started }
+    public var healthSnapshot: AdapterHealth { healthBroadcaster.health() }
+    var isPollingActive: Bool { pollingTask != nil }
 
     private let instance: IntegrationInstance
     private let credentialStore: any CredentialStore
@@ -12,6 +20,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     private let pollInterval: TimeInterval
     private let commandRefreshDelay: TimeInterval
     private let sleep: Sleep
+    private let dateProvider: @Sendable () -> Date
     private let eventBroadcaster = AdapterEventBroadcaster()
     private let healthBroadcaster = AdapterHealthBroadcaster(initial: .notConfigured)
     private let refreshSemaphore = AsyncSemaphore(value: 1)
@@ -24,10 +33,13 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     private var pollingTask: Task<Void, Never>?
     private var sessionCreated = false
     private var sessionCreatedAt: Date?
+    private var credentialEpoch = 0
     private var started = false
+    var nextPollNotBefore: Date?
     private var seenEventIDs: [DeviceID: Set<String>] = [:]
     private var seenEventOrder: [DeviceID: [String]] = [:]
     private var establishedEventDeviceIDs: Set<DeviceID> = []
+    private var commandStateOverrides: [DeviceID: [StateKey: CommandStateOverride]] = [:]
 
     public init(
         instance: IntegrationInstance,
@@ -52,7 +64,8 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         client: RingAPIClient,
         pollInterval: TimeInterval,
         commandRefreshDelay: TimeInterval,
-        sleep: @escaping Sleep
+        sleep: @escaping Sleep,
+        dateProvider: @escaping @Sendable () -> Date = Date.init
     ) {
         self.instance = instance
         self.integrationID = instance.id
@@ -61,6 +74,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         self.pollInterval = pollInterval
         self.commandRefreshDelay = commandRefreshDelay
         self.sleep = sleep
+        self.dateProvider = dateProvider
     }
 
     public nonisolated func eventStream() -> AsyncStream<AdapterEvent> {
@@ -83,13 +97,14 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         publishHealth(AdapterHealth(state: .authenticating, message: "Connecting to Ring"))
         do {
             _ = try await discoverDevices()
-            await refreshEventHistory()
-            publishNativeDegradedHealth()
-            startPollingIfNeeded()
+            _ = publishEventHistoryOutcomeHealth(await refreshEventHistory())
+            if healthBroadcaster.health().state != .needsAuthentication {
+                startPollingIfNeeded()
+            }
         } catch {
             started = false
             let state: AdapterHealthState = isAuthenticationFailure(error) ? .needsAuthentication : .offline
-            publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? Date().addingTimeInterval(30) : nil))
+            publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? Date().addingTimeInterval(retryDelay(for: [error])) : nil))
             throw error
         }
     }
@@ -105,8 +120,16 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     }
 
     public func refreshAll() async throws {
+        _ = publishEventHistoryOutcomeHealth(try await refreshAllWithEventOutcome())
+        if started, healthBroadcaster.health().state != .needsAuthentication {
+            startPollingIfNeeded()
+        }
+    }
+
+    @discardableResult
+    func refreshAllWithEventOutcome() async throws -> (eligibleCount: Int, failures: [Error]) {
         _ = try await fetchRingDevices()
-        await refreshEventHistory()
+        return await refreshEventHistory()
     }
 
     public func refresh(deviceID: DeviceID) async throws {
@@ -136,10 +159,21 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         }
 
         var updated = device
+        var override: (key: StateKey, value: StateValue)?
         switch command {
-        case .setCameraLight(let on): updated.state[.cameraLightOn] = .bool(on)
-        case .setSiren(let on): updated.state[.sirenActive] = .bool(on)
+        case .setCameraLight(let on):
+            updated.state[.cameraLightOn] = .bool(on)
+            override = (.cameraLightOn, .bool(on))
+        case .setSiren(let on):
+            updated.state[.sirenActive] = .bool(on)
+            override = (.sirenActive, .bool(on))
         default: break
+        }
+        if let override, commandRefreshDelay > 0 {
+            commandStateOverrides[deviceID, default: [:]][override.key] = CommandStateOverride(
+                value: override.value,
+                suppressUntil: dateProvider().addingTimeInterval(commandRefreshDelay)
+            )
         }
         contexts[deviceID] = updated
         eventBroadcaster.publish(.deviceStateChanged(updated))
@@ -161,12 +195,14 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     public func beginAuthentication(_ input: AuthenticationInput) async throws -> AuthenticationContinuation {
         switch input {
         case .usernamePassword(let username, let password):
+            credentialEpoch += 1
             let hardwareID = storedSession?.hardwareID ?? UUID().uuidString.lowercased()
             pendingUsername = username
             pendingPassword = password
             pendingHardwareID = hardwareID
             return try await passwordLogin(username: username, password: password, hardwareID: hardwareID, oneTimeCode: nil)
         case .refreshToken(let token):
+            credentialEpoch += 1
             return try await refreshTokenLogin(token)
         default:
             return .needsPassword(prompt: "Enter the Ring account username and password")
@@ -188,6 +224,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     }
 
     public func cancelAuthentication() async {
+        credentialEpoch += 1
         pendingUsername = nil
         pendingPassword = nil
         pendingHardwareID = nil
@@ -195,11 +232,13 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     }
 
     public func signOut() async throws {
+        credentialEpoch += 1
         pollingTask?.cancel()
         pollingTask = nil
         started = false
         storedSession = nil
         contexts = [:]
+        commandStateOverrides = [:]
         sessionCreated = false
         sessionCreatedAt = nil
         let empty: RingStoredSession? = nil
@@ -239,13 +278,14 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     }
 
     private func passwordLogin(username: String, password: String, hardwareID: String, oneTimeCode: String?) async throws -> AuthenticationContinuation {
+        let epoch = credentialEpoch
         publishHealth(AdapterHealth(state: .authenticating, message: "Authenticating with Ring"))
         do {
             let result = try await client.passwordLogin(username: username, password: password, hardwareID: hardwareID, oneTimeCode: oneTimeCode)
             switch result {
             case .authenticated(let tokens):
                 let session = RingStoredSession(hardwareID: hardwareID, tokens: tokens, username: username)
-                try await persist(session: session)
+                try await persist(session: session, expectedEpoch: epoch)
                 pendingUsername = nil
                 pendingPassword = nil
                 pendingHardwareID = nil
@@ -275,12 +315,13 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     }
 
     private func refreshTokenLogin(_ token: String) async throws -> AuthenticationContinuation {
+        let epoch = credentialEpoch
         let parsed = parseRefreshToken(token)
         publishHealth(AdapterHealth(state: .authenticating, message: "Refreshing Ring token"))
         do {
             let tokens = try await client.refresh(refreshToken: parsed.refreshToken, hardwareID: parsed.hardwareID)
             let session = RingStoredSession(hardwareID: parsed.hardwareID, tokens: tokens, username: storedSession?.username)
-            try await persist(session: session)
+            try await persist(session: session, expectedEpoch: epoch)
             sessionCreated = false
             sessionCreatedAt = nil
             publishNativeDegradedHealth()
@@ -312,9 +353,20 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         let mapped = RingDeviceMapper.devices(from: response, integrationID: integrationID)
         var devices: [Device] = []
         var newContexts: [DeviceID: Device] = [:]
+        let now = dateProvider()
         for item in mapped {
             var device = item
             device.roomID = contexts[device.id]?.roomID
+            if var overrides = commandStateOverrides[device.id] {
+                for (key, override) in overrides {
+                    if override.suppressUntil > now {
+                        device.state[key] = override.value
+                    } else {
+                        overrides.removeValue(forKey: key)
+                    }
+                }
+                commandStateOverrides[device.id] = overrides.isEmpty ? nil : overrides
+            }
             if let previous = contexts[device.id], semanticallyEquivalent(device, previous) {
                 device.state.updatedAt = previous.state.updatedAt
             }
@@ -326,16 +378,20 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         return devices.sorted { $0.id.rawValue < $1.id.rawValue }
     }
 
-    private func refreshEventHistory() async {
+    private func refreshEventHistory() async -> (eligibleCount: Int, failures: [Error]) {
+        var outcome = (eligibleCount: 0, failures: [Error]())
         for device in contexts.values.sorted(by: { $0.id.rawValue < $1.id.rawValue }) {
             guard device.supports(.motionEvents) || device.supports(.dingEvents) else { continue }
+            outcome.eligibleCount += 1
             do {
                 let events = try await eventHistory(deviceID: device.id, limit: 10)
                 publishNewEvents(events, for: device)
             } catch {
+                outcome.failures.append(error)
                 await publishDiagnostic("Ring event history refresh failed for \(device.name)", error: error)
             }
         }
+        return outcome
     }
 
     private func publishNewEvents(_ events: [RingEventRecord], for device: Device) {
@@ -403,6 +459,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
             storedSession = try await loadSession()
         }
         guard let session = storedSession else {
+            suspendPollingForReauthentication()
             publishHealth(AdapterHealth(state: .needsAuthentication, message: "Ring username/password or refresh token is required"))
             throw HomeCoreError.notConfigured("Ring credentials are missing")
         }
@@ -411,11 +468,15 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     }
 
     private func refreshStoredSession(force: Bool = false, supersedingUnauthorizedAccessToken: String? = nil) async throws -> RingStoredSession {
+        let epoch = credentialEpoch
         guard let session = storedSession else { throw RingError.missingSession }
         if !force && !session.tokens.refreshDue(at: Date()) { return session }
 
         await refreshSemaphore.wait()
         do {
+            guard credentialEpoch == epoch else {
+                throw RingError.reauthenticationRequired
+            }
             var current = storedSession ?? session
             if let supersededAccessToken = supersedingUnauthorizedAccessToken,
                current.tokens.accessToken != supersededAccessToken,
@@ -430,10 +491,11 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
             do {
                 let tokens = try await client.refresh(refreshToken: current.tokens.refreshToken, hardwareID: current.hardwareID)
                 current.tokens = tokens
-                try await persist(session: current)
+                try await persist(session: current, expectedEpoch: epoch)
                 sessionCreated = false
                 sessionCreatedAt = nil
             } catch RingError.reauthenticationRequired {
+                suspendPollingForReauthentication()
                 publishHealth(AdapterHealth(state: .needsAuthentication, message: RingError.reauthenticationRequired.description))
                 throw RingError.reauthenticationRequired
             }
@@ -445,7 +507,8 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         }
     }
 
-    private func persist(session: RingStoredSession) async throws {
+    private func persist(session: RingStoredSession, expectedEpoch: Int) async throws {
+        guard credentialEpoch == expectedEpoch else { throw RingError.reauthenticationRequired }
         storedSession = session
         try await credentialStore.setValue(session, for: credentialKey())
     }
@@ -460,13 +523,75 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
 
     private func startPollingIfNeeded() {
         pollingTask?.cancel()
+        let interval = pollInterval
+        let initialDelay = nextPollNotBefore.map { max(0.1, $0.timeIntervalSinceNow) } ?? interval
         pollingTask = Task { [weak self] in
+            var delay = initialDelay
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: UInt64(self?.pollInterval ?? 60) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard let self, !Task.isCancelled else { return }
-                try? await self.refreshAll()
+                delay = await self.pollTick()
             }
         }
+    }
+
+    func pollTick() async -> TimeInterval {
+        guard started else { return pollInterval }
+        do {
+            let outcome = try await refreshAllWithEventOutcome()
+            return publishEventHistoryOutcomeHealth(outcome) ?? pollInterval
+        } catch {
+            let retryDelay = scheduleNextPollRetry(after: retryDelay(for: [error]))
+            let state: AdapterHealthState = isAuthenticationFailure(error) ? .needsAuthentication : .offline
+            if state == .needsAuthentication {
+                suspendPollingForReauthentication()
+            }
+            publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? nextPollNotBefore : nil))
+            return retryDelay
+        }
+    }
+
+    private func publishEventHistoryOutcomeHealth(_ outcome: (eligibleCount: Int, failures: [Error])) -> TimeInterval? {
+        if outcome.failures.isEmpty {
+            nextPollNotBefore = nil
+            publishNativeDegradedHealth()
+            return nil
+        }
+        return publishEventHistoryFailureHealth(outcome)
+    }
+
+    private func publishEventHistoryFailureHealth(_ outcome: (eligibleCount: Int, failures: [Error])) -> TimeInterval {
+        let retryDelay = scheduleNextPollRetry(after: retryDelay(for: outcome.failures))
+        let authenticationFailure = outcome.failures.contains(where: isAuthenticationFailure)
+        let state: AdapterHealthState = authenticationFailure ? .needsAuthentication : .degraded
+        if authenticationFailure {
+            suspendPollingForReauthentication()
+        }
+        let scope = outcome.failures.count == outcome.eligibleCount ? "Ring event history is unavailable" : "Some Ring event history failed"
+        publishHealth(AdapterHealth(
+            state: state,
+            message: "\(scope); device state remains available, but realtime push and live view are unavailable in the native baseline",
+            retryAt: state == .degraded ? nextPollNotBefore : nil,
+            affectedCapabilities: [.motionEvents, .dingEvents]
+        ))
+        return retryDelay
+    }
+
+    private func scheduleNextPollRetry(after delay: TimeInterval) -> TimeInterval {
+        let now = Date()
+        let proposed = now.addingTimeInterval(delay)
+        let deadline = max(proposed, nextPollNotBefore ?? proposed)
+        nextPollNotBefore = deadline
+        return max(0.1, deadline.timeIntervalSince(now))
+    }
+
+    private func retryDelay(for errors: [Error]) -> TimeInterval {
+        errors.map { error in
+            if case RingError.rateLimited(let retryAfterSeconds) = error, let retryAfterSeconds {
+                return max(1, TimeInterval(retryAfterSeconds))
+            }
+            return 30.0
+        }.max() ?? 30
     }
 
     private func publishNativeDegradedHealth() {
@@ -475,6 +600,11 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
             message: "Ring devices and polled history are available; realtime push and live view are unavailable in the native baseline",
             affectedCapabilities: [.camera, .motionEvents, .dingEvents]
         ))
+    }
+
+    private func suspendPollingForReauthentication() {
+        pollingTask?.cancel()
+        pollingTask = nil
     }
 
     private func publishHealth(_ health: AdapterHealth) {
@@ -502,7 +632,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         for secret in [storedSession?.tokens.accessToken, storedSession?.tokens.refreshToken, pendingPassword].compactMap({ $0 }) where !secret.isEmpty {
             message = message.replacingOccurrences(of: secret, with: "<redacted>")
         }
-        return message
+        return SensitiveTextSanitizer.sanitize(message)
     }
 
     private func semanticallyEquivalent(_ lhs: Device, _ rhs: Device) -> Bool {

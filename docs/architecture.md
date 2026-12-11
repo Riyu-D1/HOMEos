@@ -15,13 +15,13 @@ This document is the implementation contract for the backend/core. It deliberate
 
 1. iOS/iPadOS 15.0 deployment target; no Observation framework, no modern-only SwiftUI APIs inside HomeCore.
 2. Native Swift only in the app core. No web views or browser-based logic.
-3. The iPad cannot be assumed to run in the background. Event persistence, foreground resume refresh and an optional always-on LAN bridge are first-class.
-4. Tapo and Hive must work with the bridge switched off. Ring degrades without the bridge.
+3. The iPad cannot be assumed to run in the background. Event persistence and foreground resume refresh are first-class.
+4. There is no server or bridge of any kind. Tapo, Hive and Ring must connect directly from Swift inside the iPad app; unavailable ecosystem features are exposed honestly as unsupported/degraded.
 5. Home Assistant core is the behavioural source of truth for Tapo, Hive and Ring:
    - TP-Link: `python-kasa[speedups]==0.13.0` behind HA's `tplink` integration;
    - Hive: `pyhive-integration==1.0.10` behind HA's `hive` integration;
    - Ring: `ring-doorbell==0.11.0` behind HA's `ring` integration.
-6. HOMEos does not run or embed Home Assistant. A separate optional adapter talks to a user-run HA server only when configured.
+6. HOMEos does not run, embed or require Home Assistant. Home Assistant core and its pinned integration libraries are behavioural references only.
 7. Reverse-engineered ecosystems can change. Adapter isolation and honest health states are required.
 8. Credentials are secrets. They are never stored in SQLite, never logged and never included in AI prompts.
 
@@ -53,26 +53,21 @@ flowchart LR
 
     subgraph LAN["Home LAN"]
         TAPO["TP-Link Tapo devices\nKLAP/AES/XOR over LAN"]
-        BRIDGE["Optional HOMEos bridge\nNode/TypeScript\nLAN token auth"]
     end
 
     subgraph Internet["Internet services"]
         HIVE["Hive Beekeeper cloud\nreverse-engineered"]
         RING["Ring cloud\nreverse-engineered baseline"]
-        HAAPI["User-run Home Assistant\nREST/WebSocket"]
         LLM["AI provider\nOpenAI-compatible or Anthropic"]
     end
 
     HC <-->|direct local control| TAPO
     HC <-->|direct cloud polling/control| HIVE
-    HC <-->|native Ring auth/devices/media metadata| RING
-    HC <-->|optional events/live-view helper| BRIDGE
-    BRIDGE <-->|push/live video/media work| RING
-    HC <-->|optional user server| HAAPI
+    HC <-->|direct cloud polling/control| RING
     HC <-->|redacted capability/state tools| LLM
 ```
 
-The bridge is not a general home-automation server. It is a small Ring helper that can keep running while the iPad is suspended and can use mature Node/ffmpeg libraries for push and video.
+Every integration connection terminates in HomeCore on the iPad. There is no HOMEos service, Home Assistant server, relay, bridge or always-on helper. Features that cannot be implemented inside that boundary — currently Ring realtime push and practical Ring live view on the A8 target — are absent or degraded capabilities rather than hidden server dependencies.
 
 ---
 
@@ -88,8 +83,7 @@ Sources/
     Adapters/            # adapter protocol, registry, manager, health
     Tapo/                # local TP-Link implementation
     Hive/                # cloud Hive implementation
-    Ring/                # native Ring implementation + bridge client adapter
-    HomeAssistant/       # optional HA REST/WebSocket adapter
+    Ring/                # native Ring implementation
     Persistence/         # GRDB schema, repositories, migrations
     Credentials/         # credential model + protocols + keychain implementation
     Events/              # event bus, activity log projection
@@ -104,7 +98,6 @@ Tests/
       tapo/              # clearly labelled synthetic protocol fixtures
       hive/              # adapted MIT pyhive fixture data + attribution
       ring/              # adapted MIT ring-client-api fixture data + attribution
-bridge/                  # optional Node/TypeScript Ring helper
 scripts/                 # IPA/CI/helper scripts
 docs/
 ```
@@ -162,7 +155,7 @@ classDiagram
     Room "0..1" --> "*" Device
 ```
 
-`DeviceID` is a stable value type composed of integration ID and native device ID. It must remain stable across IP changes. For Tapo, use device ID/MAC from discovery/device info. For Hive, use product/device IDs. For Ring, use Ring's stable device API ID. Home Assistant entity IDs are namespaced by integration instance.
+`DeviceID` is a stable value type composed of integration ID and native device ID. It must remain stable across IP changes. For Tapo, use device ID/MAC from discovery/device info. For Hive, use product/device IDs. For Ring, use Ring's stable device API ID.
 
 ### 4.2 Capability model
 
@@ -267,12 +260,10 @@ flowchart TB
     HC --> REG[AdapterRegistry]
     REG --> TAPO[TapoAdapter\nactor-isolated]
     REG --> HIVE[HiveAdapter\nactor-isolated]
-    REG --> RING[RingAdapter\nnative + optional bridge]
-    REG --> HA[HomeAssistantAdapter\noptional]
+    REG --> RING[RingAdapter\nnative cloud polling/control]
     TAPO --> BUS[HomeEventBus]
     HIVE --> BUS
     RING --> BUS
-    HA --> BUS
     HC --> STORE[(Persistence)]
     HC --> CREDS[CredentialStore]
 ```
@@ -283,7 +274,8 @@ flowchart TB
 public protocol IntegrationAdapter: Sendable {
     var integrationID: IntegrationID { get }
     var kind: IntegrationKind { get }
-    var health: AdapterHealth { get }
+    var isStarted: Bool { get async }
+    var healthSnapshot: AdapterHealth { get async }
 
     func start() async throws
     func stop() async
@@ -306,7 +298,7 @@ public protocol InteractiveAuthenticatingAdapter: IntegrationAdapter {
 }
 ```
 
-`AuthenticationContinuation` is either authenticated, requires password/2FA/SMS input, requires bridge configuration, or failed with a user-actionable error. It never includes raw access tokens in public UI-facing models.
+`AuthenticationContinuation` is either authenticated, requires password/2FA/SMS input, or failed with a user-actionable error. It never includes raw access tokens in public UI-facing models.
 
 ### Adapter manager isolation
 
@@ -331,7 +323,7 @@ Polling is centralised per adapter/account. Adapters must avoid unbounded parall
 - `offline(lastError, retryAt)`
 - `unsupported(reason)`
 
-This is critical for honest UX. For example, Ring can be `degraded` with native devices working but live events/video unavailable because the bridge is off.
+This is critical for honest UX. For example, Ring can be `degraded` with native devices working while realtime push/live view remain unavailable inside the no-server/no-bridge constraint. When normal adapter operation definitively detects rejected or expired credentials, the adapter suspends its polling loop until interactive authentication succeeds, preventing expired credentials from generating continuous cloud/local request failures. User-initiated authentication prompts, cancellations or failed replacement sign-ins do not by themselves pause an existing working session.
 
 ---
 
@@ -520,30 +512,22 @@ Heating modes map exactly:
 
 Hive boost behaviour must match pyhive: positive minutes, target within min/max, restore previous mode/target on boost off. HA's quick preset is 30 minutes at current temperature rounded to nearest 0.5 °C plus 0.5 °C.
 
-Temperature-unit handling is isolated at the adapter boundary. HomeCore state and commands remain canonical Celsius; because HA/pyhive label raw heating values with the Hive account `temperatureUnit`, a Fahrenheit account is converted on read/write. The hard-coded 5–32 °C heating limits remain physical Celsius bounds. This needs real-account validation because the pinned fixture account is Celsius.
+Temperature-unit handling is isolated at the adapter boundary. HomeCore state, commands and schedule values remain canonical Celsius; because HA/pyhive label raw heating values with the Hive account `temperatureUnit`, a Fahrenheit account is converted on read/write. The hard-coded 5–32 °C heating limits remain physical Celsius bounds. This needs real-account validation because the pinned fixture account is Celsius.
 
-Explicitly out of the first Hive capability scope: `nathermostat` (present in the fixture but absent from pinned HA's supported product map), Sense smoke/CO/glass/bark detection, siren/alarm control, standalone hub diagnostics, Hive actions, Heat on Demand and schedule editing. These must be added deliberately with accurate capability types rather than pretending they are motion, power or thermostat features.
+
+### Weekly schedules
+
+Heating/TRV and hot-water schedules are implemented as adapter-specific `HiveSchedulingAdapter` helpers rather than generic capabilities. The API reads and replaces normalized whole-week `HiveWeeklySchedule` values. It preserves the constraints evidenced by the supplemental MIT-licensed `pyhive-integration 2.0.0b5` schedule implementation: exactly seven lowercase days, non-empty slot lists, unique minute offsets in `0..<1440`, heating `target` values and hot-water `ON`/`OFF` status values. Schedule JSON is nested in the Beekeeper state write rather than stringified.
+
+Writes are deliberately conservative: validate the complete week and heating temperature range, replace the whole week in one request, force a whole-home refresh and compare the stored week exactly because upstream pyhive warns Hive can echo success while ignoring schedule writes. A mismatch throws; callers must not treat the write as applied. Account-minute offsets remain local-time values annotated with the account timezone; temperature conversion stays at the Celsius/Fahrenheit wire boundary.
+
+Explicitly out of the first Hive capability scope: `nathermostat` (present in the fixture but absent from pinned HA's supported product map), Sense smoke/CO/glass/bark detection, siren/alarm control, standalone hub diagnostics, Hive actions and Heat on Demand. These must be added deliberately with accurate capability types rather than pretending they are motion, power or thermostat features.
 
 ---
 
 ## 8. Ring adapter design
 
-Ring is split honestly into a native adapter plus optional bridge capabilities.
-
-```mermaid
-flowchart TB
-    subgraph Core[HomeCore]
-      RN[RingNativeClient\nOAuth/session/devices/history]
-      RB[RingBridgeClient\nLAN HTTP/WebSocket]
-      RA[RingAdapter\nmerges native + bridge state]
-      RN --> RA
-      RB --> RA
-    end
-    RA --> BUS[EventBus]
-    RB <-->|token-auth LAN API| BR[bridge service]
-    RN <-->|HTTPS reverse-engineered| RC[Ring cloud]
-    BR <-->|ring-client-api FCM/WebRTC/media| RC
-```
+Ring is a native reverse-engineered cloud client. There is no bridge-assisted mode.
 
 ### Native baseline
 
@@ -562,57 +546,13 @@ Follow HA/`ring-doorbell==0.11.0`:
 
 Never store the Ring password after token acquisition. Store refresh token/hardware ID in Keychain.
 
-### Bridge-assisted capabilities
+### Event and media limits
 
-The native adapter exposes degraded capability state when no bridge is configured/reachable. The bridge adds:
-
-- FCM motion/ding event ingestion;
-- persisted missed-event buffer while iPad is suspended;
-- snapshot refresh/proxying;
-- recording download/proxying where subscription/encryption permits;
-- WebRTC signalling/session management;
-- HLS output suitable for AVPlayer, one active stream by default.
-
-Bridge API contract is documented and versioned. Authentication uses a random shared bearer token stored in `.env` on the bridge and Keychain in the app. Bind to LAN by default; do not expose it publicly.
-
-### Live video decision
-
-HA delegates live view to WebRTC and uses ffmpeg for recording frame extraction/MJPEG. On an iPad mini 4, reimplementing Ring WebRTC + RTP + transcoding in Swift is a poor initial choice. HomeCore therefore treats live view as a **stream capability** whose concrete implementation is a local HLS URL supplied by the bridge. HomeCore does not decode video.
+Ring motion/ding events come from cloud history polling and are delayed; they are not realtime push. Snapshot and recording metadata/download support is limited by connectivity, subscription, Ring Edge/end-to-end encryption and Ring service behaviour. WebRTC live view is not implemented: embedding WebRTC/RTP/transcoding in the iPad mini 4 target is high-risk, and the user forbids the server/bridge path that mature references use. The frontend must hide or disable live-view controls instead of implying availability.
 
 End-to-end encrypted Ring video is detected/reported unsupported rather than mis-decoded.
 
----
-
-## 9. Optional Home Assistant adapter
-
-This adapter is optional and does not affect the direct adapters.
-
-```mermaid
-sequenceDiagram
-    participant HC as HomeAssistantAdapter
-    participant HA as User-run HA server
-    HC->>HA: GET /api/states (long-lived token)
-    HA-->>HC: entity states
-    HC->>HA: WS auth + subscribe_events state_changed
-    HA-->>HC: state events while app foregrounded
-    HC->>HA: POST /api/services/<domain>/<service>
-    HA-->>HC: service result
-```
-
-Mapping is conservative:
-
-- `light` → power/brightness/HSV/colour temperature only when attributes exist;
-- `climate` → thermostat setpoint/mode/action when attributes exist;
-- `switch` → power;
-- `binary_sensor` motion/door/contact → read-only state/events;
-- `camera` → stream/snapshot metadata only when concrete frontend-compatible URL can be derived;
-- unknown domains remain unavailable rather than falsely normalized.
-
-The adapter needs explicit HA URL and long-lived access token configuration. WebSocket reconnection uses capped exponential backoff and a foreground resume hook.
-
----
-
-## 10. Credential architecture
+## 9. Credential architecture
 
 ```mermaid
 flowchart LR
@@ -643,7 +583,6 @@ Examples:
 - `homeos.hive.<username-hash>.tokens`
 - `homeos.hive.<username-hash>.device-registration`
 - `homeos.ring.<hardware-id>.refresh-token`
-- `homeos.ring-bridge.default.bearer-token`
 - `homeos.ai.<provider>.api-key`
 
 ### Rules
@@ -656,7 +595,7 @@ Examples:
 
 ---
 
-## 11. Persistence architecture
+## 10. Persistence architecture
 
 GRDB is used for structured cache/history/settings. It is not used for secrets.
 
@@ -687,7 +626,7 @@ Initial tables:
 | `settings` | non-secret app/core settings |
 | `ai_pending_confirmations` | deterministic pending action payloads and expiry |
 
-Migrations are versioned. JSON columns are acceptable for capability/state extensibility, but stable IDs, timestamps and indexes are relational. Event history is pruned by count/age to protect memory/storage.
+Migrations are versioned. JSON columns are acceptable for capability/state extensibility, but stable IDs, timestamps and indexes are relational. Event history is pruned to the newest 1,000 events within seven days and command history to the newest 500 results within 30 days to protect memory/storage.
 
 ### Offline cache and resume
 
@@ -695,13 +634,14 @@ On launch/foreground:
 
 1. load cached devices/states/events immediately;
 2. mark states stale until refresh succeeds;
-3. start/restart adapters;
-4. refresh integrations in parallel but with per-adapter serialization;
-5. persist refreshed state and append events only for meaningful changes/errors.
+3. start/restart adapters; a stopped adapter's successful `start()` performs its initial sync;
+4. manually refresh only adapters that were already running, in parallel but with per-adapter serialization, avoiding duplicate start-plus-refresh syncs;
+5. retry failed starts only when the adapter reports `.offline` health, at the adapter's `retryAt` deadline while the app remains foregrounded; authentication/configuration/unsupported states require user action and are not automatically retried;
+6. persist refreshed state and append events only for meaningful changes/errors.
 
 ---
 
-## 12. Event pipeline
+## 11. Event pipeline
 
 ```mermaid
 flowchart LR
@@ -722,18 +662,20 @@ Core event kinds:
 - device added/updated/removed;
 - device state changed;
 - adapter health changed;
+- integration added/updated/removed;
+- room added/updated/removed;
+- live-only loading state changed;
 - command accepted/completed/failed;
 - Ring motion/ding event;
 - camera snapshot/stream availability changed;
 - AI confirmation requested/approved/rejected/expired;
-- bridge connected/disconnected/degraded;
 - diagnostic error (redacted).
 
-Events must have monotonically sortable timestamps and stable IDs. Duplicate cloud notifications are either coalesced or marked as updates using the HA/ring-doorbell event-key behaviour.
+Events must have monotonically sortable timestamps and stable IDs. Facade lifecycle/device/command/health events are persisted as activity history; ephemeral loading transitions are live-only. Adapter health broadcasts are semantic change notifications: unchanged state/message/retry-presence/capability-set updates refresh the current health snapshot but do not emit another `.adapterHealthChanged` activity event. Duplicate cloud notifications are either coalesced or marked as updates using the HA/ring-doorbell event-key behaviour.
 
 ---
 
-## 13. Networking, retry and lifecycle
+## 12. Networking, retry and lifecycle
 
 ### HTTP abstraction
 
@@ -761,69 +703,59 @@ func applicationDidEnterForeground() async
 func applicationDidEnterBackground() async
 ```
 
-The SwiftUI frontend calls these. On foreground, adapters resume and refresh. On background, timers/polling tasks are suspended where possible; the core does not promise continued execution.
+The SwiftUI frontend calls these. On foreground, adapters resume and refresh; transiently offline starts retry at their health deadlines while foregrounded. On background, pending retries, timers and polling tasks are suspended where possible; the core does not promise continued execution.
 
 ---
 
-## 14. AI architecture
+## 13. AI architecture
 
 ```mermaid
 flowchart TB
     U[User natural language] --> AI[AIAssistantService]
-    AI --> RED[Redaction + prompt builder]
-    RED --> PR[LLMProvider protocol]
-    PR --> OA[OpenAICompatibleProvider]
-    PR --> AN[AnthropicProvider]
-    PR --> MOCK[MockProvider tests]
-    PR -->|tool calls| TR[ToolRegistry]
-    TR --> VAL[Capability/command validation]
-    VAL --> POL{Sensitive or bulk?}
+    AI --> RED[Redacted snapshot builder]
+    RED --> PR[AICommandProvider protocol]
+    PR --> OA[OpenAICompatibleAIProvider]
+    PR --> AN[AnthropicAIProvider]
+    PR --> MOCK[Scripted providers in tests]
+    PR -->|structured command JSON| PARSE[Deterministic command parser]
+    PARSE --> VAL[Capability/command validation]
+    VAL --> POL{Sensitive or multiple commands?}
     POL -->|no| EXEC[HomeController execute]
-    POL -->|yes| CONF[PendingConfirmation]
-    CONF --> USER[User confirmation through facade]
+    POL -->|yes| CONF[Durable pending confirmation]
+    CONF --> USER[User approval/rejection]
     USER --> EXEC
-    EXEC --> SUMMARY[Structured result + summary]
+    EXEC --> SUMMARY[Structured result + activity events]
 ```
 
 ### Provider abstraction
 
-Providers are HTTPS clients only. No on-device model. Initial shapes:
+Providers are HTTPS-only clients. No on-device model or plaintext custom endpoint is permitted. Implemented shapes:
 
-- OpenAI-compatible chat/tool-calling endpoint;
-- Anthropic messages/tool-use endpoint;
-- mock provider for deterministic tests.
+- `OpenAICompatibleAIProvider` for OpenAI-compatible chat completions with JSON-object responses;
+- `AnthropicAIProvider` for Anthropic messages text responses;
+- scripted providers for deterministic tests.
 
-Provider keys live in Keychain. Models/endpoints are user-configurable non-secret settings.
+Providers return one structured proposal containing a summary and concise command JSON. The first implementation is intentionally one-shot rather than a conversational/multi-step tool loop. Provider keys live in Keychain behind `AICredentialKeys`; models/endpoints are user-configurable non-secret settings behind `AISettingsKeys`.
 
-### Tool registry
+### Redacted snapshot and command validation
 
-Tools are generated from live capability evidence, not a static list of everything imaginable:
+The provider receives a freshly constructed redacted snapshot: home/room/device names, opaque per-request device references, integration kinds, capability constraints, state values, connectivity/staleness and adapter-health states. It does not receive canonical device IDs, native IDs/serials, integration metadata, credential-store keys, tokens, usernames, passwords or local network addresses.
 
-- list homes/rooms/devices;
-- get device state;
-- execute a validated command;
-- summarize events;
-- refresh stale devices/integrations;
-- inspect adapter health.
+The model never gets the final say. HomeCore applies deterministic policy:
 
-Device names/capabilities/state values are the only home data sent to the provider. Credentials, exact token data, local secret paths and bridge auth tokens are structurally excluded by constructing redacted AI snapshots rather than filtering logs afterward.
+- thermostat/hot-water and siren changes → confirmation required;
+- proposals containing multiple commands → confirmation required;
+- unknown opaque device reference → deterministic rejection;
+- unsupported capability or invalid values → deterministic rejection;
+- malformed provider command JSON → validation error, no command execution;
+- proposals are capped at 10 commands;
+- pending confirmations expire after five minutes by default and are auditable.
 
-### Safety policy
-
-The model never gets the final say on sensitive actions. HomeCore applies deterministic policy:
-
-- thermostat/hot-water changes → confirmation required;
-- security-sensitive Ring actions such as intercom unlock/siren → confirmation required;
-- commands affecting multiple devices or rooms → confirmation required;
-- unsupported capability → deterministic rejection;
-- malformed model tool arguments → validation error, no command execution;
-- pending confirmations expire and are auditable.
-
-A confirmation contains a human-readable summary plus exact canonical command payloads. Approval executes the stored canonical commands, not whatever the model later claims it meant.
+A confirmation contains a human-readable summary plus exact canonical command payloads. Approval revalidates and executes the stored canonical commands, not whatever the model later claims it meant.
 
 ---
 
-## 15. HomeController facade
+## 14. HomeController facade
 
 The public API is intentionally small. It is the only surface the frontend needs.
 
@@ -837,27 +769,33 @@ classDiagram
       +devices()
       +devices(in: Room)
       +device(id:)
-      +deviceStream()
       +eventStream()
-      +adapterHealthStream()
       +execute(command:on:)
       +refreshAll()
       +refreshIntegration(id:)
-      +configureTapo(...)
-      +configureHive(...)
-      +configureRing(...)
-      +configureBridge(...)
-      +configureHomeAssistant(...)
+      +integrations()
+      +integration(id:)
+      +adapter(id:)
+      +configureIntegration(...)
+      +signOutIntegration(id:)
+      +removeIntegration(id:signOutFirst:)
+      +createRoom(name:sortOrder:)
+      +renameRoom(id:to:)
+      +deleteRoom(id:)
+      +assignDevice(_:to:)
+      +loadingState()
+      +makeAIAssistantService(provider:confirmationLifetime:)
       +applicationDidEnterForeground()
       +applicationDidEnterBackground()
     }
     class AIAssistantService {
-      +ask(prompt)
-      +confirm(id)
-      +reject(id)
+      +propose(prompt:)
       +pendingConfirmations()
+      +confirmation(id:)
+      +approve(id:)
+      +reject(id:)
     }
-    HomeController --> AIAssistantService
+    HomeController ..> AIAssistantService : creates with facade/persistence
 ```
 
 Implementation rules:
@@ -870,81 +808,26 @@ Implementation rules:
 
 ---
 
-## 16. CLI design
+## 15. CLI design
 
 `homecore-cli` exists to validate real devices before the UI. It is not the product UX.
 
-Planned commands:
+Implemented commands:
 
 ```text
-homecore-cli tapo discover
-homecore-cli tapo login --username ... --host ...
-homecore-cli tapo list
-homecore-cli tapo control <device> on|off|brightness|color|temp
-
-homecore-cli hive login
-homecore-cli hive list
-homecore-cli hive heating <device> status|set|boost
-homecore-cli hive hotwater <device> status|mode|boost
-
-homecore-cli ring login
-homecore-cli ring list
-homecore-cli ring events
-homecore-cli ring snapshot <device>
-homecore-cli bridge serve-config / test
-
-homecore-cli devices list
-homecore-cli events tail
-homecore-cli ai ask "..."
-homecore-cli ai confirm <id>
+homecore-cli login <tapo|hive|ring> [--username USER]
+homecore-cli login ring --refresh-token
+homecore-cli list <tapo|hive|ring> [--json]
+homecore-cli control <tapo|hive|ring> <device-id-or-name> <command> [args] [--yes]
 ```
 
-Credentials come from interactive prompts or Keychain lookups. `.env` may be used by the bridge only; integration passwords are never written to repo files.
+Passwords, verification codes and refresh tokens are collected through hidden controlling-terminal prompts, never as process arguments. Event-tail, AI and adapter-specific media commands remain future validation additions rather than implemented CLI surface.
+
+Credentials come from interactive prompts or Keychain lookups. Integration passwords and tokens are never written to repository files.
 
 ---
 
-## 17. Optional bridge design
-
-The bridge lives under `/bridge` and is implemented only for Ring justification.
-
-```mermaid
-flowchart LR
-    IPAD[iPad HomeCore RingBridgeClient] <-->|HTTPS/HTTP + bearer token, LAN| API[Bridge API]
-    API --> AUTH[Ring auth/session]
-    API --> EVENTS[Push receiver\nmotion/ding]
-    API --> MEDIA[Live/recording/snapshot manager]
-    EVENTS --> BUF[(missed event buffer)]
-    MEDIA --> FF[ffmpeg/copy/transcode]
-    FF --> HLS[/HLS playlist + segments/]
-```
-
-### API shape
-
-Initial endpoints can remain simple:
-
-- `GET /health`
-- `GET /events?since=...`
-- `WS /events` for foreground streaming
-- `POST /streams/:deviceId/start`
-- `DELETE /streams/:deviceId`
-- `GET /streams/:deviceId/playlist.m3u8`
-- `GET /snapshots/:deviceId`
-
-Exact implementation is validated against `ring-client-api` docs/tests. Token auth is required on every endpoint except perhaps a localhost-only health check, depending on binding mode.
-
-### Operational constraints
-
-- `.env.example`, never real `.env` in git;
-- random `BRIDGE_TOKEN`;
-- bind to LAN or localhost explicitly;
-- no public webhook requirement for the unofficial baseline;
-- ffmpeg binary is external/documented;
-- Docker is optional, not required;
-- if the bridge is off, Tapo/Hive are unaffected and Ring is explicitly degraded.
-
----
-
-## 18. Testing and verification strategy
+## 16. Testing and verification strategy
 
 ### Unit/fixture tests
 
@@ -959,7 +842,7 @@ Exact implementation is validated against `ring-client-api` docs/tests. Token au
 | Ring auth/device mapping | adapted MIT ring-client-api fixtures and scripted HTTP responses |
 | persistence | migration, write/read, event pruning, no-secret audit |
 | event bus | multiple subscribers, close/ cancellation, ordering |
-| AI tools | mock provider, schema validation, sensitive confirmations, credential leakage tests |
+| AI assistant | scripted providers/HTTP responses, schema validation, immediate/confirmation execution, expiry, snapshot redaction/credential-leak tests |
 
 ### Integration-style tests without real devices
 
@@ -974,9 +857,8 @@ The CLI must be used against the user's real devices before claiming live suppor
 
 1. Tapo discovery/manual host + login + read state + power toggle + bulb brightness/colour if available;
 2. Hive login/SMS/device registration + whole-home parse + heating/hot-water command + verified refresh;
-3. Ring login/2FA + device list + snapshot/history metadata + bridge event test;
-4. optional HA server if configured;
-5. physical iPad Keychain/foreground lifecycle/memory smoke test.
+3. Ring login/2FA + device list + delayed motion/ding history + snapshot/recording metadata where the account permits;
+4. physical iPad Keychain/foreground lifecycle/memory smoke test.
 
 ### Build verification
 
@@ -986,7 +868,7 @@ The CLI must be used against the user's real devices before claiming live suppor
 
 ---
 
-## 19. Key decision log
+## 17. Key decision log
 
 | Decision | Rationale | Rejected alternative |
 |---|---|---|
@@ -996,9 +878,8 @@ The CLI must be used against the user's real devices before claiming live suppor
 | Tapo direct local first | HA proves mature local behaviour; no bridge needed | routing through HA or user server |
 | TPAP unsupported initially | pinned HA/python-kasa matrix does not support it; detect honestly | half-implement SPAKE2+ before basic control works |
 | Hive cloud only | no credible local control path; HA is cloud polling | claiming local hub access |
-| Ring split native + bridge | native REST/auth feasible; push/WebRTC/A8 video are not | pretending fully native Ring events/live view are simple |
-| HLS bridge output | AVPlayer-compatible and simpler for frontend/A8 | embedding WebRTC/ffmpeg in HomeCore |
-| HA optional adapter | useful user option, never mandatory | embedding/running HA |
+| Ring direct native baseline | native REST/auth/history/control are feasible; realtime push/WebRTC/A8 live video are not | pretending fully native Ring events/live view are simple or adding a forbidden server/bridge |
+| No Home Assistant adapter/server | direct first-party adapters are the product requirement; HA is reference evidence only | embedding/running HA or requiring a user-run server |
 | AsyncStream event bus | iOS 15-safe, small, testable | Observation framework (iOS 17) or unnecessary Combine dependency |
 | AI confirmation outside model | deterministic safety boundary | trusting model judgement for heating/security/bulk actions |
 | Keychain only for secrets | correct Apple security boundary | SQLite/env files for tokens |
@@ -1006,14 +887,13 @@ The CLI must be used against the user's real devices before claiming live suppor
 
 ---
 
-## 20. Implementation milestones
+## 18. Implementation milestones
 
 1. Package foundation: domain, credential protocol, HTTP abstraction, event bus, persistence, facade skeleton.
 2. Tapo fixture-backed local adapter: KLAP first, AES securePassthrough next, discovery/manual host, CLI validation.
 3. Hive fixture-backed cloud adapter: Cognito SRP/device auth, whole-home parsing, heating/hot-water writes, CLI validation.
-4. Ring native adapter: auth/session/devices/media metadata, then bridge service for events/live/snapshots.
-5. Home Assistant optional adapter.
-6. AI provider layer and deterministic confirmations.
-7. iOS build/IPA script/CI/progress and frontend contract documentation.
+4. Ring native adapter: auth/session/devices/history/media metadata and documented realtime/live-view limits.
+5. AI provider layer and deterministic confirmations.
+6. iOS build/IPA script/CI/progress and frontend contract documentation.
 
 No milestone is “done” merely because it compiles; progress docs must distinguish fixture-tested, live-tested and untested behaviour.
