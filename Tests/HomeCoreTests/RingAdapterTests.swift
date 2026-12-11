@@ -396,6 +396,46 @@ struct RingAdapterTests {
         #expect(restored == nil)
     }
 
+
+    @Test func invalidatedQueuedRefreshDoesNotReleaseRefreshPermitTwice() async throws {
+        let cloud = RingFixtureCloud()
+        let concurrency = RefreshConcurrencyTracker()
+        let http = ScriptedHTTPClient { request in
+            if request.url.host == "oauth.ring.com",
+               let body = request.body,
+               formFields(body)["grant_type"] == "refresh_token" {
+                await concurrency.enter()
+                try await Task.sleep(nanoseconds: 80_000_000)
+                await concurrency.exit()
+            }
+            return try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        let key = CredentialKey(rawValue: "homeos.ring.ring.test.session")
+        let expiredSession = RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "expired-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(-10)))
+        try await store.setValue(expiredSession, for: key)
+        let adapter = makeAdapter(http: http, store: store)
+
+        let firstRefresh = Task { try? await adapter.refreshAll() }
+        for _ in 0..<20 {
+            if await concurrency.activeCount > 0 { break }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        let queuedRefresh = Task { try? await adapter.refreshAll() }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        try await adapter.signOut()
+        await firstRefresh.value
+        await queuedRefresh.value
+
+        try await store.setValue(expiredSession, for: key)
+        let refreshedFirst = Task { try? await adapter.refreshAll() }
+        let refreshedSecond = Task { try? await adapter.refreshAll() }
+        await refreshedFirst.value
+        await refreshedSecond.value
+
+        #expect(await concurrency.maximumActiveCount == 1)
+    }
+
     private func makeAdapter(http: ScriptedHTTPClient, store: InMemoryCredentialStore) -> RingAdapter {
         RingAdapter(
             instance: IntegrationInstance(id: "ring.test", kind: .ring, displayName: "Ring"),
@@ -450,6 +490,21 @@ private extension AuthenticationContinuation {
     var isAuthenticated: Bool {
         if case .authenticated = self { return true }
         return false
+    }
+}
+
+
+actor RefreshConcurrencyTracker {
+    private(set) var activeCount = 0
+    private(set) var maximumActiveCount = 0
+
+    func enter() {
+        activeCount += 1
+        maximumActiveCount = max(maximumActiveCount, activeCount)
+    }
+
+    func exit() {
+        activeCount -= 1
     }
 }
 
