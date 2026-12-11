@@ -16,6 +16,7 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
     private var refreshCount = 0
     private var executionCount = 0
     private var rejectedCommands: Set<DeviceCommand> = []
+    private var refreshError: Error?
     private(set) var executedCommands: [DeviceCommand] = []
     private(set) var startCount = 0
     private(set) var stopCount = 0
@@ -62,6 +63,10 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
         rejectedCommands.insert(command)
     }
 
+    func setRefreshError(_ error: Error?) {
+        refreshError = error
+    }
+
     func discoverDevices() async throws -> [Device] {
         includeDevice ? [device] : []
     }
@@ -71,6 +76,9 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
         refreshCount += 1
         if delay > 0 {
             try? await Task.sleep(nanoseconds: delay)
+        }
+        if let refreshError {
+            throw refreshError
         }
         events.publish(.devicesChanged(includeDevice ? [device] : []))
     }
@@ -457,6 +465,35 @@ struct HomeControllerTests {
         #expect(observedParallelLoading)
         await refreshTask.value
         #expect(await controller.loadingState().refreshingIntegrationIDs.isEmpty)
+    }
+
+    @Test func refreshFailureDiagnosticRedactsSensitiveErrorTextBeforePersistence() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        let integrationID = IntegrationID(rawValue: "mock-sensitive")
+        let deviceID = DeviceID(integrationID: integrationID, nativeID: "plug")
+        let device = Device(
+            id: deviceID,
+            integrationID: integrationID,
+            nativeID: "plug",
+            name: "Sensitive mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let adapter = MockAdapter(device: device, integrationID: integrationID)
+        await controller.registerAdapter(adapter)
+        let secret = "raw-refresh-token-secret"
+        await adapter.setRefreshError(HomeCoreError.network(#"cloud failed with {"access_token":"\#(secret)","device_password":"device-secret"} username=real.user@example.com"#))
+
+        await controller.refreshAll()
+
+        let diagnostic = await controller.recentEvents(limit: 20).first { $0.kind == .diagnostic && $0.summary == "Refresh failed" }
+        let errorText = try #require(diagnostic?.payload["error"]?.stringValue)
+        #expect(!errorText.contains(secret))
+        #expect(!errorText.contains("device-secret"))
+        #expect(!errorText.contains("real.user@example.com"))
+        #expect(errorText.contains(#""access_token":"<redacted>""#))
+        #expect(errorText.contains(#""device_password":"<redacted>""#))
     }
 
     @Test func overlappingRefreshesKeepIntegrationLoadingUntilLastFinishes() async throws {

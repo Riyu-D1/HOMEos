@@ -614,7 +614,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         for secret in [storedSession?.tokens.accessToken, storedSession?.tokens.refreshToken, pendingPassword].compactMap({ $0 }) where !secret.isEmpty {
             message = message.replacingOccurrences(of: secret, with: "<redacted>")
         }
-        return message
+        return SensitiveTextSanitizer.sanitize(message)
     }
 
     private func semanticallyEquivalent(_ lhs: Device, _ rhs: Device) -> Bool {

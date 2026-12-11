@@ -152,7 +152,7 @@ Credential rules:
 - usernames may be non-secret UI state;
 - passwords, one-time codes, refresh/access tokens, hardware/session secrets and Hive remembered-device secrets are secrets;
 - persisted secrets belong behind `CredentialStore`/Keychain only;
-- HomeCore health/error text is redacted defensively, but the UI must still avoid logging it as a diagnostic channel for secrets.
+- HomeCore health/error text is redacted defensively, but the UI must still avoid logging it as a diagnostic channel for secrets. Facade-persisted diagnostic/command error payloads pass through shared key/value, bearer/authorization/cookie, email, JWT and long-token redaction before storage.
 
 ---
 
