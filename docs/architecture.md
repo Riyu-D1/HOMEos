@@ -703,56 +703,46 @@ The SwiftUI frontend calls these. On foreground, adapters resume and refresh. On
 ```mermaid
 flowchart TB
     U[User natural language] --> AI[AIAssistantService]
-    AI --> RED[Redaction + prompt builder]
-    RED --> PR[LLMProvider protocol]
-    PR --> OA[OpenAICompatibleProvider]
-    PR --> AN[AnthropicProvider]
-    PR --> MOCK[MockProvider tests]
-    PR -->|tool calls| TR[ToolRegistry]
-    TR --> VAL[Capability/command validation]
-    VAL --> POL{Sensitive or bulk?}
+    AI --> RED[Redacted snapshot builder]
+    RED --> PR[AICommandProvider protocol]
+    PR --> OA[OpenAICompatibleAIProvider]
+    PR --> AN[AnthropicAIProvider]
+    PR --> MOCK[Scripted providers in tests]
+    PR -->|structured command JSON| PARSE[Deterministic command parser]
+    PARSE --> VAL[Capability/command validation]
+    VAL --> POL{Sensitive or multiple commands?}
     POL -->|no| EXEC[HomeController execute]
-    POL -->|yes| CONF[PendingConfirmation]
-    CONF --> USER[User confirmation through facade]
+    POL -->|yes| CONF[Durable pending confirmation]
+    CONF --> USER[User approval/rejection]
     USER --> EXEC
-    EXEC --> SUMMARY[Structured result + summary]
+    EXEC --> SUMMARY[Structured result + activity events]
 ```
 
 ### Provider abstraction
 
-Providers are HTTPS clients only. No on-device model. Initial shapes:
+Providers are HTTPS clients only. No on-device model. Implemented shapes:
 
-- OpenAI-compatible chat/tool-calling endpoint;
-- Anthropic messages/tool-use endpoint;
-- mock provider for deterministic tests.
+- `OpenAICompatibleAIProvider` for OpenAI-compatible chat completions with JSON-object responses;
+- `AnthropicAIProvider` for Anthropic messages text responses;
+- scripted providers for deterministic tests.
 
-Provider keys live in Keychain. Models/endpoints are user-configurable non-secret settings.
+Providers return one structured proposal containing a summary and concise command JSON. The first implementation is intentionally one-shot rather than a conversational/multi-step tool loop. Provider keys live in Keychain behind `AICredentialKeys`; models/endpoints are user-configurable non-secret settings behind `AISettingsKeys`.
 
-### Tool registry
+### Redacted snapshot and command validation
 
-Tools are generated from live capability evidence, not a static list of everything imaginable:
+The provider receives a freshly constructed redacted snapshot: home/room/device names, opaque per-request device references, integration kinds, capability constraints, state values, connectivity/staleness and adapter-health states. It does not receive canonical device IDs, native IDs/serials, integration metadata, credential-store keys, tokens, usernames, passwords or local network addresses.
 
-- list homes/rooms/devices;
-- get device state;
-- execute a validated command;
-- summarize events;
-- refresh stale devices/integrations;
-- inspect adapter health.
+The model never gets the final say. HomeCore applies deterministic policy:
 
-Device names/capabilities/state values are the only home data sent to the provider. Credentials, exact token data and local secret paths are structurally excluded by constructing redacted AI snapshots rather than filtering logs afterward.
+- thermostat/hot-water and siren changes → confirmation required;
+- proposals containing multiple commands → confirmation required;
+- unknown opaque device reference → deterministic rejection;
+- unsupported capability or invalid values → deterministic rejection;
+- malformed provider command JSON → validation error, no command execution;
+- proposals are capped at 10 commands;
+- pending confirmations expire after five minutes by default and are auditable.
 
-### Safety policy
-
-The model never gets the final say on sensitive actions. HomeCore applies deterministic policy:
-
-- thermostat/hot-water changes → confirmation required;
-- security-sensitive Ring actions such as intercom unlock/siren → confirmation required;
-- commands affecting multiple devices or rooms → confirmation required;
-- unsupported capability → deterministic rejection;
-- malformed model tool arguments → validation error, no command execution;
-- pending confirmations expire and are auditable.
-
-A confirmation contains a human-readable summary plus exact canonical command payloads. Approval executes the stored canonical commands, not whatever the model later claims it meant.
+A confirmation contains a human-readable summary plus exact canonical command payloads. Approval revalidates and executes the stored canonical commands, not whatever the model later claims it meant.
 
 ---
 
@@ -785,13 +775,18 @@ classDiagram
       +deleteRoom(id:)
       +assignDevice(_:to:)
       +loadingState()
+      +makeAIAssistantService(provider:confirmationLifetime:)
       +applicationDidEnterForeground()
       +applicationDidEnterBackground()
     }
     class AIAssistantService {
-      +planned, not implemented in backend milestone
+      +propose(prompt:)
+      +pendingConfirmations()
+      +confirmation(id:)
+      +approve(id:)
+      +reject(id:)
     }
-    HomeController ..> AIAssistantService : later
+    HomeController ..> AIAssistantService : creates with facade/persistence
 ```
 
 Implementation rules:
@@ -838,7 +833,7 @@ Credentials come from interactive prompts or Keychain lookups. Integration passw
 | Ring auth/device mapping | adapted MIT ring-client-api fixtures and scripted HTTP responses |
 | persistence | migration, write/read, event pruning, no-secret audit |
 | event bus | multiple subscribers, close/ cancellation, ordering |
-| AI tools | mock provider, schema validation, sensitive confirmations, credential leakage tests |
+| AI assistant | scripted providers/HTTP responses, schema validation, immediate/confirmation execution, expiry, snapshot redaction/credential-leak tests |
 
 ### Integration-style tests without real devices
 

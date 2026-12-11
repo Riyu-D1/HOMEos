@@ -63,7 +63,7 @@ No currently known test is flaky. One Hive event-ordering race in `failedWholeHo
 ### Repository/research/architecture foundation
 
 - `docs/research.md` contains per-ecosystem feasibility classification, dependency pins, source links, risks and behavioural notes.
-- `docs/architecture.md` contains the current no-server/no-bridge system design, Mermaid diagrams, adapter/capability model, authentication model, persistence/event design, AI plan and CLI/frontend boundaries. Optional bridge/Home Assistant-server implementation material has been removed; remaining mentions are explicit limitations or behavioural-reference context.
+- `docs/architecture.md` contains the current no-server/no-bridge system design, Mermaid diagrams, adapter/capability model, authentication model, persistence/event design, implemented AI command/confirmation design and CLI/frontend boundaries. Optional bridge/Home Assistant-server implementation material has been removed; remaining mentions are explicit limitations or behavioural-reference context.
 - The original product brief is preserved under `docs/brief/`.
 - `AGENTS.md` records build/test and dependency/security rules for future agents.
 
@@ -290,7 +290,7 @@ Not verified / definition-of-done blockers:
 4. **Canonical Celsius inside HomeCore.** Hive account-unit conversion belongs at the adapter boundary because HA/pyhive label raw values with the account unit rather than converting them.
 5. **No invented capabilities.** Unsupported Hive products are omitted. Motion sensors use a read-only `motionSensor` capability rather than realtime `motionEvents`; boost duration has no invented 360-minute ceiling because no solid upstream evidence was found.
 6. **Hive is cloud polling only.** The adapter uses a 120-second effective default gate, single-flight whole-home fetch, immediate refresh after successful writes and stale marking after failure. It does not pretend motion/contact changes are realtime pushes.
-7. **Credentials never belong in SQLite or repo files.** They are behind `CredentialStore`/Keychain. AI must later receive only device names/capabilities/states, never credentials.
+7. **Credentials never belong in SQLite or repo files.** They are behind `CredentialStore`/Keychain. AI providers receive only redacted device names/capabilities/states through opaque per-request references, never credentials, canonical/native IDs or integration metadata.
 8. **GRDB and BigInt are exact dependency pins.** GRDB supports the persistence target; BigInt is pure Swift and supports the required Cognito modular arithmetic without porting AWS SDK code. Do not float dependency versions.
 9. **No server or bridge is part of the current product.** Ring realtime push/live-view gaps are documented and exposed as degraded/unsupported rather than routed through a hidden service.
 10. **No SwiftUI frontend in this phase.** The deliverable is a clean core API, CLI validation path and documentation.

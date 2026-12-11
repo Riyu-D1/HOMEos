@@ -128,7 +128,7 @@ public actor HomeController {
         adapterTasks[adapter.integrationID] = [eventTask, healthTask]
     }
 
-    private func publish(_ event: HomeEvent) async {
+    func publish(_ event: HomeEvent) async {
         try? await persistence.appendEvent(event)
         await eventBus.publish(event)
     }
@@ -335,6 +335,10 @@ public actor HomeController {
             await publish(HomeEvent(kind: .deviceRemoved, integrationID: id, deviceID: device.id, summary: "Device removed with integration: \(device.name)"))
         }
         await publish(HomeEvent(kind: .integrationRemoved, integrationID: id, summary: "Integration removed: \(integration.displayName)"))
+    }
+
+    public func makeAIAssistantService(provider: any AICommandProvider, confirmationLifetime: TimeInterval = 300) -> AIAssistantService {
+        AIAssistantService(controller: self, persistence: persistence, provider: provider, confirmationLifetime: confirmationLifetime)
     }
 
     public func eventStream() async -> AsyncStream<HomeEvent> {
