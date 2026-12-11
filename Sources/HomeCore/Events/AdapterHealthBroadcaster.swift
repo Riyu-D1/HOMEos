@@ -27,7 +27,7 @@ public final class AdapterHealthBroadcaster: @unchecked Sendable {
 
     public func stream(replayCurrent: Bool = true) -> AsyncStream<AdapterHealth> {
         let id = UUID()
-        return AsyncStream { continuation in
+        return AsyncStream(bufferingPolicy: .bufferingNewest(1)) { continuation in
             continuation.onTermination = { [weak self] _ in
                 self?.removeContinuation(id)
             }

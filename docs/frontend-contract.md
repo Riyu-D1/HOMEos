@@ -201,7 +201,7 @@ Task {
 }
 ```
 
-Subscribe before reading the initial snapshot to avoid missing an update between the two calls. The stream is live-only; use `recentEvents(limit:)` for history. Persisted activity history is bounded for the 2 GB target: event inserts retain at most the newest 1,000 events and delete events older than seven days; command-result inserts retain at most 500 results and delete results older than 30 days. These bounds are deletion caps, not a promise that any particular event remains available.
+Subscribe before reading the initial snapshot to avoid missing an update between the two calls. The stream is live-only; use `recentEvents(limit:)` for history. Subscriber buffering is bounded for the 2 GB target: facade events retain the newest buffer (500 events by default), adapter events retain the newest 100, and adapter health retains only the latest value. A consumer that falls behind can miss intermediate live events, so always re-read snapshots/health rather than trying to reconstruct state event-by-event. Persisted activity history is also bounded: event inserts retain at most the newest 1,000 events and delete events older than seven days; command-result inserts retain at most 500 results and delete results older than 30 days. These bounds are deletion caps, not a promise that any particular event remains available.
 
 Important `HomeEventKind` values for the UI:
 

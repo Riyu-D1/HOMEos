@@ -21,7 +21,7 @@ public actor HomeEventBus {
 
     public func stream() -> AsyncStream<HomeEvent> {
         let id = UUID()
-        return AsyncStream { continuation in
+        return AsyncStream(bufferingPolicy: .bufferingNewest(max(1, historyLimit))) { continuation in
             continuation.onTermination = { [weak self] _ in
                 guard let self else { return }
                 Task { await self.removeContinuation(id) }
