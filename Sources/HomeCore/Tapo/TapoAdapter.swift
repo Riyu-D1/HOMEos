@@ -82,7 +82,14 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 }
             }
             started = false
-            let state: AdapterHealthState = isAuthenticationError(startupError) ? .needsAuthentication : .offline
+            let state: AdapterHealthState
+            if isAuthenticationError(startupError) {
+                state = .needsAuthentication
+            } else if isUnsupportedError(startupError) {
+                state = .unsupported
+            } else {
+                state = .offline
+            }
             publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(startupError), retryAt: state == .offline ? Date().addingTimeInterval(30) : nil))
             throw startupError
         }
@@ -108,6 +115,9 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         var devices: [Device] = []
         var failures: [String] = []
         var unsupported = 0
+        var firstAuthenticationError: Error?
+        var firstOperationalError: Error?
+        var firstUnsupportedMessage: String?
 
         for endpoint in endpoints {
             do {
@@ -123,10 +133,19 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 devices.append(context.device)
             } catch let error as CancellationError {
                 throw error
-            } catch TapoTransportError.unsupported(let message) {
-                unsupported += 1
-                failures.append(message)
+            } catch let error as TapoTransportError {
+                switch error {
+                case .authentication:
+                    if firstAuthenticationError == nil { firstAuthenticationError = error }
+                case .unsupported(let message):
+                    unsupported += 1
+                    if firstUnsupportedMessage == nil { firstUnsupportedMessage = message }
+                default:
+                    if firstOperationalError == nil { firstOperationalError = error }
+                }
+                failures.append("\(endpoint.host): \(redactedErrorMessage(error))")
             } catch {
+                if firstOperationalError == nil { firstOperationalError = error }
                 failures.append("\(endpoint.host): \(redactedErrorMessage(error))")
             }
         }
@@ -145,8 +164,14 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             return devices
         }
 
-        if let first = failures.first {
-            throw TapoTransportError.transport(first)
+        if let firstAuthenticationError {
+            throw firstAuthenticationError
+        }
+        if let firstOperationalError {
+            throw firstOperationalError
+        }
+        if let firstUnsupportedMessage {
+            throw TapoTransportError.unsupported(firstUnsupportedMessage)
         }
         throw TapoTransportError.transport("No supported Tapo devices discovered")
     }
@@ -575,6 +600,13 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
 
     private func isAuthenticationError(_ error: Error) -> Bool {
         if case TapoTransportError.authentication = error {
+            return true
+        }
+        return false
+    }
+
+    private func isUnsupportedError(_ error: Error) -> Bool {
+        if case TapoTransportError.unsupported = error {
             return true
         }
         return false
