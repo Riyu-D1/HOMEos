@@ -45,6 +45,19 @@ struct PersistenceTests {
         #expect(events.map(\.summary) == ["second"])
     }
 
+    @Test func negativePruneCountsDoNotEraseHistory() async throws {
+        let persistence = try PersistenceController()
+        let deviceID = DeviceID(integrationID: "mock", nativeID: "plug")
+        try await persistence.appendEvent(HomeEvent(kind: .diagnostic, summary: "kept"))
+        try await persistence.saveCommandResult(CommandResult(deviceID: deviceID, command: .setPower(true), status: .completed))
+
+        try await persistence.pruneEvents(keeping: -1)
+        try await persistence.pruneCommandResults(keeping: -1)
+
+        #expect(try await persistence.eventCount() == 1)
+        #expect(try await persistence.commandResultCount() == 1)
+    }
+
     @Test func automaticRetentionPrunesEventsAndCommandResultsByCountAndAge() async throws {
         let persistence = try PersistenceController(
             eventRetentionCount: 2,
