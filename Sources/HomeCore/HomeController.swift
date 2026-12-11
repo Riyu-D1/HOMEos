@@ -469,7 +469,7 @@ public actor HomeController {
             } catch {
                 let health = await adapter.healthSnapshot
                 if health.state == .offline {
-                    scheduleAdapterStartRetry(for: adapter.integrationID)
+                    scheduleAdapterStartRetry(for: adapter.integrationID, health: health)
                 }
             }
         }
@@ -484,9 +484,9 @@ public actor HomeController {
         }
     }
 
-    private func scheduleAdapterStartRetry(for integrationID: IntegrationID) {
+    private func scheduleAdapterStartRetry(for integrationID: IntegrationID, health: AdapterHealth) {
         guard isInForeground, adapterStartRetryTasks[integrationID] == nil else { return }
-        let retryInterval = adapterStartRetryInterval
+        let retryInterval = health.retryAt.map { max(0.1, $0.timeIntervalSinceNow) } ?? adapterStartRetryInterval
         adapterStartRetryTasks[integrationID] = Task { [weak self] in
             guard let self else { return }
             if retryInterval > 0 {
@@ -505,7 +505,7 @@ public actor HomeController {
         } catch {
             let health = await adapter.healthSnapshot
             if health.state == .offline {
-                scheduleAdapterStartRetry(for: integrationID)
+                scheduleAdapterStartRetry(for: integrationID, health: health)
             }
         }
     }
