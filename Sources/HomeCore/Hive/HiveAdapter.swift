@@ -35,7 +35,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     private var authenticationEpoch: Int?
     private let fetchSemaphore = AsyncSemaphore(value: 1)
 
-    private var authService: HiveAuthService?
+    private var pendingAuthService: HiveAuthService?
     private var storedSession: HiveStoredSession?
     private var pendingChallenge: JSONValue?
     private var pendingPassword: String?
@@ -188,14 +188,16 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         publishHealth(AdapterHealth(state: .authenticating, message: "Authenticating with Hive"))
         pendingPassword = password
         let service = try await makeAuthService(username: normalizedUsername, password: password, deviceCredentials: nil, accessToken: nil)
+        pendingAuthService = service
         do {
             let result = try await service.login()
-            return try await handleLoginResult(result, username: normalizedUsername, password: password, epoch: epoch)
+            return try await handleLoginResult(result, username: normalizedUsername, password: password, epoch: epoch, service: service)
         } catch {
             let message = redactedErrorMessage(error).replacingOccurrences(of: password, with: "<redacted>")
             if authenticationEpoch == epoch {
                 authenticationEpoch = nil
                 pendingPassword = nil
+                pendingAuthService = nil
                 publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
             }
             return .failed(message: message)
@@ -206,16 +208,17 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         guard case .oneTimeCode(let code) = input else {
             return .needsOneTimeCode(prompt: "Enter the Hive verification code")
         }
-        guard let challenge = pendingChallenge, let service = authService, let epoch = authenticationEpoch else {
+        guard let challenge = pendingChallenge, let service = pendingAuthService, let epoch = authenticationEpoch else {
             return .failed(message: "Hive authentication session expired; start again")
         }
         do {
             let result = try await service.sms2FA(code: code, challengeResult: challenge)
-            return try await handleLoginResult(result, username: await service.username, password: pendingPassword, epoch: epoch)
+            return try await handleLoginResult(result, username: await service.username, password: pendingPassword, epoch: epoch, service: service)
         } catch {
             let message = redactedErrorMessage(error).replacingOccurrences(of: code, with: "<redacted>")
             if authenticationEpoch == epoch {
                 authenticationEpoch = nil
+                pendingAuthService = nil
                 publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
             }
             return .failed(message: message)
@@ -227,6 +230,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         authenticationEpoch = nil
         pendingChallenge = nil
         pendingPassword = nil
+        pendingAuthService = nil
         publishHealth(AdapterHealth(state: .needsAuthentication, message: "Hive authentication was cancelled"))
     }
 
@@ -255,6 +259,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         storedSession = nil
         pendingChallenge = nil
         pendingPassword = nil
+        pendingAuthService = nil
         contexts = [:]
         let emptySession: HiveStoredSession? = nil
         try await credentialStore.setValue(emptySession, for: credentialKey())
@@ -262,17 +267,18 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         if let forgetError { throw forgetError }
     }
 
-    private func handleLoginResult(_ result: JSONValue, username: String, password: String?, epoch: Int) async throws -> AuthenticationContinuation {
+    private func handleLoginResult(_ result: JSONValue, username: String, password: String?, epoch: Int, service: HiveAuthService) async throws -> AuthenticationContinuation {
         if result["AuthenticationResult"] != nil {
             let existingRefresh = storedSession?.tokens.refreshToken
             var session = try tokenSetSession(from: result, username: username, password: password, existingRefreshToken: existingRefresh)
-            if result["AuthenticationResult"]?["NewDeviceMetadata"] != nil, let service = authService {
+            if result["AuthenticationResult"]?["NewDeviceMetadata"] != nil {
                 session.deviceCredentials = try await service.registerDevice(deviceName: ProcessInfo.processInfo.hostName)
             } else if let existing = storedSession?.deviceCredentials {
                 session.deviceCredentials = existing
             }
             pendingChallenge = nil
             pendingPassword = nil
+            pendingAuthService = nil
             try await persist(session: session, expectedEpoch: epoch)
             if authenticationEpoch == epoch {
                 authenticationEpoch = nil
@@ -290,25 +296,26 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             publishHealth(AdapterHealth(state: .needsAuthentication, message: "Hive verification code required"))
             return .needsOneTimeCode(prompt: "Enter the Hive SMS verification code")
         case "DEVICE_SRP_AUTH":
-            let final = try await completeDeviceLogin()
-            return try await handleLoginResult(final, username: username, password: password, epoch: epoch)
+            let final = try await completeDeviceLogin(service: service)
+            return try await handleLoginResult(final, username: username, password: password, epoch: epoch, service: service)
         case .some(let challenge):
             let message = "Unsupported Hive authentication challenge \(challenge)"
             pendingChallenge = nil
             pendingPassword = nil
+            pendingAuthService = nil
             publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
             return .failed(message: message)
         case .none:
             let message = "Hive authentication did not return tokens or a supported challenge"
             pendingChallenge = nil
             pendingPassword = nil
+            pendingAuthService = nil
             publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
             return .failed(message: message)
         }
     }
 
-    private func completeDeviceLogin() async throws -> JSONValue {
-        guard let service = authService else { throw HiveError.missingSession }
+    private func completeDeviceLogin(service: HiveAuthService) async throws -> JSONValue {
         let deviceIsRemembered = try await service.isDeviceRegistered()
         guard deviceIsRemembered else {
             throw HiveError.invalidDeviceAuthentication
@@ -461,7 +468,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 }
                 var finalResult = result
                 if result["ChallengeName"]?.stringValue == "DEVICE_SRP_AUTH" {
-                    finalResult = try await completeDeviceLogin()
+                    finalResult = try await completeDeviceLogin(service: service)
                 }
                 if finalResult["AuthenticationResult"] != nil {
                     let refreshed = try tokenSetSession(from: finalResult, username: session.username, password: session.password, existingRefreshToken: session.tokens.refreshToken, deviceCredentials: session.deviceCredentials)
@@ -675,11 +682,6 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     private func makeAuthService(username: String, password: String, deviceCredentials: HiveDeviceCredentials?, accessToken: String?) async throws -> HiveAuthService {
-        if let authService {
-            await authService.updateCredentials(username: username, password: password, deviceCredentials: deviceCredentials)
-            await authService.setAccessToken(accessToken)
-            return authService
-        }
         let provider: HiveAuthService.ConfigurationProvider
         if let configurationProviderOverride {
             provider = configurationProviderOverride
@@ -697,7 +699,6 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             requestedSmallA: requestedSmallA
         )
         await service.setAccessToken(accessToken)
-        authService = service
         return service
     }
 
