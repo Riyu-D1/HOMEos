@@ -95,14 +95,16 @@ struct SanitizedRecordingHTTPClientTests {
     }
 
     @Test func sensitiveTextSanitizerRedactsKeyValueSecretsAndBearerTokens() {
-        let input = #"Ring request failed: {"access_token":"raw-access-token","device_password":"device secret with spaces"} username=real.user@example.com hardware_id=hardware-secret authorization: Bearer raw-auth-token, cookie: session=raw-session; other=raw-cookie, Bearer raw-bearer-token"#
+        let input = #"Ring request failed: {"access_token":"raw-access-token","device_password":"device's secret with spaces"} username=real.user@example.com hardware_id=hardware-secret SMS_MFA_CODE=123456 authorization: Bearer raw-auth-token, cookie: session=raw-session; other=raw-cookie, Bearer raw-bearer-token {"refresh_token":"raw-truncated-token"#
         let sanitized = SensitiveTextSanitizer.sanitize(input)
 
         #expect(!sanitized.contains("raw-access-token"))
-        #expect(!sanitized.contains("device secret with spaces"))
+        #expect(!sanitized.contains("device's secret with spaces"))
         #expect(!sanitized.contains("secret with spaces"))
+        #expect(!sanitized.contains("raw-truncated-token"))
         #expect(!sanitized.contains("real.user@example.com"))
         #expect(!sanitized.contains("hardware-secret"))
+        #expect(!sanitized.contains("123456"))
         #expect(!sanitized.contains("raw-bearer-token"))
         #expect(!sanitized.contains("raw-auth-token"))
         #expect(!sanitized.contains("raw-session"))
