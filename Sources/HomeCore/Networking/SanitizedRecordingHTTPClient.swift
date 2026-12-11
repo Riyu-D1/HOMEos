@@ -64,14 +64,15 @@ public struct SanitizedRecordingHTTPClient: HTTPClient {
     }
 
     public func send(_ request: HTTPRequest) async throws -> HTTPResponse {
+        let response: HTTPResponse
         do {
-            let response = try await wrapped.send(request)
-            try? await store.append(record(for: request, response: response, error: nil))
-            return response
+            response = try await wrapped.send(request)
         } catch {
-            try? await store.append(record(for: request, response: nil, error: error))
+            try await store.append(record(for: request, response: nil, error: error))
             throw error
         }
+        try await store.append(record(for: request, response: response, error: nil))
+        return response
     }
 
     private func record(for request: HTTPRequest, response: HTTPResponse?, error: Error?) -> HTTPCaptureRecord {

@@ -25,4 +25,4 @@ For real-account adapter validation, run `homecore-cli` with `HOMECORE_CAPTURE_D
 HOMECORE_CAPTURE_DIR="$HOME/homeos-captures/hive" swift run homecore-cli list hive --json
 ```
 
-The CLI writes `http-capture.jsonl` through a sanitizing recorder that removes credentials, tokens, emails, stable identifiers, serials, locations and binary media before disk write and applies user-only macOS permissions. Captures are diagnostic evidence, not committed fixtures: review them manually before extracting smaller licensed/synthetic fixture cases, and never commit the capture directory.
+The CLI writes `http-capture.jsonl` through a sanitizing recorder that removes credentials, tokens, emails, stable identifiers, serials, locations and binary media before disk write and applies user-only macOS permissions. Captures are diagnostic evidence, not committed fixtures: review them manually before extracting smaller licensed/synthetic fixture cases, and never commit the capture directory. Capture writes fail closed: if evidence cannot be written, the CLI command fails rather than silently discarding it.
