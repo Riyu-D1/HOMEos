@@ -129,7 +129,7 @@ struct HomeCoreCLITests {
         #expect(try HomeCoreCLI.liveAdapterFactory(.tapo, store) is TapoAdapter)
         #expect(try HomeCoreCLI.liveAdapterFactory(.hive, store) is HiveAdapter)
         #expect(try HomeCoreCLI.liveAdapterFactory(.ring, store) is RingAdapter)
-        #expect(throws: CLIError.self) {
+        #expect(throws: HomeCoreError.self) {
             _ = try HomeCoreCLI.liveAdapterFactory(.homeAssistant, store)
         }
     }
