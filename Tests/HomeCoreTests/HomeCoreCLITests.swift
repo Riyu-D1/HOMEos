@@ -41,6 +41,7 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     private let devices: [Device]
     private var started = false
     var isStarted: Bool { started }
+    var healthSnapshot: AdapterHealth { health.health() }
     private(set) var startCount = 0
     private(set) var executedCommands: [DeviceCommand] = []
     private(set) var capturedUsername: String?

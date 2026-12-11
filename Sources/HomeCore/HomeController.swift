@@ -17,11 +17,19 @@ public actor HomeController {
     private var executingOperationCounts: [DeviceID: Int] = [:]
     private var removingIntegrationIDs: Set<IntegrationID> = []
     private var isStarted = false
+    private var isInForeground = false
+    private var adapterStartRetryTasks: [IntegrationID: Task<Void, Never>] = [:]
+    private let adapterStartRetryInterval: TimeInterval
 
     public init(persistence: PersistenceController, credentialStore: any CredentialStore, eventBus: HomeEventBus = HomeEventBus()) {
+        self.init(persistence: persistence, credentialStore: credentialStore, eventBus: eventBus, adapterStartRetryInterval: 30)
+    }
+
+    init(persistence: PersistenceController, credentialStore: any CredentialStore, eventBus: HomeEventBus = HomeEventBus(), adapterStartRetryInterval: TimeInterval) {
         self.persistence = persistence
         self.credentialStore = credentialStore
         self.eventBus = eventBus
+        self.adapterStartRetryInterval = adapterStartRetryInterval
     }
 
     public static func defaultDatabasePath() -> String {
@@ -70,6 +78,8 @@ public actor HomeController {
 
     public func stop() async {
         isStarted = false
+        isInForeground = false
+        cancelAdapterStartRetries()
         for adapter in adapters.values {
             await adapter.stop()
         }
@@ -101,6 +111,9 @@ public actor HomeController {
 
     private func invalidateAdapterGeneration(_ integrationID: IntegrationID) {
         adapterGenerations[integrationID, default: 0] &+= 1
+        if let retryTask = adapterStartRetryTasks.removeValue(forKey: integrationID) {
+            retryTask.cancel()
+        }
         if let tasks = adapterTasks.removeValue(forKey: integrationID) {
             for task in tasks {
                 task.cancel()
@@ -441,29 +454,67 @@ public actor HomeController {
     }
 
     public func applicationDidEnterForeground() async {
+        isInForeground = true
         for id in deviceCache.keys {
             deviceCache[id]?.state.isStale = true
         }
         var adaptersNeedingRefresh: [any IntegrationAdapter] = []
         for adapter in sortedAdapters() {
             let wasStarted = await adapter.isStarted
-            var shouldRefresh = wasStarted
             do {
                 try await adapter.start()
+                if wasStarted {
+                    adaptersNeedingRefresh.append(adapter)
+                }
             } catch {
-                shouldRefresh = true
-            }
-            if shouldRefresh {
-                adaptersNeedingRefresh.append(adapter)
+                let health = await adapter.healthSnapshot
+                if health.state == .offline {
+                    scheduleAdapterStartRetry(for: adapter.integrationID)
+                }
             }
         }
         await refreshAdapters(adaptersNeedingRefresh)
     }
 
     public func applicationDidEnterBackground() async {
+        isInForeground = false
+        cancelAdapterStartRetries()
         for adapter in adapters.values {
             await adapter.stop()
         }
+    }
+
+    private func scheduleAdapterStartRetry(for integrationID: IntegrationID) {
+        guard isInForeground, adapterStartRetryTasks[integrationID] == nil else { return }
+        let retryInterval = adapterStartRetryInterval
+        adapterStartRetryTasks[integrationID] = Task { [weak self] in
+            guard let self else { return }
+            if retryInterval > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(retryInterval * 1_000_000_000))
+            }
+            guard !Task.isCancelled else { return }
+            await self.retryAdapterStart(integrationID)
+        }
+    }
+
+    private func retryAdapterStart(_ integrationID: IntegrationID) async {
+        adapterStartRetryTasks.removeValue(forKey: integrationID)
+        guard isInForeground, let adapter = adapters[integrationID], !(await adapter.isStarted) else { return }
+        do {
+            try await adapter.start()
+        } catch {
+            let health = await adapter.healthSnapshot
+            if health.state == .offline {
+                scheduleAdapterStartRetry(for: integrationID)
+            }
+        }
+    }
+
+    private func cancelAdapterStartRetries() {
+        for task in adapterStartRetryTasks.values {
+            task.cancel()
+        }
+        adapterStartRetryTasks.removeAll()
     }
 
     public func recentEvents(limit: Int = 100) async -> [HomeEvent] {

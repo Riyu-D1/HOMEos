@@ -275,6 +275,7 @@ public protocol IntegrationAdapter: Sendable {
     var integrationID: IntegrationID { get }
     var kind: IntegrationKind { get }
     var isStarted: Bool { get async }
+    var healthSnapshot: AdapterHealth { get async }
 
     func start() async throws
     func stop() async
@@ -634,8 +635,9 @@ On launch/foreground:
 1. load cached devices/states/events immediately;
 2. mark states stale until refresh succeeds;
 3. start/restart adapters; a stopped adapter's successful `start()` performs its initial sync;
-4. manually refresh only adapters that were already running (or whose start failed), in parallel but with per-adapter serialization, avoiding duplicate start-plus-refresh syncs;
-5. persist refreshed state and append events only for meaningful changes/errors.
+4. manually refresh only adapters that were already running, in parallel but with per-adapter serialization, avoiding duplicate start-plus-refresh syncs;
+5. retry failed starts only when the adapter reports `.offline` health, after about 30 seconds while the app remains foregrounded; authentication/configuration states require user action and are not automatically retried;
+6. persist refreshed state and append events only for meaningful changes/errors.
 
 ---
 
@@ -701,7 +703,7 @@ func applicationDidEnterForeground() async
 func applicationDidEnterBackground() async
 ```
 
-The SwiftUI frontend calls these. On foreground, adapters resume and refresh. On background, timers/polling tasks are suspended where possible; the core does not promise continued execution.
+The SwiftUI frontend calls these. On foreground, adapters resume and refresh; transiently offline starts retry while foregrounded. On background, pending retries, timers and polling tasks are suspended where possible; the core does not promise continued execution.
 
 ---
 

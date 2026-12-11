@@ -11,6 +11,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     public let integrationID: IntegrationID
     public let kind: IntegrationKind = .ring
     public var isStarted: Bool { started }
+    public var healthSnapshot: AdapterHealth { healthBroadcaster.health() }
 
     private let instance: IntegrationInstance
     private let credentialStore: any CredentialStore
