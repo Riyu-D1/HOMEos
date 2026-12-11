@@ -202,7 +202,7 @@ Next concrete steps, in order:
 2. Validate live SSO configuration scraping, first password login, SMS challenge, remembered-device registration and subsequent remembered-device login.
 3. Validate Beekeeper token acceptance, refresh rotation, rate limiting, grouped heating behaviour, TRV writes and boost `props.previous` restoration on real devices.
 4. Validate account temperature-unit behaviour on a real Fahrenheit account if available. Current conversion follows HA/pyhive account-unit semantics, but upstream documentation is inconsistent and the pinned fixture is Celsius.
-5. Measure optimised SRP login cost on the actual iPad mini 4/A8. Debug tests on the Intel Mac are slow because pure-Swift BigInt modular exponentiation is expensive; this is not yet evidence about release-mode A8 performance.
+5. Measure optimised SRP login cost on the actual iPad mini 4/A8. A focused release-build test now completes the cloud-Mac password-SRP path in 0.064 seconds versus roughly 18 seconds in unoptimised debug tests, confirming that debug cost is dominated by optimisation level; this is still not evidence about release-mode A8 performance.
 6. Schedule reading/replacement is now implemented and fixture-tested, but still requires live-account verification. Only after live validation, consider Heat on Demand, Sense safety sensor types, siren/alarm semantics, hub diagnostics and Hive actions. These are deliberately not represented by generic/inaccurate capabilities.
 
 ### 3.2 CI/iOS validation
@@ -278,7 +278,7 @@ Not verified / definition-of-done blockers:
 
 - Plain Linux Swift is **not currently a supported verification target** for this package. The crypto code imports Apple-only `CryptoKit`/`CommonCrypto` directly, and Keychain/RSA functionality depends on Security.framework. Domain logic is mostly portable in principle, but do not claim Linux build/test support without first introducing a portable crypto abstraction/dependency and validating it.
 - macOS/Xcode are required for Keychain/Security framework behaviour, iOS builds, any future unsigned `.ipa` packaging and real iPad installation validation.
-- GitHub Actions `macos-15` is the intended cloud validation environment.
+- GitHub Actions `macos-26` is the intended cloud validation environment because its default Xcode 26.6 toolchain matches the validated cloud-Mac toolchain; the runner OS does not change the iOS 15 deployment target.
 
 ### Tapo open questions
 
