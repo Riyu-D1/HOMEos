@@ -6,6 +6,7 @@ public actor HomeController {
     private let eventBus: HomeEventBus
     private var adapters: [IntegrationID: any IntegrationAdapter] = [:]
     private var adapterTasks: [IntegrationID: Task<Void, Never>] = [:]
+    private var integrationCache: [IntegrationID: IntegrationInstance] = [:]
     private var deviceCache: [DeviceID: Device] = [:]
     private var healthCache: [IntegrationID: AdapterHealth] = [:]
     private var homeCache: [HomeID: Home] = [:]
@@ -18,8 +19,13 @@ public actor HomeController {
         self.eventBus = eventBus
     }
 
+    public static func defaultDatabasePath() -> String {
+        let baseURL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return baseURL.appendingPathComponent("HOMEos", isDirectory: true).appendingPathComponent("homeos.sqlite").path
+    }
+
     public static func makeDefault(databasePath: String? = nil) async throws -> HomeController {
-        let persistence = try PersistenceController(path: databasePath)
+        let persistence = try PersistenceController(path: databasePath ?? defaultDatabasePath())
         #if canImport(Security)
         let credentials: any CredentialStore = KeychainCredentialStore()
         #else
@@ -42,6 +48,17 @@ public actor HomeController {
         }
 
         roomCache = Dictionary(uniqueKeysWithValues: try await persistence.rooms().map { ($0.id, $0) })
+        let integrations = try await persistence.integrations()
+        integrationCache = Dictionary(uniqueKeysWithValues: integrations.map { ($0.id, $0) })
+        for integration in integrations where integration.isEnabled {
+            guard adapters[integration.id] == nil else { continue }
+            do {
+                let adapter = try IntegrationAdapterFactory.makeAdapter(for: integration, credentialStore: credentialStore)
+                await registerAdapter(adapter)
+            } catch {
+                await eventBus.publish(HomeEvent(kind: .diagnostic, integrationID: integration.id, summary: "Integration could not be restored", payload: ["error": .string(String(describing: error))]))
+            }
+        }
         let cachedDevices = try await persistence.devices()
         deviceCache = Dictionary(uniqueKeysWithValues: cachedDevices.map { ($0.id, $0) })
     }
@@ -91,6 +108,13 @@ public actor HomeController {
     private func handleAdapterEvent(_ event: AdapterEvent, integrationID: IntegrationID) async {
         switch event {
         case .devicesChanged(let devices):
+            let receivedIDs = Set(devices.map { $0.id })
+            let removedDevices = deviceCache.values.filter { $0.integrationID == integrationID && !receivedIDs.contains($0.id) }
+            for removed in removedDevices {
+                deviceCache.removeValue(forKey: removed.id)
+                try? await persistence.deleteDevice(id: removed.id)
+                await eventBus.publish(HomeEvent(kind: .deviceRemoved, integrationID: integrationID, deviceID: removed.id, summary: "Device removed: \(removed.name)"))
+            }
             for eventDevice in devices {
                 var device = eventDevice
                 if let existingRoomID = deviceCache[device.id]?.roomID {
@@ -116,6 +140,12 @@ public actor HomeController {
 
     private func handleAdapterHealth(_ health: AdapterHealth, integrationID: IntegrationID) async {
         healthCache[integrationID] = health
+        if var integration = integrationCache[integrationID] {
+            integration.health = health
+            integration.updatedAt = Date()
+            integrationCache[integrationID] = integration
+            try? await persistence.saveIntegration(integration)
+        }
         await eventBus.publish(HomeEvent(kind: .adapterHealthChanged, integrationID: integrationID, summary: "Adapter \(integrationID.rawValue) is \(health.state.rawValue)", payload: [
             "state": .string(health.state.rawValue),
             "message": health.message.map(StateValue.string) ?? .null
@@ -144,6 +174,31 @@ public actor HomeController {
 
     public func adapterHealth() -> [IntegrationID: AdapterHealth] {
         healthCache
+    }
+
+    public func integrations() -> [IntegrationInstance] {
+        integrationCache.values.sorted { $0.displayName < $1.displayName }
+    }
+
+    public func integration(id: IntegrationID) -> IntegrationInstance? {
+        integrationCache[id]
+    }
+
+    public func adapter(id: IntegrationID) -> (any IntegrationAdapter)? {
+        adapters[id]
+    }
+
+    @discardableResult
+    public func configureIntegration(_ kind: IntegrationKind, displayName: String? = nil, config: [String: String] = [:]) async throws -> any IntegrationAdapter {
+        let instance = IntegrationAdapterFactory.makeInstance(kind: kind, displayName: displayName, config: config)
+        let adapter = try IntegrationAdapterFactory.makeAdapter(for: instance, credentialStore: credentialStore)
+        if adapters[instance.id] != nil {
+            await unregisterAdapter(instance.id)
+        }
+        integrationCache[instance.id] = instance
+        try await persistence.saveIntegration(instance)
+        await registerAdapter(adapter)
+        return adapter
     }
 
     public func eventStream() async -> AsyncStream<HomeEvent> {

@@ -8,6 +8,7 @@ actor MockAdapter: IntegrationAdapter {
     private let events = AdapterEventBroadcaster()
     private let health = AdapterHealthBroadcaster(initial: AdapterHealth(state: .ready))
     private var device: Device
+    private var includeDevice = true
     private(set) var startCount = 0
     private(set) var stopCount = 0
 
@@ -23,12 +24,16 @@ actor MockAdapter: IntegrationAdapter {
         stopCount += 1
     }
 
+    func removeDevice() {
+        includeDevice = false
+    }
+
     func discoverDevices() async throws -> [Device] {
-        [device]
+        includeDevice ? [device] : []
     }
 
     func refreshAll() async throws {
-        events.publish(.devicesChanged([device]))
+        events.publish(.devicesChanged(includeDevice ? [device] : []))
     }
 
     func refresh(deviceID: DeviceID) async throws {}
@@ -51,6 +56,42 @@ actor MockAdapter: IntegrationAdapter {
 }
 
 struct HomeControllerTests {
+
+    @Test func configureIntegrationPersistsAndRestoresCanonicalAdapter() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+
+        let configured = try await controller.configureIntegration(.tapo)
+        let id = IntegrationAdapterFactory.canonicalInstanceID(for: .tapo)
+        #expect(configured is TapoAdapter)
+        #expect(await controller.integration(id: id)?.kind == .tapo)
+        #expect(await controller.integrations().count == 1)
+        #expect(try await persistence.integrations().map { $0.id } == [id])
+
+        let restarted = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await restarted.start()
+        let restored = try #require(await restarted.adapter(id: id))
+        #expect(restored is TapoAdapter)
+        #expect(await restarted.integration(id: id)?.kind == .tapo)
+    }
+
+    @Test func integrationAdapterFactoryUsesCanonicalIDsAndRejectsUnsupportedKinds() throws {
+        #expect(IntegrationAdapterFactory.canonicalInstanceID(for: .tapo).rawValue == "tapo.main")
+        #expect(IntegrationAdapterFactory.canonicalInstanceID(for: .hive).rawValue == "hive.main")
+        #expect(IntegrationAdapterFactory.canonicalInstanceID(for: .ring).rawValue == "ring.main")
+        let store = InMemoryCredentialStore()
+        let tapo = try IntegrationAdapterFactory.makeAdapter(for: IntegrationAdapterFactory.makeInstance(kind: .tapo), credentialStore: store)
+        let hive = try IntegrationAdapterFactory.makeAdapter(for: IntegrationAdapterFactory.makeInstance(kind: .hive), credentialStore: store)
+        let ring = try IntegrationAdapterFactory.makeAdapter(for: IntegrationAdapterFactory.makeInstance(kind: .ring), credentialStore: store)
+        #expect(tapo is TapoAdapter)
+        #expect(hive is HiveAdapter)
+        #expect(ring is RingAdapter)
+        #expect(throws: HomeCoreError.self) {
+            _ = try IntegrationAdapterFactory.makeAdapter(for: IntegrationAdapterFactory.makeInstance(kind: .homeAssistant), credentialStore: store)
+        }
+    }
+
     @Test func executeRoutesCommandToOwningAdapterAndCachesState() async throws {
         let persistence = try PersistenceController()
         let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
@@ -121,6 +162,39 @@ struct HomeControllerTests {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
         #expect(cached?.roomID == room.id)
+    }
+
+
+    @Test func devicesChangedRemovesMissingDevicesFromCacheAndPersistence() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        let deviceID = DeviceID(integrationID: "mock", nativeID: "plug")
+        let device = Device(
+            id: deviceID,
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let adapter = MockAdapter(device: device)
+        await controller.registerAdapter(adapter)
+        try await adapter.refreshAll()
+
+        for _ in 0..<20 {
+            if await controller.device(id: deviceID) != nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(await controller.device(id: deviceID) != nil)
+
+        await adapter.removeDevice()
+        try await adapter.refreshAll()
+        for _ in 0..<20 {
+            if await controller.device(id: deviceID) == nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(await controller.device(id: deviceID) == nil)
+        #expect(try await persistence.device(id: deviceID) == nil)
     }
 
     @Test func foregroundRestartAdaptersBeforeRefresh() async throws {

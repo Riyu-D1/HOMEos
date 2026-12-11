@@ -135,18 +135,8 @@ public struct HomeCoreCLI: Sendable {
     }
 
     public static let liveAdapterFactory: AdapterFactory = { kind, credentialStore in
-        let id = IntegrationID(rawValue: "\(kind.rawValue).main")
-        let instance = IntegrationInstance(id: id, kind: kind, displayName: kind.rawValue.capitalized)
-        switch kind {
-        case .tapo:
-            return TapoAdapter(instance: instance, credentialStore: credentialStore)
-        case .hive:
-            return HiveAdapter(instance: instance, credentialStore: credentialStore)
-        case .ring:
-            return RingAdapter(instance: instance, credentialStore: credentialStore)
-        case .homeAssistant, .ringBridge:
-            throw CLIError.unsupportedIntegration(kind.rawValue)
-        }
+        let instance = IntegrationAdapterFactory.makeInstance(kind: kind)
+        return try IntegrationAdapterFactory.makeAdapter(for: instance, credentialStore: credentialStore)
     }
 
     public func run(arguments: [String]) async -> Int {

@@ -218,6 +218,12 @@ public actor PersistenceController {
         }
     }
 
+    public func deleteDevice(id: DeviceID) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM devices WHERE id = ?", arguments: [id.rawValue])
+        }
+    }
+
     public func devices() throws -> [Device] {
         try dbQueue.read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM devices ORDER BY name").compactMap { row in
