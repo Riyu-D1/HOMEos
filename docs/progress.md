@@ -65,7 +65,7 @@ The repository is still private. CI remains red and logs remain unavailable, so 
 | HomeCore foundation | macOS `swift build` passes | domain model, adapter protocol, persistence, credential-store abstraction, event bus, `HomeController` facade |
 | No-server/no-bridge cleanup | **94/94 tests pass on macOS after cleanup** | `IntegrationKind` is limited to Tapo/Hive/Ring; bridge configuration/auth/event/error cases and Node-bridge ignore rules are removed; architecture/contract no longer describe a HOMEos bridge or Home Assistant-server adapter |
 | HomeController lifecycle refinement | **103/103 tests pass on macOS at its reviewed head** | uniform adapter sign-out, integration removal, room rename/delete with device unassignment, persisted lifecycle/command events, live loading state, replacement-adapter shutdown, and Tapo/Hive start retry after missing credentials are fixed |
-| Complete HomeCore test suite | **128 tests in 18 suites pass on macOS** | plain `swift test` on the cloud Mac after the Hive schedule implementation |
+| Complete HomeCore test suite | **130 tests in 18 suites pass on macOS** | plain `swift test` on the cloud Mac after the Hive schedule implementation |
 | Tapo KLAP v1/v2 crypto | fixture/reference-vector tested | exact upstream-derived vectors for auth hashes, handshake digests, AES-CBC payloads, sequence/signature validation |
 | Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough |
 | Tapo UDP discovery framing | reference-vector tested | XOR algorithm, CRC32, modern discovery header/CRC framing, RSA OAEP-SHA1 round trip |
@@ -81,7 +81,7 @@ The repository is still private. CI remains red and logs remain unavailable, so 
 | Hive commands | scripted end-to-end fixture tested | heating setpoint/mode/boost start/stop, hot-water mode/boost start/stop, plug/light power, brightness, colour temperature and HSV payloads; writes are followed by whole-home verification refresh; offline devices reject writes before network I/O |
 | Hive polling/cache failure behaviour | scripted fixture tested | 120-second effective gate, no duplicate immediate refresh, failed cloud fetch marks cached state stale without changing the last known connectivity state, empty product/device data requires reauthentication |
 | Hive temperature-unit boundary | synthetic fixture tested only | canonical Celsius internally; Fahrenheit-labelled account values convert at read/write boundaries; physical 5–32 °C limits are not incorrectly converted |
-| Hive weekly schedules | scripted end-to-end fixture tested only | heating/TRV and hot-water whole-week read/replace, exact seven-day/non-empty/unique-minute validation, canonical Celsius values, account timezone annotation, nested JSON writes, forced post-write refresh, exact verification failure when a write is accepted but not stored, and CLI JSON/file round trip; no live Hive account has been contacted |
+| Hive weekly schedules | scripted end-to-end fixture tested only | heating/TRV and hot-water whole-week read/replace, exact seven-day/non-empty/unique-minute validation, canonical Celsius values, account timezone annotation, nested JSON writes, forced post-write refresh, exact verification failure when a write is accepted but not stored, CLI JSON/file round trip, and deterministic pyhive-style now/next/later boundary/week-wrap derivation; no live Hive account has been contacted |
 | Ring OAuth/session/device API | scripted cloud fixture tested | form/Basic-auth OAuth shape, hardware id, 2FA continuation/retry, wrapped refresh-token decoding, single-flight refresh rotation, unauthorized retry, 12-hour session refresh, bearer/hardware headers |
 | Ring capability mapping | synthetic fixture tested | camera metadata, connectivity, battery, motion/ding event-history capability, camera light and siren from modelled Ring payload fields |
 | Ring commands/history | scripted end-to-end fixture tested | floodlight/siren endpoint selection with JSON-null PUT bodies, capability rejection, post-write verification refresh, pinned doorbell-history parsing including lossless 64-bit ding IDs, HomeController capability routing |
@@ -134,7 +134,7 @@ The backend implementation therefore reaches the requested code/test/package mil
 
 ### Hive
 
-- Heating/hot-water schedules as a generic canonical capability, plus a pyhive-style now/next/later derivation. Adapter-specific whole-week read/replace is implemented and fixture-tested, but still needs real-device verification before it is treated as proven.
+- Heating/hot-water schedules as a generic canonical capability. Adapter-specific whole-week read/replace and pyhive-style now/next/later derivation are implemented and fixture-tested, but still need real-device verification before they are treated as proven.
 - Heat on Demand (`autoBoost`) control.
 - Sense smoke/CO/glass-break/dog-bark detection. These need accurate safety-sensor capability types; they must not be misrepresented as generic motion events.
 - Siren/alarm control panel and standalone hub diagnostic devices. Security semantics need deliberate modelling and confirmations.
