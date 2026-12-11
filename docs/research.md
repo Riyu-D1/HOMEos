@@ -28,7 +28,9 @@ This document is intentionally conservative. “Feasible” means a credible imp
 | Home Assistant | Optional direct REST/WebSocket adapter to a user-run HA server | **High** | **No additional HOMEos bridge**; HA itself is the user's server | User must operate HA; access token/network reachability; background event delivery impossible while iPad app is suspended. |
 | AI assistant | Provider-independent HTTPS tool-calling layer (OpenAI-compatible and Anthropic-shaped providers) | **High** as a cloud client | **No HOMEos bridge** | Requires internet and user-supplied provider key; no useful on-device LLM on A8/2 GB; safety confirmations must be deterministic rather than delegated to the model. |
 
-The most important architectural consequence is unchanged: **Tapo and Hive can and should work with the optional bridge switched off. Ring is the only ecosystem where the bridge is technically justified for full functionality.**
+The most important architectural consequence is unchanged: **Tapo and Hive can and should work fully inside the app. Ring is the only ecosystem where full realtime/video functionality would technically benefit from external infrastructure.**
+
+> Current-constraint correction (2026-12-11): the user now explicitly forbids a server or bridge of any kind. Later references in this document to an optional bridge, Node service, FFmpeg/go2rtc or official backend are retained only as technical evidence about what those features would require. They are not implementation permission and must not be built under the current constraints.
 
 
 ## Home Assistant core as the primary implementation reference
@@ -446,12 +448,12 @@ Pinned HA behaviour (`ring-doorbell==0.11.0`) supplies the concrete implementati
 | Refresh token rotation | Reverse-engineered | Official OAuth refresh | High | Implement central token persistence/refresh; treat rotation as normal. |
 | Device/location listing | Reverse-engineered | Official | High | Native REST decoding feasible. |
 | Camera health/battery/connectivity | Reverse-engineered | Official status/capabilities | High | Expose conditionally per model. |
-| Motion/ding events | Reverse-engineered FCM push | Official public webhooks | Low natively | Bridge baseline; optionally poll event history when bridge absent. |
+| Motion/ding events | Reverse-engineered FCM push | Official public webhooks | Low natively | Native baseline polls event history and is delayed; realtime push is unavailable under the user's no-server/no-bridge constraint. |
 | Snapshots | Reverse-engineered endpoint | Official image snapshot flow, subscription gated | Medium/high | Native request/fetch for unofficial path; exact freshness/frequency needs real-device validation. |
 | Recorded event list/history | Reverse-engineered | Official event history, subscription gated | High for metadata | Native metadata listing feasible; playback/download through authenticated URL or bridge. |
 | Recording playback/download | Reverse-engineered | Official MP4 media clips, subscription/encryption caveats | Medium | Native download/play of MP4 may work; bridge can proxy/transcode if needed. |
-| Live view | Reverse-engineered WebRTC | Official WHEP/RTSPS, backend/subscription gated | Low for robust native A8 playback | Bridge baseline. Expose HLS or another AVPlayer-compatible local stream to the app. |
-| Camera light/siren controls | Reverse-engineered | Mostly absent/limited in official partner surface | Medium | Defer; sensitive/safety controls need confirmation gates anyway. |
+| Live view | Reverse-engineered WebRTC | Official WHEP/RTSPS, backend/subscription gated | Low for robust native A8 playback | Not in the native baseline. Do not pretend support; revisit only if the user explicitly relaxes the no-server/no-bridge constraint or accepts a native WebRTC dependency. |
+| Camera light/siren controls | Reverse-engineered | Mostly absent/limited in official partner surface | Medium | Implement capability-gated native control; siren remains a sensitive command. |
 | Motion/settings writes | Reverse-engineered | Mostly read-only official configurations | Medium | Defer; not core brief requirement. |
 | End-to-end encrypted video | Not realistically available | Officially acknowledged unreadable | Low | Detect/report unsupported rather than failing mysteriously. |
 
@@ -465,19 +467,35 @@ The research-backed baseline is:
   - location/device discovery;
   - camera state/health/battery;
   - snapshot/recording metadata where feasible;
-  - explicit degraded mode when the bridge is absent.
-- **Optional local bridge** for:
-  - continuous FCM motion/ding ingestion;
-  - storing missed events while the iPad is suspended;
-  - establishing Ring WebRTC sessions;
-  - producing an iPad-playable local HLS stream (H.264/AAC) or snapshot JPEGs;
-  - authenticated LAN HTTP/WebSocket API consumed by the native Ring adapter.
-- **Future optional official backend mode**:
-  - same bridge process could authenticate through the official private-app flow and use official RTSPS/media/history endpoints;
-  - this should be modular rather than a rewrite;
-  - do not require it because it may impose subscription/developer setup costs.
+  - camera light/siren commands behind capability and sensitivity gates;
+  - one-minute polling of device data and recent event history;
+  - explicit degraded mode for realtime push and live view.
+- **No server or bridge implementation** under the user's current hard constraint. FCM push ingestion, missed-event collection while the iPad is suspended, WebRTC live view and any official partner backend are therefore out of scope rather than hidden dependencies.
+- **Possible future official mode only if constraints change**: the official private-app flow still requires backend infrastructure, developer onboarding/allowlisting, public webhooks for push-style events and possibly a paid Ring Protect plan/trial.
 
-This satisfies the user's hard requirement: **Tapo and Hive work fully with the bridge off; Ring degrades honestly rather than pretending native push/live video are simple.**
+This satisfies the user's hard requirement by making Ring honest but degraded: devices, snapshots/history metadata and supported controls are native; realtime push and live video are explicitly unavailable rather than simulated.
+
+
+## 3.7 Native implementation result — 2026-12-11
+
+The first native Ring baseline now exists in `Sources/HomeCore/Ring/` and is fixture/scripted-cloud tested. It implements the evidence above as follows:
+
+- password/refresh OAuth grants with `ring_official_android`, `client` scope, form-encoded pinned-`ring-doorbell` request bodies, HTTP Basic client authentication, the Android user agent used by `ring-client-api`, hardware id, `2fa-support` and `2fa-code` handling for HTTP 412;
+- raw refresh-token login plus decoding of `ring-client-api`'s base64 wrapped token shape (`rt`/`hid`); push credentials in `pnc` are intentionally unused because FCM push is out of scope;
+- access-token refresh before expiry, refresh-token rotation persistence, one retry after an unauthorized API response, and session recreation after token refresh or after 12 hours;
+- `/clients_api/session`, `/clients_api/ring_devices`, pinned `/clients_api/doorbots/{id}/history` event history with lossless 64-bit ding-ID parsing, freshness-bounded snapshot requests, recording-URL, floodlight and siren endpoints (including the JSON `null` PUT body required by current Ring servers);
+- camera/doorbell mapping into HomeCore capabilities for camera metadata, connectivity, battery, motion/ding event history, camera light and siren;
+- one-minute polling for devices and recent event history. Existing history is treated as a baseline so old events are not replayed as new after startup;
+- HomeController routing/validation, including sensitive siren commands.
+
+Important limits verified by design rather than live devices:
+
+- no live Ring account or camera has been contacted;
+- realtime motion/ding push is not implemented because the reference implementation depends on Android FCM push-receiver semantics;
+- live view/WebRTC is not implemented because robust native WebRTC playback is a poor fit for the iPad mini 4/A8 target and the user forbids a server/bridge;
+- event freshness is therefore normally up to the one-minute poll interval plus Ring cloud/history latency;
+- exact subscription, Ring Edge/end-to-end-encryption and per-model light/siren behaviour still need real-account validation if the user later chooses to provide a test account interactively.
+
 
 ---
 

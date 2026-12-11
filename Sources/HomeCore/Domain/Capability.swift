@@ -17,6 +17,8 @@ public enum CapabilityKind: String, Codable, Sendable, CaseIterable {
     case connectivity
     case energyMetering
     case contactSensor
+    case cameraLight
+    case siren
 }
 
 public enum ThermostatMode: String, Codable, Sendable, CaseIterable {
@@ -147,6 +149,14 @@ public struct ContactSensorCapability: Hashable, Codable, Sendable {
     public init() {}
 }
 
+public struct CameraLightCapability: Hashable, Codable, Sendable {
+    public init() {}
+}
+
+public struct SirenCapability: Hashable, Codable, Sendable {
+    public init() {}
+}
+
 public enum Capability: Hashable, Codable, Sendable {
     case power(PowerCapability)
     case brightness(BrightnessCapability)
@@ -164,6 +174,8 @@ public enum Capability: Hashable, Codable, Sendable {
     case connectivity(ConnectivityCapability)
     case energyMetering(EnergyMeteringCapability)
     case contactSensor(ContactSensorCapability)
+    case cameraLight(CameraLightCapability)
+    case siren(SirenCapability)
 
     public var kind: CapabilityKind {
         switch self {
@@ -183,6 +195,8 @@ public enum Capability: Hashable, Codable, Sendable {
         case .connectivity: return .connectivity
         case .energyMetering: return .energyMetering
         case .contactSensor: return .contactSensor
+        case .cameraLight: return .cameraLight
+        case .siren: return .siren
         }
     }
 }

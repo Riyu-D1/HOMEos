@@ -1,0 +1,507 @@
+import Foundation
+
+public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
+    public typealias Sleep = @Sendable (TimeInterval) async -> Void
+
+    public let integrationID: IntegrationID
+    public let kind: IntegrationKind = .ring
+
+    private let instance: IntegrationInstance
+    private let credentialStore: any CredentialStore
+    private let client: RingAPIClient
+    private let pollInterval: TimeInterval
+    private let commandRefreshDelay: TimeInterval
+    private let sleep: Sleep
+    private let eventBroadcaster = AdapterEventBroadcaster()
+    private let healthBroadcaster = AdapterHealthBroadcaster(initial: .notConfigured)
+    private let refreshSemaphore = AsyncSemaphore(value: 1)
+
+    private var storedSession: RingStoredSession?
+    private var pendingUsername: String?
+    private var pendingPassword: String?
+    private var pendingHardwareID: String?
+    private var contexts: [DeviceID: Device] = [:]
+    private var pollingTask: Task<Void, Never>?
+    private var sessionCreated = false
+    private var sessionCreatedAt: Date?
+    private var started = false
+    private var seenEventIDs: Set<String> = []
+    private var seenEventOrder: [String] = []
+    private var establishedEventDeviceIDs: Set<DeviceID> = []
+
+    public init(
+        instance: IntegrationInstance,
+        credentialStore: any CredentialStore,
+        httpClient: any HTTPClient = URLSessionHTTPClient()
+    ) {
+        self.init(
+            instance: instance,
+            credentialStore: credentialStore,
+            client: RingAPIClient(httpClient: httpClient),
+            pollInterval: 60,
+            commandRefreshDelay: 5,
+            sleep: { seconds in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            }
+        )
+    }
+
+    init(
+        instance: IntegrationInstance,
+        credentialStore: any CredentialStore,
+        client: RingAPIClient,
+        pollInterval: TimeInterval,
+        commandRefreshDelay: TimeInterval,
+        sleep: @escaping Sleep
+    ) {
+        self.instance = instance
+        self.integrationID = instance.id
+        self.credentialStore = credentialStore
+        self.client = client
+        self.pollInterval = pollInterval
+        self.commandRefreshDelay = commandRefreshDelay
+        self.sleep = sleep
+    }
+
+    public nonisolated func eventStream() -> AsyncStream<AdapterEvent> {
+        eventBroadcaster.stream()
+    }
+
+    public nonisolated func healthStream() -> AsyncStream<AdapterHealth> {
+        healthBroadcaster.stream()
+    }
+
+    public func start() async throws {
+        guard !started else { return }
+        started = true
+        storedSession = try await loadSession()
+        guard storedSession != nil else {
+            started = false
+            publishHealth(AdapterHealth(state: .needsAuthentication, message: "Ring username/password or refresh token is required"))
+            return
+        }
+        publishHealth(AdapterHealth(state: .authenticating, message: "Connecting to Ring"))
+        do {
+            _ = try await discoverDevices()
+            await refreshEventHistory()
+            publishNativeDegradedHealth()
+            startPollingIfNeeded()
+        } catch {
+            started = false
+            let state: AdapterHealthState = isAuthenticationFailure(error) ? .needsAuthentication : .offline
+            publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? Date().addingTimeInterval(30) : nil))
+            throw error
+        }
+    }
+
+    public func stop() async {
+        started = false
+        pollingTask?.cancel()
+        pollingTask = nil
+    }
+
+    public func discoverDevices() async throws -> [Device] {
+        try await fetchRingDevices()
+    }
+
+    public func refreshAll() async throws {
+        _ = try await fetchRingDevices()
+        await refreshEventHistory()
+    }
+
+    public func refresh(deviceID: DeviceID) async throws {
+        guard contexts[deviceID] != nil else {
+            throw HomeCoreError.deviceUnavailable("Unknown Ring device \(deviceID.rawValue)")
+        }
+        _ = try await fetchRingDevices()
+    }
+
+    public func execute(_ command: DeviceCommand, on deviceID: DeviceID) async throws -> CommandResult {
+        guard let device = contexts[deviceID] else {
+            throw HomeCoreError.deviceUnavailable("Unknown Ring device \(deviceID.rawValue)")
+        }
+        try device.validate(command)
+
+        switch command {
+        case .setCameraLight(let on):
+            try await authenticatedRequest { session in
+                try await client.setCameraLight(on, deviceNativeID: device.nativeID, accessToken: session.tokens.accessToken, hardwareID: session.hardwareID)
+            }
+        case .setSiren(let on):
+            try await authenticatedRequest { session in
+                try await client.setSiren(on, deviceNativeID: device.nativeID, accessToken: session.tokens.accessToken, hardwareID: session.hardwareID)
+            }
+        default:
+            throw CommandValidationError.unsupportedCapability(command.capabilityKind)
+        }
+
+        var updated = device
+        switch command {
+        case .setCameraLight(let on): updated.state[.cameraLightOn] = .bool(on)
+        case .setSiren(let on): updated.state[.sirenActive] = .bool(on)
+        default: break
+        }
+        contexts[deviceID] = updated
+        eventBroadcaster.publish(.deviceStateChanged(updated))
+
+        var refreshed = false
+        var message: String?
+        if commandRefreshDelay > 0 {
+            await sleep(commandRefreshDelay)
+        }
+        do {
+            _ = try await fetchRingDevices()
+            refreshed = true
+        } catch {
+            message = "Command accepted but verification refresh failed: \(redactedErrorMessage(error))"
+        }
+        return CommandResult(deviceID: deviceID, command: command, status: .completed, refreshPerformed: refreshed, message: message)
+    }
+
+    public func beginAuthentication(_ input: AuthenticationInput) async throws -> AuthenticationContinuation {
+        switch input {
+        case .usernamePassword(let username, let password):
+            let hardwareID = storedSession?.hardwareID ?? UUID().uuidString.lowercased()
+            pendingUsername = username
+            pendingPassword = password
+            pendingHardwareID = hardwareID
+            return try await passwordLogin(username: username, password: password, hardwareID: hardwareID, oneTimeCode: nil)
+        case .refreshToken(let token):
+            return try await refreshTokenLogin(token)
+        default:
+            return .needsPassword(prompt: "Enter the Ring account username and password")
+        }
+    }
+
+    public func continueAuthentication(_ input: AuthenticationInput) async throws -> AuthenticationContinuation {
+        guard case .oneTimeCode(let code) = input else {
+            return .needsOneTimeCode(prompt: "Enter the Ring verification code")
+        }
+        guard let username = pendingUsername, let password = pendingPassword, let hardwareID = pendingHardwareID else {
+            return .failed(message: "Ring authentication session expired; start again")
+        }
+        do {
+            return try await passwordLogin(username: username, password: password, hardwareID: hardwareID, oneTimeCode: code)
+        } catch RingError.invalidOneTimeCode {
+            return .needsOneTimeCode(prompt: "Invalid Ring verification code; try again")
+        }
+    }
+
+    public func cancelAuthentication() async {
+        pendingUsername = nil
+        pendingPassword = nil
+        pendingHardwareID = nil
+        publishHealth(AdapterHealth(state: .needsAuthentication, message: "Ring authentication was cancelled"))
+    }
+
+    public func signOut() async throws {
+        pollingTask?.cancel()
+        pollingTask = nil
+        started = false
+        storedSession = nil
+        contexts = [:]
+        sessionCreated = false
+        sessionCreatedAt = nil
+        let empty: RingStoredSession? = nil
+        try await credentialStore.setValue(empty, for: credentialKey())
+        publishHealth(.notConfigured)
+    }
+
+    public func eventHistory(deviceID: DeviceID, limit: Int = 10) async throws -> [RingEventRecord] {
+        guard let device = contexts[deviceID] else {
+            throw HomeCoreError.deviceUnavailable("Unknown Ring device \(deviceID.rawValue)")
+        }
+        let response = try await authenticatedRequest { session in
+            try await client.deviceHistory(deviceNativeID: device.nativeID, limit: limit, accessToken: session.tokens.accessToken, hardwareID: session.hardwareID)
+        }
+        return try RingDeviceMapper.events(from: response, deviceNativeID: device.nativeID)
+    }
+
+    public func snapshot(deviceID: DeviceID) async throws -> Data {
+        guard let device = contexts[deviceID] else {
+            throw HomeCoreError.deviceUnavailable("Unknown Ring device \(deviceID.rawValue)")
+        }
+        guard device.connectivity == .online else {
+            throw HomeCoreError.deviceUnavailable("Ring device \(deviceID.rawValue) is offline")
+        }
+        return try await authenticatedRequest { session in
+            try await client.snapshot(deviceNativeID: device.nativeID, accessToken: session.tokens.accessToken, hardwareID: session.hardwareID)
+        }
+    }
+
+    public func recordingURL(deviceID: DeviceID, dingID: String, transcoded: Bool = false) async throws -> URL {
+        guard contexts[deviceID] != nil else {
+            throw HomeCoreError.deviceUnavailable("Unknown Ring device \(deviceID.rawValue)")
+        }
+        return try await authenticatedRequest { session in
+            try await client.recordingURL(dingID: dingID, transcoded: transcoded, accessToken: session.tokens.accessToken, hardwareID: session.hardwareID)
+        }
+    }
+
+    private func passwordLogin(username: String, password: String, hardwareID: String, oneTimeCode: String?) async throws -> AuthenticationContinuation {
+        publishHealth(AdapterHealth(state: .authenticating, message: "Authenticating with Ring"))
+        do {
+            let result = try await client.passwordLogin(username: username, password: password, hardwareID: hardwareID, oneTimeCode: oneTimeCode)
+            switch result {
+            case .authenticated(let tokens):
+                let session = RingStoredSession(hardwareID: hardwareID, tokens: tokens, username: username)
+                try await persist(session: session)
+                pendingUsername = nil
+                pendingPassword = nil
+                pendingHardwareID = nil
+                sessionCreated = false
+                sessionCreatedAt = nil
+                publishNativeDegradedHealth()
+                if started {
+                    startPollingIfNeeded()
+                }
+                return .authenticated
+            case .needsOneTimeCode(let prompt):
+                publishHealth(AdapterHealth(state: .needsAuthentication, message: prompt))
+                return .needsOneTimeCode(prompt: prompt)
+            }
+        } catch RingError.invalidOneTimeCode {
+            let prompt = "Invalid Ring verification code; try again"
+            publishHealth(AdapterHealth(state: .needsAuthentication, message: prompt))
+            return .needsOneTimeCode(prompt: prompt)
+        } catch {
+            pendingUsername = nil
+            pendingPassword = nil
+            pendingHardwareID = nil
+            let message = redactedErrorMessage(error).replacingOccurrences(of: password, with: "<redacted>")
+            publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
+            return .failed(message: message)
+        }
+    }
+
+    private func refreshTokenLogin(_ token: String) async throws -> AuthenticationContinuation {
+        let parsed = parseRefreshToken(token)
+        publishHealth(AdapterHealth(state: .authenticating, message: "Refreshing Ring token"))
+        do {
+            let tokens = try await client.refresh(refreshToken: parsed.refreshToken, hardwareID: parsed.hardwareID)
+            let session = RingStoredSession(hardwareID: parsed.hardwareID, tokens: tokens, username: storedSession?.username)
+            try await persist(session: session)
+            sessionCreated = false
+            sessionCreatedAt = nil
+            publishNativeDegradedHealth()
+            if started {
+                startPollingIfNeeded()
+            }
+            return .authenticated
+        } catch {
+            let message = redactedErrorMessage(error)
+            publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
+            return .failed(message: message)
+        }
+    }
+
+    private func parseRefreshToken(_ token: String) -> (refreshToken: String, hardwareID: String) {
+        let trimmedToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let data = Data(base64Encoded: trimmedToken, options: .ignoreUnknownCharacters),
+           let object = try? JSONValue.decode(data: data),
+           let refreshToken = object["rt"]?.stringValue {
+            return (refreshToken, object["hid"]?.stringValue ?? storedSession?.hardwareID ?? UUID().uuidString.lowercased())
+        }
+        return (trimmedToken, storedSession?.hardwareID ?? UUID().uuidString.lowercased())
+    }
+
+    private func fetchRingDevices() async throws -> [Device] {
+        let response = try await authenticatedRequest { session in
+            try await client.ringDevices(accessToken: session.tokens.accessToken, hardwareID: session.hardwareID)
+        }
+        let mapped = RingDeviceMapper.devices(from: response, integrationID: integrationID)
+        var devices: [Device] = []
+        var newContexts: [DeviceID: Device] = [:]
+        for item in mapped {
+            var device = item
+            device.roomID = contexts[device.id]?.roomID
+            if let previous = contexts[device.id], semanticallyEquivalent(device, previous) {
+                device.state.updatedAt = previous.state.updatedAt
+            }
+            newContexts[device.id] = device
+            devices.append(device)
+        }
+        contexts = newContexts
+        eventBroadcaster.publish(.devicesChanged(devices))
+        return devices.sorted { $0.id.rawValue < $1.id.rawValue }
+    }
+
+    private func refreshEventHistory() async {
+        for device in contexts.values.sorted(by: { $0.id.rawValue < $1.id.rawValue }) {
+            guard device.supports(.motionEvents) || device.supports(.dingEvents) else { continue }
+            do {
+                let events = try await eventHistory(deviceID: device.id, limit: 10)
+                publishNewEvents(events, for: device)
+            } catch {
+                await publishDiagnostic("Ring event history refresh failed for \(device.name)", error: error)
+            }
+        }
+    }
+
+    private func publishNewEvents(_ events: [RingEventRecord], for device: Device) {
+        let newEvents = events.filter { !seenEventIDs.contains($0.id) }.sorted { ($0.occurredAt ?? .distantPast) < ($1.occurredAt ?? .distantPast) }
+        for event in events where seenEventIDs.insert(event.id).inserted {
+            seenEventOrder.append(event.id)
+        }
+        if seenEventOrder.count > 1_000 {
+            let removed = seenEventOrder.prefix(seenEventOrder.count - 1_000)
+            seenEventIDs.subtract(removed)
+            seenEventOrder.removeFirst(removed.count)
+        }
+        guard establishedEventDeviceIDs.contains(device.id) else {
+            establishedEventDeviceIDs.insert(device.id)
+            return
+        }
+        for event in newEvents {
+            let kind: HomeEventKind? = event.kind == "motion" ? .ringMotion : (event.kind == "ding" ? .ringDing : nil)
+            guard let kind else { continue }
+            eventBroadcaster.publish(.homeEvent(HomeEvent(
+                kind: kind,
+                integrationID: integrationID,
+                deviceID: device.id,
+                occurredAt: event.occurredAt ?? Date(),
+                summary: event.kind == "motion" ? "Motion detected by \(device.name)" : "Doorbell pressed at \(device.name)",
+                payload: [
+                    "ring.eventID": .string(event.id),
+                    "ring.state": event.state.map(StateValue.string) ?? .null,
+                    "ring.recordingStatus": event.recordingStatus.map(StateValue.string) ?? .null
+                ]
+            )))
+        }
+    }
+
+    private func authenticatedRequest<T>(_ operation: (RingStoredSession) async throws -> T) async throws -> T {
+        var attemptedAccessToken: String?
+        do {
+            let session = try await prepareSession()
+            attemptedAccessToken = session.tokens.accessToken
+            return try await operation(session)
+        } catch RingError.unauthorized {
+            _ = try await refreshStoredSession(supersedingUnauthorizedAccessToken: attemptedAccessToken)
+            let session = try await prepareSession()
+            return try await operation(session)
+        }
+    }
+
+    private func prepareSession() async throws -> RingStoredSession {
+        let session = try await ensureFreshSession()
+        let sessionIsExpired = sessionCreatedAt.map { Date().timeIntervalSince($0) >= 12 * 60 * 60 } ?? true
+        if !sessionCreated || sessionIsExpired {
+            try await client.createSession(accessToken: session.tokens.accessToken, hardwareID: session.hardwareID, deviceModel: instance.config["deviceModel"] ?? "ring-doorbell:HOMEos")
+            sessionCreated = true
+            sessionCreatedAt = Date()
+        }
+        return session
+    }
+
+    private func ensureFreshSession() async throws -> RingStoredSession {
+        if storedSession == nil {
+            storedSession = try await loadSession()
+        }
+        guard let session = storedSession else {
+            publishHealth(AdapterHealth(state: .needsAuthentication, message: "Ring username/password or refresh token is required"))
+            throw HomeCoreError.notConfigured("Ring credentials are missing")
+        }
+        guard session.tokens.refreshDue(at: Date()) else { return session }
+        return try await refreshStoredSession()
+    }
+
+    private func refreshStoredSession(supersedingUnauthorizedAccessToken: String? = nil) async throws -> RingStoredSession {
+        guard let session = storedSession else { throw RingError.missingSession }
+        if supersedingUnauthorizedAccessToken == nil && !session.tokens.refreshDue(at: Date()) { return session }
+
+        await refreshSemaphore.wait()
+        do {
+            var current = storedSession ?? session
+            if let supersededAccessToken = supersedingUnauthorizedAccessToken,
+               current.tokens.accessToken != supersededAccessToken,
+               !current.tokens.refreshDue(at: Date()) {
+                await refreshSemaphore.signal()
+                return current
+            }
+            if supersedingUnauthorizedAccessToken == nil && !current.tokens.refreshDue(at: Date()) {
+                await refreshSemaphore.signal()
+                return current
+            }
+            do {
+                let tokens = try await client.refresh(refreshToken: current.tokens.refreshToken, hardwareID: current.hardwareID)
+                current.tokens = tokens
+                try await persist(session: current)
+                sessionCreated = false
+                sessionCreatedAt = nil
+            } catch RingError.reauthenticationRequired {
+                publishHealth(AdapterHealth(state: .needsAuthentication, message: RingError.reauthenticationRequired.description))
+                throw RingError.reauthenticationRequired
+            }
+            await refreshSemaphore.signal()
+            return current
+        } catch {
+            await refreshSemaphore.signal()
+            throw error
+        }
+    }
+
+    private func persist(session: RingStoredSession) async throws {
+        storedSession = session
+        try await credentialStore.setValue(session, for: credentialKey())
+    }
+
+    private func loadSession() async throws -> RingStoredSession? {
+        try await credentialStore.value(for: credentialKey(), as: RingStoredSession.self)
+    }
+
+    private func credentialKey() -> CredentialKey {
+        CredentialKey(rawValue: "homeos.ring.\(integrationID.rawValue).session")
+    }
+
+    private func startPollingIfNeeded() {
+        pollingTask?.cancel()
+        pollingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(self?.pollInterval ?? 60) * 1_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                try? await self.refreshAll()
+            }
+        }
+    }
+
+    private func publishNativeDegradedHealth() {
+        publishHealth(AdapterHealth(
+            state: .degraded,
+            message: "Ring devices and polled history are available; realtime push and live view are unavailable in the native baseline",
+            affectedCapabilities: [.camera, .motionEvents, .dingEvents]
+        ))
+    }
+
+    private func publishHealth(_ health: AdapterHealth) {
+        healthBroadcaster.publish(health)
+    }
+
+    private func publishDiagnostic(_ summary: String, error: Error) async {
+        eventBroadcaster.publish(.homeEvent(HomeEvent(kind: .diagnostic, integrationID: integrationID, summary: summary, payload: ["error": .string(redactedErrorMessage(error))])))
+    }
+
+    private func isAuthenticationFailure(_ error: Error) -> Bool {
+        if let ringError = error as? RingError {
+            switch ringError {
+            case .missingSession, .invalidUsernameOrPassword, .invalidOneTimeCode, .reauthenticationRequired, .unauthorized:
+                return true
+            default:
+                return false
+            }
+        }
+        return false
+    }
+
+    private func redactedErrorMessage(_ error: Error) -> String {
+        var message = String(describing: error)
+        for secret in [storedSession?.tokens.accessToken, storedSession?.tokens.refreshToken, pendingPassword].compactMap({ $0 }) where !secret.isEmpty {
+            message = message.replacingOccurrences(of: secret, with: "<redacted>")
+        }
+        return message
+    }
+
+    private func semanticallyEquivalent(_ lhs: Device, _ rhs: Device) -> Bool {
+        lhs.name == rhs.name && lhs.capabilities == rhs.capabilities && lhs.state.values == rhs.state.values && lhs.connectivity == rhs.connectivity
+    }
+}

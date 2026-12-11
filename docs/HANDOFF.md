@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-11
 
-This repository is the complete handoff source for the next Devin Cloud session. Do not rely on local files outside the repo. The user's product constraints remain authoritative: native Swift only, iPad mini 4/A8/2 GB RAM, iPadOS 15 deployment target, no mandatory server, no web-view UI, no SwiftUI frontend in this phase.
+This repository is the complete handoff source for the next Devin Cloud session. Do not rely on local files outside the repo. The user's product constraints remain authoritative: native Swift only, iPad mini 4/A8/2 GB RAM, iPadOS 15 deployment target, no server or bridge, no web-view UI, no SwiftUI frontend in this phase.
 
 ## 0. Cloud-session orientation correction — 2026-12-11
 
@@ -63,7 +63,7 @@ No currently known test is flaky. One Hive event-ordering race in `failedWholeHo
 ### Repository/research/architecture foundation
 
 - `docs/research.md` contains per-ecosystem feasibility classification, dependency pins, source links, risks and behavioural notes.
-- `docs/architecture.md` contains the system design, Mermaid diagrams, adapter/capability model, authentication model, persistence/event design, AI plan, bridge plan and CLI/frontend boundaries.
+- `docs/architecture.md` contains the system design, Mermaid diagrams, adapter/capability model, authentication model, persistence/event design, AI plan and CLI/frontend boundaries. Its older optional-bridge material is superseded by the user's current no-server/no-bridge constraint.
 - The original product brief is preserved under `docs/brief/`.
 - `AGENTS.md` records build/test and dependency/security rules for future agents.
 
@@ -113,6 +113,19 @@ Implemented under `Sources/HomeCore/Hive/`:
 - redaction of stored/pending credentials, device secrets, tokens and JWT-shaped strings in user-facing error/health messages.
 
 Verification is extensive but still fixture/scripted-reference based. In particular, deterministic synthetic vectors validate password-SRP and device-SRP keys/signatures, and the adapted pyhive anonymised `/nodes/all` payload validates real response shapes. No live Hive account has been contacted.
+
+### Ring native cloud adapter milestone
+
+Implemented under `Sources/HomeCore/Ring/`:
+
+- form-encoded password/2FA OAuth login with Basic client authentication, hardware-ID persistence, single-flight refresh-token rotation and wrapped `ring-client-api` refresh-token decoding;
+- Ring session creation/recreation, authenticated device fetch, pinned doorbell-history fetch, freshness-bounded snapshot/recording URL helpers, floodlight and siren endpoints;
+- camera/doorbell mapping into camera, connectivity, battery, motion/ding event-history, camera-light and siren capabilities;
+- one-minute polling with old-event baseline suppression and honest degraded health because realtime push/live view are unavailable in the native baseline;
+- HomeController capability routing, with siren marked sensitive in the shared command model;
+- a root-cause event-broadcaster fix so late facade observers replay the adapter's latest device snapshot instead of missing initial discovery.
+
+Verification is scripted-cloud/synthetic-fixture based only. No live Ring account or camera has been contacted. Realtime push and WebRTC live view remain unavailable under the user's no-server/no-bridge constraint.
 
 ## 3. In-progress work and next concrete steps
 
@@ -167,13 +180,12 @@ Next concrete steps:
 
 ## 4. Work not started, in the original plan order
 
-1. **Ring native/bridge split and optional bridge service** — research/design done, implementation not started. No `/bridge` implementation exists yet.
-2. **Optional Home Assistant bridge adapter** — research/design done, implementation not started.
-3. **Provider-independent AI layer** — not started. No tool registry, mock-provider tests, confirmation flow or AI facade implementation exists yet.
-4. **Real `homecore-cli` commands** — not started. `Sources/homecore-cli/main.swift` is still a one-line scaffold and cannot log in, list devices, execute commands, tail events or query AI.
-5. **Unsigned TrollStore IPA build script and iOS app validation** — not started. There is no app target and no IPA script yet.
-6. **`docs/frontend-contract.md`** — not started. `docs/architecture.md` describes the intended API direction, but the exact frontend contract document still needs to be written.
-7. **Final definition-of-done audit** — not complete because the above items are absent and no real devices have been tested.
+1. **Real `homecore-cli` commands** — not started. `Sources/homecore-cli/main.swift` is still a one-line scaffold and cannot log in, list devices, execute commands, tail events or query AI.
+2. **`docs/frontend-contract.md` and `docs/licenses.md`** — not started. `docs/architecture.md` describes the intended API direction, but the exact frontend contract document still needs to be written.
+3. **Unsigned TrollStore IPA build script and iOS app validation** — not started. There is no app target and no IPA script yet.
+4. **Final definition-of-done audit** — not complete because the above items are absent and no real devices have been tested.
+
+The older research plan's optional Ring/Home Assistant bridge work is **not** a next step under the user's current hard constraint: no server or bridge of any kind is to be built.
 
 ## 5. Known failures, risks and open questions
 
@@ -209,8 +221,10 @@ Next concrete steps:
 
 ### Ring open questions
 
-- No implementation exists yet. Research favours native unofficial REST/auth/media metadata plus a LAN Node bridge for FCM events and WebRTC/live view.
-- Ring's official private-app API is strategically important but requires a server backend, developer onboarding/allowlisting, public webhook infrastructure for push-style events and possibly a paid Ring Protect plan/trial. It is an optional future backend mode, not the baseline.
+- No live Ring account or camera has been contacted; all current Ring behaviour is scripted-cloud/synthetic-fixture verified only.
+- Realtime push and live view are unavailable in the native baseline. FCM push depends on Android push-receiver semantics and WebRTC live view is too heavy/risky for the A8 target; a bridge would solve these but is forbidden by the current user constraint.
+- Ring's official private-app API is strategically important but requires a server backend, developer onboarding/allowlisting, public webhook infrastructure for push-style events and possibly a paid Ring Protect plan/trial. It is not compatible with the current no-server/no-bridge baseline.
+- Subscription, Ring Edge/end-to-end-encryption, per-model light/siren support, snapshot freshness and event-history latency need live-account validation if the user later supplies credentials interactively.
 
 ## 6. Decisions made so far and why
 
@@ -218,14 +232,14 @@ Next concrete steps:
 2. **Exact behavioural pins used so far:**
    - Tapo: HA `tplink` behaviour with pinned `python-kasa==0.13.0`; `plugp100` and MIT `tapo-rs` are secondary references.
    - Hive: HA `hive` with pinned `pyhive-integration==1.0.10`.
-   - Ring research: HA `ring` with pinned `ring-doorbell==0.11.0`; MIT `ring-client-api` remains the likely Node bridge implementation dependency.
+   - Ring: HA `ring` with pinned `ring-doorbell==0.11.0`; MIT `ring-client-api` is the behavioural reference for the reverse-engineered native REST/auth/media implementation.
 3. **No GPL implementation or fixture copying.** `python-kasa`/`plugp100` are behavioural references only. The Hive `/nodes/all` fixture is copied/adapted from MIT-licensed pyhive with attribution and licence in `Tests/HomeCoreTests/Fixtures/hive/`.
 4. **Canonical Celsius inside HomeCore.** Hive account-unit conversion belongs at the adapter boundary because HA/pyhive label raw values with the account unit rather than converting them.
 5. **No invented capabilities.** Unsupported Hive products are omitted. Motion sensors use a read-only `motionSensor` capability rather than realtime `motionEvents`; boost duration has no invented 360-minute ceiling because no solid upstream evidence was found.
 6. **Hive is cloud polling only.** The adapter uses a 120-second effective default gate, single-flight whole-home fetch, immediate refresh after successful writes and stale marking after failure. It does not pretend motion/contact changes are realtime pushes.
 7. **Credentials never belong in SQLite or repo files.** They are behind `CredentialStore`/Keychain. AI must later receive only device names/capabilities/states, never credentials.
 8. **GRDB and BigInt are exact dependency pins.** GRDB supports the persistence target; BigInt is pure Swift and supports the required Cognito modular arithmetic without porting AWS SDK code. Do not float dependency versions.
-9. **The optional bridge is justified only for Ring-class push/live-view complexity.** Tapo and Hive must work with the bridge off.
+9. **No server or bridge is part of the current product.** Ring realtime push/live-view gaps are documented and exposed as degraded/unsupported rather than routed through a hidden service.
 10. **No SwiftUI frontend in this phase.** The deliverable is a clean core API, CLI validation path and documentation.
 
 ## 7. Exact commands
