@@ -12,7 +12,7 @@ enum AIProviderSupport {
     {"type":"setPower","value":true}
     {"type":"setBrightness","percent":60}
     {"type":"setColorHSV","hue":120,"saturation":80,"brightness":55}
-    {"type":"setColorTemperature","kelvin":4000,"brightness":60}
+    {"type":"setColorTemperature","kelvin":4000}
     {"type":"setLightEffect","effectID":"effect id"}
     {"type":"clearLightEffect"}
     {"type":"setThermostatSetpoint","celsius":21.0}
@@ -25,7 +25,7 @@ enum AIProviderSupport {
     {"type":"setCameraLight","value":true}
     {"type":"setSiren","value":false}
 
-    Prefer the fewest commands that satisfy the request. Do not control unavailable, unreachable, or stale devices unless the user explicitly asks to try anyway.
+    Prefer the fewest commands that satisfy the request. Do not control unavailable, unreachable, or stale devices unless the user explicitly asks to try anyway. For Hive devices, never include brightness in setColorTemperature; use a separate setBrightness command when brightness also needs to change.
     """
 
     static func validateEndpoint(_ endpoint: URL) throws {

@@ -332,6 +332,12 @@ struct AIAssistantServiceTests {
         #expect(!encoded.contains("plug-native-secret"))
     }
 
+
+    @Test func providerPromptDoesNotAdvertiseUnsupportedHiveCombinedColourTemperatureWrite() throws {
+        #expect(!AIProviderSupport.systemPrompt.contains(#"{"type":"setColorTemperature","kelvin":4000,"brightness":60}"#))
+        #expect(AIProviderSupport.systemPrompt.contains("For Hive devices, never include brightness in setColorTemperature"))
+    }
+
     @Test func openAICompatibleProviderUsesExpectedShapeAndParsesJSONResponse() async throws {
         let proposalJSON = try JSONValue.object([
             "summary": .string("Turn it off"),
