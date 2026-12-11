@@ -669,7 +669,7 @@ Core event kinds:
 - AI confirmation requested/approved/rejected/expired;
 - diagnostic error (redacted).
 
-Events must have monotonically sortable timestamps and stable IDs. Facade lifecycle/device/command/health events are persisted as activity history; ephemeral loading transitions are live-only. Duplicate cloud notifications are either coalesced or marked as updates using the HA/ring-doorbell event-key behaviour.
+Events must have monotonically sortable timestamps and stable IDs. Facade lifecycle/device/command/health events are persisted as activity history; ephemeral loading transitions are live-only. Adapter health broadcasts are semantic change notifications: unchanged state/message/retry-presence/capability-set updates refresh the current health snapshot but do not emit another `.adapterHealthChanged` activity event. Duplicate cloud notifications are either coalesced or marked as updates using the HA/ring-doorbell event-key behaviour.
 
 ---
 
