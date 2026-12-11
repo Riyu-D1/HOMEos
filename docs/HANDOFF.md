@@ -4,7 +4,24 @@ Last updated: 2026-12-11
 
 This repository is the complete handoff source for the next Devin Cloud session. Do not rely on local files outside the repo. The user's product constraints remain authoritative: native Swift only, iPad mini 4/A8/2 GB RAM, iPadOS 15 deployment target, no mandatory server, no web-view UI, no SwiftUI frontend in this phase.
 
-## 1. Current verification evidence
+## 0. Cloud-session orientation correction — 2026-12-11
+
+The next cloud Mac revalidated `main` before writing feature code. Important corrections to the older local-machine evidence below:
+
+- `swift build` passes on the cloud Mac.
+- plain `swift test` **passes**: 58 tests in 14 suites. The previous `no such module 'Testing'` failure was specific to the prior local Mac's Xcode licence/`xcode-select` state.
+- `./scripts/test-local.sh` also passes the same 58 tests, though its workaround is unnecessary on the cloud Mac.
+- The generic iOS `xcodebuild` check **passes** with Xcode 26.6/iPhoneOS 26.5 SDK while linking `arm64-apple-ios15.0`.
+- Xcode licence exit 69 is **not** reproduced on the cloud Mac.
+- No iOS 15 simulator runtime is installed in Xcode 26.6; only iOS 26.5/27.0 runtimes are present. These can run an iOS-15-targeted build but cannot validate iOS 15 runtime behaviour.
+- There is still **no unsigned `.ipa` script** on `main`, so it could not be run.
+- `docs/licenses.md` does not exist yet, even though the user asked future sessions to read it; it must be written in the documentation milestone.
+- `docs/frontend-contract.md` does not exist yet.
+- GitHub Actions `main` has one failing `macos-build-test-ios` job. The job log is unavailable through the current integration, so the exact cause is unresolved rather than proven to be billing or source-related.
+
+The rest of this file is the prior handoff. Treat machine-specific failure claims in sections 1 and 5 as historical local-Mac evidence unless confirmed again.
+
+## 1. Prior local-machine verification evidence
 
 ### Local macOS results immediately before handoff
 
