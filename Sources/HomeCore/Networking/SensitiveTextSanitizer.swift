@@ -25,7 +25,6 @@ enum SensitiveTextSanitizer {
             guard let keyRange = Range(match.range, in: value), keyRange.lowerBound >= cursor else { continue }
             guard let contentStart = assignmentContentStart(in: value, afterKeyAt: keyRange.upperBound), contentStart < value.endIndex else { continue }
 
-            let valueIsOpaque = isOpaqueSecretValueKey(value[keyRange])
             let contentEnd: String.Index
             let replacement: String
             if let quote = quoteScalarValue(value[contentStart]) {
@@ -50,27 +49,8 @@ enum SensitiveTextSanitizer {
                 contentEnd = structuredValueEnd(in: value, from: contentStart)
                 replacement = "<redacted>"
             } else {
-                var index = contentStart
-                while index < value.endIndex {
-                    let character = value[index]
-                    if character == "\n" || (!valueIsOpaque && (character == "}" || character == "]")) {
-                        break
-                    }
-                    if !valueIsOpaque, (character == "," || character == "&") {
-                        let afterDelimiter = value.index(after: index)
-                        if delimiterIntroducesField(in: value, after: afterDelimiter) {
-                            break
-                        }
-                    }
-                    if character.isWhitespace {
-                        let nextNonWhitespace = skipWhitespace(in: value, from: index)
-                        if sensitiveAssignmentStarts(in: value, at: nextNonWhitespace, keyRegex: keyRegex) {
-                            break
-                        }
-                    }
-                    index = value.index(after: index)
-                }
-                contentEnd = index
+                // Unquoted secrets are opaque: any delimiter might be part of the secret.
+                contentEnd = value.endIndex
                 replacement = "<redacted>"
             }
 
@@ -93,45 +73,12 @@ enum SensitiveTextSanitizer {
         return skipWhitespace(in: value, from: value.index(after: index))
     }
 
-    private static func sensitiveAssignmentStarts(in value: String, at start: String.Index, keyRegex: NSRegularExpression) -> Bool {
-        guard start < value.endIndex else { return false }
-        let range = NSRange(start..<value.endIndex, in: value)
-        guard let match = keyRegex.firstMatch(in: value, options: [.anchored], range: range),
-              let keyRange = Range(match.range, in: value),
-              keyRange.lowerBound == start else { return false }
-        return assignmentContentStart(in: value, afterKeyAt: keyRange.upperBound) != nil
-    }
-
     private static func skipWhitespace(in value: String, from start: String.Index) -> String.Index {
         var index = start
         while index < value.endIndex, value[index].isWhitespace {
             index = value.index(after: index)
         }
         return index
-    }
-
-    private static func delimiterIntroducesField(in value: String, after start: String.Index) -> Bool {
-        var index = skipWhitespace(in: value, from: start)
-        guard index < value.endIndex else { return false }
-        if isQuote(value[index]) {
-            index = value.index(after: index)
-        }
-        let keyStart = index
-        while index < value.endIndex {
-            let character = value[index]
-            guard character.isLetter || character.isNumber || character == "_" || character == "-" else { break }
-            index = value.index(after: index)
-        }
-        guard index > keyStart else { return false }
-        if index < value.endIndex, isQuote(value[index]) {
-            index = value.index(after: index)
-        }
-        index = skipWhitespace(in: value, from: index)
-        return index < value.endIndex && (value[index] == ":" || value[index] == "=")
-    }
-
-    private static func isOpaqueSecretValueKey(_ key: Substring) -> Bool {
-        key.lowercased() == "cookie"
     }
 
     private static func structuredValueEnd(in value: String, from start: String.Index) -> String.Index {
