@@ -43,6 +43,15 @@ The refinement session re-reviewed the open cloud stack rather than assuming the
 | #9 homecore-cli | Keep/merge when checks allow | Fake-adapter/unit and no-credential smoke verification only. The automated hidden-prompt redirection finding is not accepted as a normal-terminal defect because sensitive input deliberately uses `/dev/tty`; true non-terminal use fails closed instead of being a supported login path. |
 | #10 frontend contract/lifecycle | Keep/merge when checks allow | The automated missing-device finding was already fixed and covered by lossy-rediscovery tests. No live integration restoration yet. |
 | #11 unsigned IPA | Keep/merge when checks allow | Packaging/simulator smoke passes locally; physical iPad/TrollStore and iPadOS 15 runtime remain unverified. Devin Review clean after packaging-safety fixes. |
+| #12 bridge/server cleanup | Keep/merge when checks allow | Native/no-server constraint cleanup; no live behaviour implication. |
+| #13 facade lifecycle refinement | Keep/merge when checks allow | Unit-tested lifecycle/loading behaviour; no live integration restoration yet. |
+| #14 AI confirmations | Keep/merge when checks allow | Confirmation flow unit tested; no live AI/provider validation. |
+| #15 Hive schedules | Keep/merge when checks allow | Fixture-tested whole-week read/replace and now/next/later; no live schedule validation. |
+| #16 diagnostics shell | Keep/merge when checks allow | Simulator smoke/screens verified; physical iPad and real login/device control pending. |
+| #17 Ring reconnect health | Keep/merge when checks allow | Scripted failure/recovery and Retry-After coverage only; no live outage validation. |
+| #18 overlapping facade loading | Keep/merge when checks allow | Concurrent loading-count semantics unit tested. |
+| #19 sanitized live HTTP capture | Keep/merge when checks allow | Capture harness is unit tested and now exercised against live negative Hive/Ring logins; valid user-account capture remains pending. |
+| #20 live validation handoff | Documentation only | Updates handoff state, user-action blockers and current stack/test counts after the live negative-login probes. |
 
 A history scan was run before considering public visibility: every object reachable from all refs (169 blobs) was scanned for private keys, common cloud/provider token formats, JWTs and high-entropy string literals, with binary blobs scanned as raw bytes for strong token markers. No real secret was found. Hits were synthetic fixture values, example emails, test vectors, or upstream/default Tapo setup credentials embedded as protocol constants. Fixture/test emails are example/test domains. This scan does not prove future commits are safe; real-device fixtures still need sanitisation.
 

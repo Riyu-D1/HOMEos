@@ -113,7 +113,7 @@ Implemented under `Sources/HomeCore/Hive/`:
 - offline-device write rejection before network I/O;
 - redaction of stored/pending credentials, device secrets, tokens and JWT-shaped strings in user-facing error/health messages.
 
-Verification is extensive but still fixture/scripted-reference based. In particular, deterministic synthetic vectors validate password-SRP and device-SRP keys/signatures, and the adapted pyhive anonymised `/nodes/all` payload validates real response shapes. No live Hive account has been contacted.
+Verification is extensive but still fixture/scripted-reference based for successful behaviour. In particular, deterministic synthetic vectors validate password-SRP and device-SRP keys/signatures, and the adapted pyhive anonymised `/nodes/all` payload validates real response shapes. A deliberately invalid live Hive login has now validated SSO/Cognito behaviour up to wrong-password rejection, but no valid Hive account or device has been contacted.
 
 ### Ring native cloud adapter milestone
 
@@ -126,7 +126,7 @@ Implemented under `Sources/HomeCore/Ring/`:
 - HomeController capability routing, with siren marked sensitive in the shared command model;
 - a root-cause event-broadcaster fix so late facade observers replay the adapter's latest device snapshot instead of missing initial discovery.
 
-Verification is scripted-cloud/synthetic-fixture based only. No live Ring account or camera has been contacted. Realtime push and WebRTC live view remain unavailable under the user's no-server/no-bridge constraint.
+Verification is scripted-cloud/synthetic-fixture based for successful behaviour. A deliberately invalid live Ring login attempt reached `oauth.ring.com` but returned Cloudflare HTTP 406; the pinned Python reference client also returned 406 from the same VM, so this is not evidence of a HOMEos-specific wire-shape defect. No valid Ring account or camera has been contacted. Realtime push and WebRTC live view remain unavailable under the user's no-server/no-bridge constraint.
 
 ### homecore-cli adapter command milestone
 
@@ -138,7 +138,7 @@ Implemented under `Sources/HomeCoreCLI/` with `Sources/homecore-cli/main.swift` 
 - `schedule` for Hive heating/hot-water weekly schedules, with canonical JSON output, JSON-file replacement and `--yes` required for writes;
 - production adapter construction for `tapo.main`, `hive.main` and `ring.main`, using the production `CredentialStore` implementation rather than files, SQLite or committed secrets.
 
-Verification uses fake adapters for CLI behaviour plus the existing scripted Tapo/Hive/Ring adapter tests. `swift run homecore-cli help` was smoke-tested, and `swift run homecore-cli list ring` without credentials fails cleanly with `Ring credentials are missing` without contacting Ring. No real account or device has been exercised through the CLI yet.
+Verification uses fake adapters for CLI behaviour plus the existing scripted Tapo/Hive/Ring adapter tests. `swift run homecore-cli help` was smoke-tested, and `swift run homecore-cli list ring` without credentials fails cleanly with `Ring credentials are missing` without contacting Ring. Deliberately invalid Hive/Ring logins have been exercised live through the CLI, but no valid account or device has been exercised yet.
 
 ### Frontend contract and integration lifecycle milestone
 
@@ -165,7 +165,7 @@ Implemented scripts:
 
 “Unsigned IPA” means no Apple signing identity/provisioning profile, not a completely signatureless binary. This matches the documented TrollStore requirement to preserve keychain entitlements; TrollStore may re-sign the app during installation.
 
-Verified locally on the cloud Mac: the IPA script completed and produced `build/unsigned-ipa/HOMEos-unsigned.ipa` (about 2.3 MB compressed), and the simulator smoke script printed `HOMEOS_SIMULATOR_TEST: PASS` on an available modern iPad simulator. No iPadOS 15 simulator runtime exists in the cloud image, and no physical iPad mini 4/TrollStore installation has been performed. Local-network permission, multicast/broadcast behaviour, Keychain entitlements and memory use still require physical-device validation.
+Verified locally on the cloud Mac: the IPA script completed and produced `build/unsigned-ipa/HOMEos-unsigned.ipa` (about 2.5 MB with the diagnostics shell), and the simulator smoke script printed `HOMEOS_SIMULATOR_TEST: PASS` on an available modern iPad simulator. No iPadOS 15 simulator runtime exists in the cloud image, and no physical iPad mini 4/TrollStore installation has been performed. Local-network permission, multicast/broadcast behaviour, Keychain entitlements and memory use still require physical-device validation.
 
 ### Diagnostics shell milestone
 
@@ -198,7 +198,7 @@ Relevant files:
 
 Next concrete steps, in order:
 
-1. Exercise the adapter through `homecore-cli login/list/control` against the user's real Hive account; do not hardcode credentials.
+1. Exercise the adapter through `homecore-cli login/list/control` against the user's real Hive account; do not hardcode credentials. Set `HOMECORE_CAPTURE_DIR` outside the repository so the sanitized live-response harness records diagnostic evidence.
 2. Validate live SSO configuration scraping, first password login, SMS challenge, remembered-device registration and subsequent remembered-device login.
 3. Validate Beekeeper token acceptance, refresh rotation, rate limiting, grouped heating behaviour, TRV writes and boost `props.previous` restoration on real devices.
 4. Validate account temperature-unit behaviour on a real Fahrenheit account if available. Current conversion follows HA/pyhive account-unit semantics, but upstream documentation is inconsistent and the pinned fixture is Celsius.
@@ -226,10 +226,19 @@ Relevant files:
 
 Next concrete steps:
 
-1. Run `homecore-cli login/list/control` against the user's actual Tapo devices on their LAN.
+1. Run `homecore-cli login/list/control` against the user's actual Tapo devices on their LAN. This cloud VM is not on the user's home LAN, so meaningful Tapo discovery/control validation cannot happen there without user-side execution or another approved machine on that LAN.
 2. Validate UDP broadcast behaviour and iOS local-network permission on the iPad.
 3. Validate KLAP/AES interoperability against real firmware and manual-host probing.
 4. Decide whether to port legacy XOR control transport, hub child devices, smart-camera transport and dynamic light-effect brightness editing.
+
+## 3.4 Current user-action blockers — 2026-12-11
+
+These are not code tasks Devin can complete unilaterally:
+
+1. Make the repository public or otherwise fix private-repository GitHub Actions billing. The repository is still private and Actions jobs fail before useful logs are retrievable.
+2. Type real Hive/Ring credentials directly into the interactive Terminal prompts when Devin opens them. Do not send credentials in chat. SMS/2FA codes must also be typed into the prompt when requested.
+3. Tapo validation requires a machine/device on the user's home LAN. This cloud VM cannot discover the user's local Tapo devices.
+4. Physical iPad mini 4 validation requires the user to install the unsigned diagnostics IPA through TrollStore using `docs/trollstore-debug-install.md`, then keep it foregrounded for stability/memory/reconnect measurements and physically trigger doorbell/motion events if Ring event validation is desired.
 
 ## 4. Work not started, in the original plan order
 
@@ -242,14 +251,14 @@ The older research plan's optional Ring/Home Assistant bridge work is **not** a 
 Locally verified at the top-of-stack implementation state:
 
 - `swift build` passes.
-- 94/94 tests in 17 suites pass with both `swift test` and `./scripts/test-local.sh`.
+- 145/145 tests in 19 suites pass with both `swift test` and `./scripts/test-local.sh` at the sanitized-capture handoff state.
 - `scripts/build-unsigned-ipa.sh` performs the generic iOS build, links an arm64/minimum-iOS-15.0 executable and produces `build/unsigned-ipa/HOMEos-unsigned.ipa`.
 - `scripts/test-ios-simulator.sh` passes on an available iPadOS 26.5 iPad simulator and verifies HomeCore startup, Keychain CRUD/update/delete and Security RSA generation through `HOMEOS_SIMULATOR_TEST: PASS`.
 - Tapo, Hive and Ring adapters are implemented through the capability model and `HomeController`; `homecore-cli` implements login/list/control for all three.
 
 Not verified / definition-of-done blockers:
 
-- No real Tapo/Hive/Ring account or device has been contacted; all ecosystem proof is synthetic/recorded/fake-response testing.
+- No valid user-owned Tapo/Hive/Ring account or device has been validated. Hive and Ring negative-login paths have been probed live with deliberately invalid example credentials, but all successful ecosystem proof is synthetic/recorded/fake-response testing.
 - No physical iPad mini 4/TrollStore installation has been performed. Runtime Swift-library compatibility, local-network permission, Keychain entitlements, memory use and actual device control remain hardware-validation tasks.
 - No iPadOS 15 simulator runtime exists in the cloud image; simulator evidence is from iPadOS 26.5.
 - SwiftPM's simulator test host could not receive the Keychain entitlement, so the focused Keychain/Security proof is the entitlement-bearing app-shell smoke path rather than the whole unit suite on a simulator.
@@ -290,7 +299,7 @@ Not verified / definition-of-done blockers:
 
 ### Ring open questions
 
-- No live Ring account or camera has been contacted; all current Ring behaviour is scripted-cloud/synthetic-fixture verified only.
+- No valid live Ring account or camera has been contacted; successful Ring behaviour is scripted-cloud/synthetic-fixture verified only. A negative live login attempt and the pinned Python reference both received Cloudflare HTTP 406 from the cloud VM, so valid-account validation should be repeated from the user's network/device.
 - Realtime push and live view are unavailable in the native baseline. FCM push depends on Android push-receiver semantics and WebRTC live view is too heavy/risky for the A8 target; a bridge would solve these but is forbidden by the current user constraint.
 - Ring's official private-app API is strategically important but requires a server backend, developer onboarding/allowlisting, public webhook infrastructure for push-style events and possibly a paid Ring Protect plan/trial. It is not compatible with the current no-server/no-bridge baseline.
 - Subscription, Ring Edge/end-to-end-encryption, per-model light/siren support, snapshot freshness and event-history latency need live-account validation if the user later supplies credentials interactively.
@@ -332,6 +341,9 @@ swift test
 # Show CLI usage. Login/list/control commands are implemented for Tapo, Hive and Ring; schedule read/write is implemented for Hive.
 swift run homecore-cli help
 
+# Interactive live validation with sanitized diagnostic capture. Keep the capture directory outside the repo and review it before sharing.
+HOMECORE_CAPTURE_DIR="$HOME/homeos-captures/hive" swift run homecore-cli login hive
+
 # Build the unsigned TrollStore IPA smoke package.
 ./scripts/build-unsigned-ipa.sh
 
@@ -361,5 +373,14 @@ The historical local branches (`research/feasibility` through `implementation/hi
 3. PR #9 `devin/1796951600-homecore-cli`
 4. PR #10 `devin/1796953200-frontend-contract-licenses`
 5. PR #11 `devin/1796960000-unsigned-ipa`
+6. PR #12 `devin/1796979427-backend-cleanup`
+7. PR #13 `devin/1796981400-facade-lifecycle`
+8. PR #14 `devin/1796983200-ai-confirmations`
+9. PR #15 `devin/1796985523-hive-schedules`
+10. PR #16 `devin/1796987026-diagnostics-shell`
+11. PR #17 `devin/1796988000-ring-reconnect-health`
+12. PR #18 `devin/1796995294-facade-loading-contract`
+13. PR #19 `devin/1796995925-sanitized-http-capture`
+14. PR #20 `devin/1796995925-live-validation-handoff`
 
-At the unsigned-IPA audit these PRs were open, mergeable and unmerged because CI was not green. Do not treat `main` as containing the Ring/CLI/frontend-contract/IPA work until those PRs actually merge. Before continuing feature work, fetch/pull fresh, inspect the latest CI result and preserve the stack ordering.
+At this handoff these PRs are open and unmerged because GitHub Actions is not green/available for the private repository. Do not treat `main` as containing the Ring/CLI/frontend-contract/IPA/refinement work until those PRs actually merge. Before continuing feature work, fetch/pull fresh, inspect the latest PR/CI state and preserve the stack ordering.
