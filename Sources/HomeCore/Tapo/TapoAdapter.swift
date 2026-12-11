@@ -564,9 +564,14 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             do {
                 _ = try await discoverDevices()
             } catch {
-                let state: AdapterHealthState = isAuthenticationError(error) ? .needsAuthentication : .offline
-                if state == .needsAuthentication {
+                let state: AdapterHealthState
+                if isAuthenticationError(error) {
+                    state = .needsAuthentication
                     suspendPollingForReauthentication()
+                } else if isUnsupportedError(error) {
+                    state = .unsupported
+                } else {
+                    state = .offline
                 }
                 publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? Date().addingTimeInterval(30) : nil))
             }
