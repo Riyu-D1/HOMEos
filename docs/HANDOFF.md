@@ -145,7 +145,7 @@ Implemented the missing facade lifecycle needed by the future SwiftUI phase:
 - `IntegrationAdapterFactory` canonical `tapo.main`/`hive.main`/`ring.main` instances and adapter construction;
 - `HomeController.configureIntegration`, persisted integration restoration on startup, integration/adapter lookup and persisted adapter-health updates;
 - production `HomeController.makeDefault()` now uses an Application Support SQLite path instead of an accidental in-memory database;
-- adapter `.devicesChanged` refreshes upsert devices without deleting missing devices during lossy rediscovery;
+- adapter `.devicesChanged` refreshes preserve missing devices during lossy rediscovery and mark them stale/unreachable;
 - `docs/frontend-contract.md` defines startup, lifecycle, onboarding/authentication, snapshots, events, commands, capability/state interpretation, adapter health, Ring media helpers, security rules and unimplemented gaps;
 - `docs/licenses.md` records direct dependency licences, reference-only upstream licences and fixture provenance.
 

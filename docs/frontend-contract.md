@@ -197,7 +197,7 @@ Important `HomeEventKind` values for the UI:
 
 AI and bridge event cases exist in the enum for forward compatibility but are not produced by the implemented backend milestone.
 
-`AdapterEvent.devicesChanged` is a full adapter snapshot, but discovery can be lossy (especially Tapo UDP). `HomeController` upserts the received devices and preserves missing cached/persisted devices rather than deleting user assignments on transient discovery failure. Explicit device removal is not implemented yet.
+`AdapterEvent.devicesChanged` is a full adapter snapshot, but discovery can be lossy (especially Tapo UDP). `HomeController` upserts the received devices and preserves missing cached/persisted devices rather than deleting user assignments on transient discovery failure. A missing device is marked stale/unreachable and emits `.deviceStateChanged`; explicit device removal is not implemented yet.
 
 ---
 

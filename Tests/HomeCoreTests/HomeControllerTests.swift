@@ -193,9 +193,17 @@ struct HomeControllerTests {
 
         await adapter.removeDevice()
         try await adapter.refreshAll()
-        try await Task.sleep(nanoseconds: 50_000_000)
-        #expect(await controller.device(id: deviceID) != nil)
-        #expect(try await persistence.device(id: deviceID) != nil)
+        var missing: Device?
+        for _ in 0..<20 {
+            missing = await controller.device(id: deviceID)
+            if missing?.state.isStale == true && missing?.state.isReachable == false { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(missing != nil)
+        #expect(missing?.state.isStale == true)
+        #expect(missing?.state.isReachable == false)
+        #expect(try await persistence.device(id: deviceID)?.state.isStale == true)
+        #expect(try await persistence.device(id: deviceID)?.state.isReachable == false)
     }
 
 
