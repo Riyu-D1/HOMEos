@@ -37,7 +37,7 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | Area | Status | Evidence |
 |---|---|---|
 | HomeCore foundation | macOS `swift build` passes | domain model, adapter protocol, persistence, credential-store abstraction, event bus, `HomeController` facade |
-| Complete HomeCore test suite | **85 tests in 16 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac after the homecore-cli milestone |
+| Complete HomeCore test suite | **87 tests in 16 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac after the homecore-cli milestone |
 | Tapo KLAP v1/v2 crypto | fixture/reference-vector tested | exact upstream-derived vectors for auth hashes, handshake digests, AES-CBC payloads, sequence/signature validation |
 | Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough |
 | Tapo UDP discovery framing | reference-vector tested | XOR algorithm, CRC32, modern discovery header/CRC framing, RSA OAEP-SHA1 round trip |
@@ -114,7 +114,7 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 
 - Hive passwords, tokens and remembered-device secrets are stored only behind `CredentialStore` (Keychain in production, in-memory in tests), not SQLite or fixture files.
 - Hive error/health messages redact the currently stored username/password/tokens/device secrets, pending passwords, SMS codes at the authentication boundary and JWT-shaped token strings. This is defence in depth, not a substitute for avoiding secret logging.
-- The CLI prefers interactive hidden entry for passwords/verification codes and warns that `--password`/`--refresh-token` arguments can be visible in process lists.
+- The CLI always uses interactive hidden entry for passwords, verification codes and refresh tokens; secret values are rejected if supplied as process arguments.
 - Ring passwords are held only while interactive authentication is pending and are never persisted. The persisted Ring credential is a hardware-ID/token session behind `CredentialStore`; Ring errors redact current access/refresh tokens and pending passwords.
 - No real credentials are present in fixtures or documentation.
 

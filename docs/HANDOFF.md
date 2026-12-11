@@ -131,7 +131,7 @@ Verification is scripted-cloud/synthetic-fixture based only. No live Ring accoun
 
 Implemented under `Sources/HomeCoreCLI/` with `Sources/homecore-cli/main.swift` as a thin executable entry point:
 
-- `login` for Tapo, Hive and Ring through `InteractiveAuthenticatingAdapter`, including interactive hidden password/verification-code entry and Ring refresh-token login;
+- `login` for Tapo, Hive and Ring through `InteractiveAuthenticatingAdapter`, including mandatory interactive hidden password/verification-code/refresh-token entry;
 - `list` for discovered devices in stable text rows or JSON;
 - `control` for every typed capability command currently in `DeviceCommand`, with device-ID/name matching, capability validation before adapter execution and `--yes` required for sensitive thermostat/hot-water/siren commands;
 - production adapter construction for `tapo.main`, `hive.main` and `ring.main`, using the production `CredentialStore` implementation rather than files, SQLite or committed secrets.
