@@ -22,15 +22,16 @@ public enum IntegrationAdapterFactory {
 
     public static func makeAdapter(
         for instance: IntegrationInstance,
-        credentialStore: any CredentialStore
+        credentialStore: any CredentialStore,
+        httpClient: any HTTPClient = URLSessionHTTPClient()
     ) throws -> any IntegrationAdapter {
         switch instance.kind {
         case .tapo:
-            return TapoAdapter(instance: instance, credentialStore: credentialStore)
+            return TapoAdapter(instance: instance, credentialStore: credentialStore, httpClient: httpClient)
         case .hive:
-            return HiveAdapter(instance: instance, credentialStore: credentialStore)
+            return HiveAdapter(instance: instance, credentialStore: credentialStore, httpClient: httpClient)
         case .ring:
-            return RingAdapter(instance: instance, credentialStore: credentialStore)
+            return RingAdapter(instance: instance, credentialStore: credentialStore, httpClient: httpClient)
         }
     }
 

@@ -136,7 +136,14 @@ public struct HomeCoreCLI: Sendable {
 
     public static let liveAdapterFactory: AdapterFactory = { kind, credentialStore in
         let instance = IntegrationAdapterFactory.makeInstance(kind: kind)
-        return try IntegrationAdapterFactory.makeAdapter(for: instance, credentialStore: credentialStore)
+        return try IntegrationAdapterFactory.makeAdapter(for: instance, credentialStore: credentialStore, httpClient: captureAwareHTTPClient())
+    }
+
+    static func captureAwareHTTPClient() throws -> any HTTPClient {
+        guard let path = ProcessInfo.processInfo.environment["HOMECORE_CAPTURE_DIR"], !path.isEmpty else {
+            return URLSessionHTTPClient()
+        }
+        return try SanitizedRecordingHTTPClient(directoryURL: URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true))
     }
 
     public func run(arguments: [String]) async -> Int {
@@ -457,5 +464,7 @@ public struct HomeCoreCLI: Sendable {
       siren on|off
 
     Passwords, verification codes and refresh tokens are always entered at hidden prompts so they do not appear in process arguments. Thermostat, hot-water, siren and schedule-write commands require --yes. Schedule files use the JSON form emitted by `schedule ... --json`.
+
+    Set HOMECORE_CAPTURE_DIR to a directory outside the repository to record sanitized HTTP evidence in http-capture.jsonl for live-account debugging. The wrapper redacts credentials, tokens, emails, identifiers, serials, locations and binary media before writing, and the directory/file are user-only on macOS; review captures before sharing or converting them into fixtures.
     """
 }
