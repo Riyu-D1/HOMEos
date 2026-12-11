@@ -108,13 +108,6 @@ public actor HomeController {
     private func handleAdapterEvent(_ event: AdapterEvent, integrationID: IntegrationID) async {
         switch event {
         case .devicesChanged(let devices):
-            let receivedIDs = Set(devices.map { $0.id })
-            let removedDevices = deviceCache.values.filter { $0.integrationID == integrationID && !receivedIDs.contains($0.id) }
-            for removed in removedDevices {
-                deviceCache.removeValue(forKey: removed.id)
-                try? await persistence.deleteDevice(id: removed.id)
-                await eventBus.publish(HomeEvent(kind: .deviceRemoved, integrationID: integrationID, deviceID: removed.id, summary: "Device removed: \(removed.name)"))
-            }
             for eventDevice in devices {
                 var device = eventDevice
                 if let existingRoomID = deviceCache[device.id]?.roomID {

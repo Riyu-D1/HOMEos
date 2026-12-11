@@ -165,7 +165,7 @@ struct HomeControllerTests {
     }
 
 
-    @Test func devicesChangedRemovesMissingDevicesFromCacheAndPersistence() async throws {
+    @Test func devicesChangedPreservesMissingDevicesAcrossLossyRediscovery() async throws {
         let persistence = try PersistenceController()
         let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
         try await controller.start()
@@ -189,12 +189,9 @@ struct HomeControllerTests {
 
         await adapter.removeDevice()
         try await adapter.refreshAll()
-        for _ in 0..<20 {
-            if await controller.device(id: deviceID) == nil { break }
-            try await Task.sleep(nanoseconds: 20_000_000)
-        }
-        #expect(await controller.device(id: deviceID) == nil)
-        #expect(try await persistence.device(id: deviceID) == nil)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(await controller.device(id: deviceID) != nil)
+        #expect(try await persistence.device(id: deviceID) != nil)
     }
 
     @Test func foregroundRestartAdaptersBeforeRefresh() async throws {

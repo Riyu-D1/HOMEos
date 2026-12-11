@@ -186,7 +186,7 @@ Important `HomeEventKind` values for the UI:
 | Kind | Meaning |
 |---|---|
 | `.deviceUpdated` | Adapter device metadata/capabilities changed or rediscovered. |
-| `.deviceRemoved` | A full adapter refresh no longer contains a previously cached device. |
+| `.deviceRemoved` | Reserved for future explicit device/integration removal; not emitted for lossy rediscovery. |
 | `.deviceStateChanged` | Device state changed. |
 | `.adapterHealthChanged` | Integration health changed. |
 | `.commandCompleted` | Command completed through the facade. |
@@ -197,7 +197,7 @@ Important `HomeEventKind` values for the UI:
 
 AI and bridge event cases exist in the enum for forward compatibility but are not produced by the implemented backend milestone.
 
-`AdapterEvent.devicesChanged` is a full replacement for that integration. `HomeController` removes cache/persistence rows missing from the new full list and emits `.deviceRemoved`.
+`AdapterEvent.devicesChanged` is a full adapter snapshot, but discovery can be lossy (especially Tapo UDP). `HomeController` upserts the received devices and preserves missing cached/persisted devices rather than deleting user assignments on transient discovery failure. Explicit device removal is not implemented yet.
 
 ---
 
