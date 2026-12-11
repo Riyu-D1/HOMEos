@@ -325,8 +325,8 @@ let ai = controller.makeAIAssistantService(provider: provider)
 
 Implemented providers:
 
-- `OpenAICompatibleAIProvider(endpoint:model:apiKey:httpClient:)`, defaulting to `https://api.openai.com/v1/chat/completions` and using the JSON-object chat-completions shape;
-- `AnthropicAIProvider(endpoint:model:apiKey:maxTokens:httpClient:)`, defaulting to `https://api.anthropic.com/v1/messages` with `anthropic-version: 2023-06-01`.
+- `OpenAICompatibleAIProvider(endpoint:model:apiKey:httpClient:)`, defaulting to `https://api.openai.com/v1/chat/completions` and using the JSON-object chat-completions shape; custom endpoints must use HTTPS;
+- `AnthropicAIProvider(endpoint:model:apiKey:maxTokens:httpClient:)`, defaulting to `https://api.anthropic.com/v1/messages` with `anthropic-version: 2023-06-01`; custom endpoints must use HTTPS.
 
 Useful non-secret setting keys are `AISettingsKeys.provider`, `.openAIModel`, `.openAIEndpoint` and `.anthropicModel`; store them with `PersistenceController.setSetting`. API keys use `AICredentialKeys.openAIAPIKey` or `.anthropicAPIKey`, never SQLite/settings.
 

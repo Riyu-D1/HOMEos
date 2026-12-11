@@ -281,6 +281,32 @@ struct AIAssistantServiceTests {
         #expect(proposal.summary == "Turn it off")
     }
 
+
+    @Test func providersRejectPlainHTTPBeforeSendingCredentialsOrSnapshot() async throws {
+        let snapshot = AIHomeSnapshot(generatedAt: Date(), homes: [], rooms: [], devices: [], adapterHealth: [])
+        let openAI = OpenAICompatibleAIProvider(endpoint: try #require(URL(string: "http://insecure.example/v1/chat/completions")), model: "synthetic", apiKey: "secret", httpClient: ScriptedHTTPClient { _ in
+            Issue.record("Plain-HTTP OpenAI request should not be sent")
+            return HTTPResponse(statusCode: 200, headers: [:], body: Data())
+        })
+        do {
+            _ = try await openAI.proposeCommands(prompt: "status", snapshot: snapshot)
+            Issue.record("Expected OpenAI HTTP endpoint rejection")
+        } catch let error as AIProviderError {
+            #expect(error == .invalidResponse("AI provider endpoint must use HTTPS"))
+        }
+
+        let anthropic = AnthropicAIProvider(endpoint: try #require(URL(string: "http://insecure.example/v1/messages")), model: "synthetic", apiKey: "secret", httpClient: ScriptedHTTPClient { _ in
+            Issue.record("Plain-HTTP Anthropic request should not be sent")
+            return HTTPResponse(statusCode: 200, headers: [:], body: Data())
+        })
+        do {
+            _ = try await anthropic.proposeCommands(prompt: "status", snapshot: snapshot)
+            Issue.record("Expected Anthropic HTTP endpoint rejection")
+        } catch let error as AIProviderError {
+            #expect(error == .invalidResponse("AI provider endpoint must use HTTPS"))
+        }
+    }
+
     @Test func anthropicProviderUsesExpectedHeadersAndParsesTextContent() async throws {
         let proposalJSON = try JSONValue.object([
             "summary": .string("No changes"),
