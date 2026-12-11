@@ -31,18 +31,28 @@ public struct CLIIO: Sendable {
 
 #if canImport(Darwin)
 private func hiddenPrompt(_ prompt: String) -> String? {
-    FileHandle.standardOutput.write(Data(prompt.utf8))
+    guard let terminal = fopen("/dev/tty", "r+") else { return nil }
+    defer { fclose(terminal) }
+    let descriptor = fileno(terminal)
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+
     var original = termios()
-    guard tcgetattr(STDIN_FILENO, &original) == 0 else {
-        return readLine(strippingNewline: true)
-    }
+    guard tcgetattr(descriptor, &original) == 0 else { return nil }
     var noEcho = original
     noEcho.c_lflag = original.c_lflag & ~tcflag_t(ECHO)
-    tcsetattr(STDIN_FILENO, TCSAFLUSH, &noEcho)
-    let value = readLine(strippingNewline: true)
-    tcsetattr(STDIN_FILENO, TCSAFLUSH, &original)
-    FileHandle.standardOutput.write(Data("\n".utf8))
-    return value
+    guard tcsetattr(descriptor, TCSAFLUSH, &noEcho) == 0 else { return nil }
+    defer { tcsetattr(descriptor, TCSAFLUSH, &original) }
+
+    handle.write(Data(prompt.utf8))
+    var bytes = Data()
+    while true {
+        let chunk = handle.readData(ofLength: 1)
+        guard let byte = chunk.first else { break }
+        if byte == UInt8(ascii: "\n") || byte == UInt8(ascii: "\r") { break }
+        bytes.append(byte)
+    }
+    handle.write(Data("\n".utf8))
+    return String(decoding: bytes, as: UTF8.self)
 }
 #endif
 
