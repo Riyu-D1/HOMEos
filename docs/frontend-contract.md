@@ -44,7 +44,7 @@ await controller.refreshAll()
 try await controller.refreshIntegration(id: integrationID)
 ```
 
-`refreshAll()` refreshes registered adapters sequentially, catches each adapter failure, emits that failure as a redacted `.diagnostic` event and therefore does not throw. `refreshIntegration(id:)` refreshes one registered adapter and rethrows `HomeCoreError.notConfigured` or the adapter failure. Both participate in `LoadingState.refreshingIntegrationIDs`; overlapping refreshes of the same integration keep that ID loading until the last refresh finishes. Neither call proves realtime delivery or individual device reachability.
+`refreshAll()` refreshes registered adapters independently in parallel, catches each adapter failure, emits that failure as a redacted `.diagnostic` event and therefore does not throw. One slow or failing integration does not wait for or cancel another integration's refresh. `refreshIntegration(id:)` refreshes one registered adapter and rethrows `HomeCoreError.notConfigured` or the adapter failure. Both participate in `LoadingState.refreshingIntegrationIDs`; overlapping refreshes of the same integration keep that ID loading until the last refresh finishes. Neither call proves realtime delivery or individual device reachability.
 
 ---
 

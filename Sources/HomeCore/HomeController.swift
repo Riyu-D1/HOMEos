@@ -388,15 +388,24 @@ public actor HomeController {
     }
 
     public func refreshAll() async {
-        for adapter in adapters.values {
-            await setRefreshing(adapter.integrationID, true)
-            do {
-                try await adapter.refreshAll()
-            } catch {
-                await publish(HomeEvent(kind: .diagnostic, integrationID: adapter.integrationID, summary: "Refresh failed", payload: ["error": .string(String(describing: error))]))
+        let currentAdapters = adapters.values.sorted { $0.integrationID.rawValue < $1.integrationID.rawValue }
+        await withTaskGroup(of: Void.self) { group in
+            for adapter in currentAdapters {
+                group.addTask { [self] in
+                    await refreshAdapterForRefreshAll(adapter)
+                }
             }
-            await setRefreshing(adapter.integrationID, false)
         }
+    }
+
+    private func refreshAdapterForRefreshAll(_ adapter: any IntegrationAdapter) async {
+        await setRefreshing(adapter.integrationID, true)
+        do {
+            try await adapter.refreshAll()
+        } catch {
+            await publish(HomeEvent(kind: .diagnostic, integrationID: adapter.integrationID, summary: "Refresh failed", payload: ["error": .string(String(describing: error))]))
+        }
+        await setRefreshing(adapter.integrationID, false)
     }
 
     public func refreshIntegration(id: IntegrationID) async throws {
