@@ -377,7 +377,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
             attemptedAccessToken = session.tokens.accessToken
             return try await operation(session)
         } catch RingError.unauthorized {
-            _ = try await refreshStoredSession(supersedingUnauthorizedAccessToken: attemptedAccessToken)
+            _ = try await refreshStoredSession(force: true, supersedingUnauthorizedAccessToken: attemptedAccessToken)
             let session = try await prepareSession()
             return try await operation(session)
         }
@@ -406,9 +406,9 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         return try await refreshStoredSession()
     }
 
-    private func refreshStoredSession(supersedingUnauthorizedAccessToken: String? = nil) async throws -> RingStoredSession {
+    private func refreshStoredSession(force: Bool = false, supersedingUnauthorizedAccessToken: String? = nil) async throws -> RingStoredSession {
         guard let session = storedSession else { throw RingError.missingSession }
-        if supersedingUnauthorizedAccessToken == nil && !session.tokens.refreshDue(at: Date()) { return session }
+        if !force && !session.tokens.refreshDue(at: Date()) { return session }
 
         await refreshSemaphore.wait()
         do {
@@ -419,7 +419,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
                 await refreshSemaphore.signal()
                 return current
             }
-            if supersedingUnauthorizedAccessToken == nil && !current.tokens.refreshDue(at: Date()) {
+            if !force && !current.tokens.refreshDue(at: Date()) {
                 await refreshSemaphore.signal()
                 return current
             }

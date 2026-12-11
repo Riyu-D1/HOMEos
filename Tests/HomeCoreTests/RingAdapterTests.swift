@@ -335,6 +335,23 @@ struct RingAdapterTests {
         #expect(await cloud.refreshCountValue == 1)
     }
 
+    @Test func unauthorizedSessionCreationRefreshesTokenInsteadOfReusingIt() async throws {
+        let cloud = RingFixtureCloud(unauthorizedSessionOnce: true)
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "stale-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        let devices = try await adapter.discoverDevices()
+        #expect(devices.count == 2)
+        #expect(await cloud.refreshCountValue == 1)
+        let requests = await http.requests()
+        let sessionRequests = requests.filter { $0.url.path == "/clients_api/session" }
+        #expect(sessionRequests.count == 2)
+        #expect(sessionRequests[1].headers["authorization"] == "Bearer fixture-access-refreshed-1")
+    }
+
     @Test func unauthorizedDeviceFetchRefreshesTokenAndRetriesOnce() async throws {
         let cloud = RingFixtureCloud(unauthorizedDeviceFetchOnce: true)
         let http = ScriptedHTTPClient { request in
@@ -414,14 +431,16 @@ actor RingFixtureCloud {
     let refreshFails: Bool
     private var refreshCount = 0
     private var unauthorizedDeviceFetchOnce: Bool
+    private var unauthorizedSessionOnce: Bool
     private var lateMotion = false
 
     var refreshCountValue: Int { refreshCount }
 
-    init(require2FA: Bool = false, refreshFails: Bool = false, unauthorizedDeviceFetchOnce: Bool = false) {
+    init(require2FA: Bool = false, refreshFails: Bool = false, unauthorizedDeviceFetchOnce: Bool = false, unauthorizedSessionOnce: Bool = false) {
         self.require2FA = require2FA
         self.refreshFails = refreshFails
         self.unauthorizedDeviceFetchOnce = unauthorizedDeviceFetchOnce
+        self.unauthorizedSessionOnce = unauthorizedSessionOnce
     }
 
     func addLateMotion() {
@@ -434,6 +453,10 @@ actor RingFixtureCloud {
         }
         switch request.url.path {
         case "/clients_api/session":
+            if unauthorizedSessionOnce {
+                unauthorizedSessionOnce = false
+                return HTTPResponse(statusCode: 401, headers: [:], body: Data())
+            }
             return jsonResponse(raw: #"{"profile":{"id":1,"email":"fixture@example.invalid"}}"#)
         case "/clients_api/ring_devices":
             if unauthorizedDeviceFetchOnce {
