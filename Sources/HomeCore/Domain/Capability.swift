@@ -1,0 +1,181 @@
+import Foundation
+
+public enum CapabilityKind: String, Codable, Sendable, CaseIterable {
+    case power
+    case brightness
+    case colorHSV
+    case colorTemperature
+    case lightEffect
+    case thermostat
+    case heatingBoost
+    case hotWater
+    case camera
+    case motionEvents
+    case dingEvents
+    case battery
+    case connectivity
+    case energyMetering
+    case contactSensor
+}
+
+public enum ThermostatMode: String, Codable, Sendable, CaseIterable {
+    case schedule
+    case manual
+    case off
+}
+
+public enum HeatingAction: String, Codable, Sendable {
+    case heating
+    case idle
+    case off
+    case unknown
+}
+
+public enum HotWaterMode: String, Codable, Sendable, CaseIterable {
+    case schedule
+    case manual
+    case off
+}
+
+public enum CameraStreamKind: String, Codable, Sendable, CaseIterable {
+    case hls
+    case rtsp
+    case whep
+}
+
+public struct PowerCapability: Hashable, Codable, Sendable {
+    public var isWritable: Bool
+    public init(isWritable: Bool = true) { self.isWritable = isWritable }
+}
+
+public struct BrightnessCapability: Hashable, Codable, Sendable {
+    public var minimumPercent: Int
+    public var maximumPercent: Int
+    public init(minimumPercent: Int = 1, maximumPercent: Int = 100) {
+        self.minimumPercent = minimumPercent
+        self.maximumPercent = maximumPercent
+    }
+}
+
+public struct ColorHSVCapability: Hashable, Codable, Sendable {
+    public var maximumHueDegrees: Int
+    public init(maximumHueDegrees: Int = 360) { self.maximumHueDegrees = maximumHueDegrees }
+}
+
+public struct ColorTemperatureCapability: Hashable, Codable, Sendable {
+    public var minimumKelvin: Int
+    public var maximumKelvin: Int
+    public init(minimumKelvin: Int, maximumKelvin: Int) {
+        self.minimumKelvin = minimumKelvin
+        self.maximumKelvin = maximumKelvin
+    }
+}
+
+public struct LightEffectCapability: Hashable, Codable, Sendable {
+    public var effectIDs: [String]
+    public init(effectIDs: [String]) { self.effectIDs = effectIDs }
+}
+
+public struct ThermostatCapability: Hashable, Codable, Sendable {
+    public var minimumCelsius: Double
+    public var maximumCelsius: Double
+    public var modes: [ThermostatMode]
+    public init(minimumCelsius: Double = 5, maximumCelsius: Double = 32, modes: [ThermostatMode] = [.schedule, .manual, .off]) {
+        self.minimumCelsius = minimumCelsius
+        self.maximumCelsius = maximumCelsius
+        self.modes = modes
+    }
+}
+
+public struct HeatingBoostCapability: Hashable, Codable, Sendable {
+    public var maximumMinutes: Int
+    public var minimumCelsius: Double
+    public var maximumCelsius: Double
+    public init(maximumMinutes: Int = 360, minimumCelsius: Double = 5, maximumCelsius: Double = 32) {
+        self.maximumMinutes = maximumMinutes
+        self.minimumCelsius = minimumCelsius
+        self.maximumCelsius = maximumCelsius
+    }
+}
+
+public struct HotWaterCapability: Hashable, Codable, Sendable {
+    public var modes: [HotWaterMode]
+    public var supportsBoost: Bool
+    public init(modes: [HotWaterMode] = [.schedule, .manual, .off], supportsBoost: Bool = true) {
+        self.modes = modes
+        self.supportsBoost = supportsBoost
+    }
+}
+
+public struct CameraCapability: Hashable, Codable, Sendable {
+    public var supportsSnapshot: Bool
+    public var supportsLiveStream: Bool
+    public var supportsRecordingHistory: Bool
+    public var streamKinds: [CameraStreamKind]
+    public init(supportsSnapshot: Bool, supportsLiveStream: Bool, supportsRecordingHistory: Bool, streamKinds: [CameraStreamKind]) {
+        self.supportsSnapshot = supportsSnapshot
+        self.supportsLiveStream = supportsLiveStream
+        self.supportsRecordingHistory = supportsRecordingHistory
+        self.streamKinds = streamKinds
+    }
+}
+
+public struct EventCapability: Hashable, Codable, Sendable {
+    public var expiresAfterSeconds: Int?
+    public init(expiresAfterSeconds: Int? = nil) { self.expiresAfterSeconds = expiresAfterSeconds }
+}
+
+public struct BatteryCapability: Hashable, Codable, Sendable {
+    public init() {}
+}
+
+public struct ConnectivityCapability: Hashable, Codable, Sendable {
+    public init() {}
+}
+
+public struct EnergyMeteringCapability: Hashable, Codable, Sendable {
+    public var measurementKeys: [String]
+    public init(measurementKeys: [String]) { self.measurementKeys = measurementKeys }
+}
+
+public struct ContactSensorCapability: Hashable, Codable, Sendable {
+    public init() {}
+}
+
+public enum Capability: Hashable, Codable, Sendable {
+    case power(PowerCapability)
+    case brightness(BrightnessCapability)
+    case colorHSV(ColorHSVCapability)
+    case colorTemperature(ColorTemperatureCapability)
+    case lightEffect(LightEffectCapability)
+    case thermostat(ThermostatCapability)
+    case heatingBoost(HeatingBoostCapability)
+    case hotWater(HotWaterCapability)
+    case camera(CameraCapability)
+    case motionEvents(EventCapability)
+    case dingEvents(EventCapability)
+    case battery(BatteryCapability)
+    case connectivity(ConnectivityCapability)
+    case energyMetering(EnergyMeteringCapability)
+    case contactSensor(ContactSensorCapability)
+
+    public var kind: CapabilityKind {
+        switch self {
+        case .power: return .power
+        case .brightness: return .brightness
+        case .colorHSV: return .colorHSV
+        case .colorTemperature: return .colorTemperature
+        case .lightEffect: return .lightEffect
+        case .thermostat: return .thermostat
+        case .heatingBoost: return .heatingBoost
+        case .hotWater: return .hotWater
+        case .camera: return .camera
+        case .motionEvents: return .motionEvents
+        case .dingEvents: return .dingEvents
+        case .battery: return .battery
+        case .connectivity: return .connectivity
+        case .energyMetering: return .energyMetering
+        case .contactSensor: return .contactSensor
+        }
+    }
+}
