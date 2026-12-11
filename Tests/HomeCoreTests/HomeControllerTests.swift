@@ -337,6 +337,19 @@ struct HomeControllerTests {
         #expect(await controller.device(id: deviceID)?.roomID == nil)
         #expect(try await persistence.rooms().isEmpty)
         #expect(try await persistence.device(id: deviceID)?.roomID == nil)
+
+        var staleDevice = device
+        staleDevice.roomID = room.id
+        let staleAdapter = MockAdapter(device: staleDevice)
+        await controller.registerAdapter(staleAdapter)
+        try await staleAdapter.refreshAll()
+        for _ in 0..<20 {
+            if await controller.device(id: deviceID)?.roomID == nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(await controller.device(id: deviceID)?.roomID == nil)
+        #expect(try await persistence.device(id: deviceID)?.roomID == nil)
+
         let eventKinds = await controller.recentEvents(limit: 50).map(\.kind)
         #expect(eventKinds.contains(.roomAdded))
         #expect(eventKinds.contains(.roomUpdated))
@@ -403,6 +416,38 @@ struct HomeControllerTests {
 
         #expect(await controller.device(id: deviceID) == nil)
         #expect(try await persistence.device(id: deviceID) == nil)
+    }
+
+
+    @Test func unchangedPolledStateDoesNotCreateActivityHistory() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        var state = DeviceState()
+        state[.power] = .bool(true)
+        let deviceID = DeviceID(integrationID: "mock", nativeID: "plug")
+        let device = Device(
+            id: deviceID,
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())],
+            state: state
+        )
+        let adapter = MockAdapter(device: device)
+        await controller.registerAdapter(adapter)
+        try await adapter.refreshAll()
+
+        for _ in 0..<20 {
+            if await controller.device(id: deviceID) != nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let initialEvents = await controller.recentEvents(limit: 100)
+        _ = try await controller.execute(.setPower(true), on: deviceID)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let finalEvents = await controller.recentEvents(limit: 100)
+
+        #expect(finalEvents.filter { $0.kind == .deviceStateChanged }.count == initialEvents.filter { $0.kind == .deviceStateChanged }.count)
     }
 
 }
