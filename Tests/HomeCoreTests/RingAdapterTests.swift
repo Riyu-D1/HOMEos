@@ -271,6 +271,27 @@ struct RingAdapterTests {
         await adapter.stop()
     }
 
+
+    @Test func manualRateLimitWithoutRetryAfterDoesNotShortenExistingBackoff() async throws {
+        let cloud = RingFixtureCloud()
+        await cloud.setRateLimitGardenHistory(true)
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        try await adapter.start()
+        let originalDeadline = await adapter.nextPollNotBefore
+        #expect(originalDeadline != nil)
+
+        await cloud.setRateLimitGardenOmitsRetryAfter(true)
+        try await adapter.refreshAll()
+
+        #expect(await adapter.nextPollNotBefore == originalDeadline)
+        await adapter.stop()
+    }
+
     @Test func cameraLightAndSirenCommandsUseCapabilityValidationAndVerifiedRefresh() async throws {
         let cloud = RingFixtureCloud()
         let http = ScriptedHTTPClient { request in
@@ -677,6 +698,7 @@ actor RingFixtureCloud {
     private var rateLimitEventHistory = false
     private var failDoorbellHistory = false
     private var rateLimitGardenHistory = false
+    private var rateLimitGardenOmitsRetryAfter = false
     private var historyRequestCount = 0
 
     var historyRequestCountValue: Int { historyRequestCount }
@@ -714,6 +736,10 @@ actor RingFixtureCloud {
         rateLimitGardenHistory = value
     }
 
+    func setRateLimitGardenOmitsRetryAfter(_ value: Bool) {
+        rateLimitGardenOmitsRetryAfter = value
+    }
+
     func handle(_ request: HTTPRequest) throws -> HTTPResponse {
         if failAllRequests {
             return HTTPResponse(statusCode: 500, headers: [:], body: Data())
@@ -731,7 +757,8 @@ actor RingFixtureCloud {
             return HTTPResponse(statusCode: 500, headers: [:], body: Data())
         }
         if rateLimitGardenHistory, request.url.path == "/clients_api/doorbots/48291002/history" {
-            return HTTPResponse(statusCode: 429, headers: ["Retry-After": "90"], body: Data())
+            let headers = rateLimitGardenOmitsRetryAfter ? [:] : ["Retry-After": "90"]
+            return HTTPResponse(statusCode: 429, headers: headers, body: Data())
         }
         if request.url.host == "oauth.ring.com" {
             return oauthResponse(request)
