@@ -351,6 +351,9 @@ struct HiveAdapterTests {
         _ = try await adapter.execute(.setColorTemperature(kelvin: 4000, brightness: nil), on: colourLight.id)
         #expect(await server.productState(productID: "light-colour-synthetic-1", key: "colourMode")?.stringValue == "WHITE")
         #expect(await server.productState(productID: "light-colour-synthetic-1", key: "colourTemperature")?.stringValue == "4000")
+        await #expect(throws: CommandValidationError.self) {
+            try await adapter.execute(.setColorTemperature(kelvin: 4000, brightness: 55), on: colourLight.id)
+        }
 
         _ = try await adapter.execute(.setPower(true), on: plug.id)
         #expect(await server.productState(productID: "plug-synthetic-1", key: "status")?.stringValue == "ON")

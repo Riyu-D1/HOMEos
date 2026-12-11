@@ -1,0 +1,402 @@
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
+import HomeCore
+
+public struct CLIIO: Sendable {
+    public var write: @Sendable (String) -> Void
+    public var read: @Sendable (String, Bool) -> String?
+
+    public init(write: @escaping @Sendable (String) -> Void, read: @escaping @Sendable (String, Bool) -> String?) {
+        self.write = write
+        self.read = read
+    }
+
+    public static func live() -> CLIIO {
+        CLIIO(
+            write: { print($0) },
+            read: { prompt, sensitive in
+                #if canImport(Darwin)
+                if sensitive {
+                    return hiddenPrompt(prompt)
+                }
+                #endif
+                FileHandle.standardOutput.write(Data(prompt.utf8))
+                return readLine(strippingNewline: true)
+            }
+        )
+    }
+}
+
+#if canImport(Darwin)
+private func hiddenPrompt(_ prompt: String) -> String? {
+    guard let terminal = fopen("/dev/tty", "r+") else { return nil }
+    defer { fclose(terminal) }
+    let descriptor = fileno(terminal)
+    let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+
+    var original = termios()
+    guard tcgetattr(descriptor, &original) == 0 else { return nil }
+    var noEcho = original
+    noEcho.c_lflag = original.c_lflag & ~tcflag_t(ECHO)
+    guard tcsetattr(descriptor, TCSAFLUSH, &noEcho) == 0 else { return nil }
+    defer { tcsetattr(descriptor, TCSAFLUSH, &original) }
+
+    handle.write(Data(prompt.utf8))
+    var bytes = Data()
+    while true {
+        let chunk = handle.readData(ofLength: 1)
+        guard let byte = chunk.first else { break }
+        if byte == UInt8(ascii: "\n") || byte == UInt8(ascii: "\r") { break }
+        bytes.append(byte)
+    }
+    handle.write(Data("\n".utf8))
+    return String(decoding: bytes, as: UTF8.self)
+}
+#endif
+
+public enum CLIError: Error, Equatable, Sendable, CustomStringConvertible {
+    case usage(String)
+    case unsupportedIntegration(String)
+    case authenticationFailed(String)
+    case deviceNotFound(String)
+    case ambiguousDevice(String)
+    case confirmationRequired
+
+    public var description: String {
+        switch self {
+        case .usage(let message), .authenticationFailed(let message): return message
+        case .unsupportedIntegration(let name): return "Unsupported integration \(name). Use tapo, hive or ring."
+        case .deviceNotFound(let query): return "No device matched \(query)"
+        case .ambiguousDevice(let query): return "More than one device matched \(query); use the full device ID"
+        case .confirmationRequired: return "Sensitive command requires --yes"
+        }
+    }
+}
+
+public struct ParsedArguments: Equatable, Sendable {
+    public var positional: [String] = []
+    public var options: [String: String] = [:]
+    public var flags: Set<String> = []
+
+    public init(arguments: [String]) throws {
+        var index = 0
+        while index < arguments.count {
+            let argument = arguments[index]
+            guard argument.hasPrefix("--") else {
+                positional.append(argument)
+                index += 1
+                continue
+            }
+            let option = String(argument.dropFirst(2))
+            if option == "yes" || option == "json" || option == "help" || option == "refresh-token" {
+                flags.insert(option)
+                index += 1
+                continue
+            }
+            if let separator = option.firstIndex(of: "=") {
+                options[String(option[..<separator])] = String(option[option.index(after: separator)...])
+                index += 1
+                continue
+            }
+            guard index + 1 < arguments.count, !arguments[index + 1].hasPrefix("--") else {
+                throw CLIError.usage("Missing value for --\(option)")
+            }
+            options[option] = arguments[index + 1]
+            index += 2
+        }
+    }
+}
+
+public struct HomeCoreCLI: Sendable {
+    public typealias AdapterFactory = @Sendable (IntegrationKind, any CredentialStore) throws -> any IntegrationAdapter
+
+    private let credentialStore: any CredentialStore
+    private let adapterFactory: AdapterFactory
+    private let io: CLIIO
+
+    public init(
+        credentialStore: (any CredentialStore)? = nil,
+        adapterFactory: AdapterFactory? = nil,
+        io: CLIIO = .live()
+    ) {
+        self.credentialStore = credentialStore ?? Self.defaultCredentialStore()
+        self.adapterFactory = adapterFactory ?? Self.liveAdapterFactory
+        self.io = io
+    }
+
+    public static func defaultCredentialStore() -> any CredentialStore {
+        #if canImport(Security)
+        return KeychainCredentialStore()
+        #else
+        return InMemoryCredentialStore()
+        #endif
+    }
+
+    public static let liveAdapterFactory: AdapterFactory = { kind, credentialStore in
+        let id = IntegrationID(rawValue: "\(kind.rawValue).main")
+        let instance = IntegrationInstance(id: id, kind: kind, displayName: kind.rawValue.capitalized)
+        switch kind {
+        case .tapo:
+            return TapoAdapter(instance: instance, credentialStore: credentialStore)
+        case .hive:
+            return HiveAdapter(instance: instance, credentialStore: credentialStore)
+        case .ring:
+            return RingAdapter(instance: instance, credentialStore: credentialStore)
+        case .homeAssistant, .ringBridge:
+            throw CLIError.unsupportedIntegration(kind.rawValue)
+        }
+    }
+
+    public func run(arguments: [String]) async -> Int {
+        do {
+            let parsed = try ParsedArguments(arguments: arguments)
+            guard let command = parsed.positional.first, !parsed.flags.contains("help") else {
+                io.write(Self.usage)
+                return 0
+            }
+            switch command {
+            case "login":
+                try requireExactPositionals(parsed, count: 2)
+                return try await login(kind: try integrationKind(parsed.positional[1]), parsed: parsed)
+            case "list":
+                try requireExactPositionals(parsed, count: 2)
+                return try await list(kind: try integrationKind(parsed.positional[1]), json: parsed.flags.contains("json"))
+            case "control":
+                guard parsed.positional.count >= 4 else { throw CLIError.usage("control requires integration, device and command") }
+                return try await control(kind: try integrationKind(parsed.positional[1]), deviceQuery: parsed.positional[2], commandWords: Array(parsed.positional.dropFirst(3)), assumeYes: parsed.flags.contains("yes"))
+            case "help":
+                io.write(Self.usage)
+                return 0
+            default:
+                io.write("Error: unknown command \(command)\n\n\(Self.usage)")
+                return 2
+            }
+        } catch {
+            io.write("Error: \(error)")
+            return error is CLIError || error is CommandValidationError ? 2 : 1
+        }
+    }
+
+    private func login(kind: IntegrationKind, parsed: ParsedArguments) async throws -> Int {
+        let adapter = try makeAdapter(kind)
+        guard let authenticating = adapter as? any InteractiveAuthenticatingAdapter else {
+            throw CLIError.unsupportedIntegration(kind.rawValue)
+        }
+
+        if parsed.options["refresh-token"] != nil {
+            throw CLIError.usage("Do not pass refresh tokens as process arguments; use --refresh-token without a value and enter it at the hidden prompt")
+        }
+        if parsed.options["password"] != nil {
+            throw CLIError.usage("Do not pass passwords as process arguments; omit --password and enter it at the hidden prompt")
+        }
+
+        var continuation: AuthenticationContinuation
+        if parsed.flags.contains("refresh-token") {
+            guard kind == .ring else { throw CLIError.usage("--refresh-token is only supported for ring") }
+            let refreshToken = try requireInput("Refresh token: ", sensitive: true)
+            continuation = try await authenticating.beginAuthentication(.refreshToken(refreshToken))
+        } else {
+            let username: String
+            if let configuredUsername = parsed.options["username"] {
+                username = configuredUsername
+            } else {
+                username = try requireInput("Username: ", sensitive: false)
+            }
+            let password = try requireInput("Password: ", sensitive: true)
+            continuation = try await authenticating.beginAuthentication(.usernamePassword(username: username, password: password))
+        }
+
+        for _ in 0..<4 {
+            switch continuation {
+            case .authenticated:
+                try await adapter.start()
+                io.write("Authenticated \(kind.rawValue); credentials are stored in the credential store, not in the repository.")
+                return 0
+            case .needsOneTimeCode(let prompt):
+                let code = try requireInput("\(prompt): ", sensitive: true)
+                continuation = try await authenticating.continueAuthentication(.oneTimeCode(code))
+            case .needsPassword(let prompt):
+                throw CLIError.authenticationFailed(prompt)
+            case .needsBridgeConfiguration(let prompt):
+                throw CLIError.authenticationFailed(prompt)
+            case .failed(let message):
+                throw CLIError.authenticationFailed(message)
+            }
+        }
+        throw CLIError.authenticationFailed("Too many verification attempts")
+    }
+
+    private func list(kind: IntegrationKind, json: Bool) async throws -> Int {
+        let adapter = try makeAdapter(kind)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        if json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            io.write(String(decoding: try encoder.encode(devices), as: UTF8.self))
+        } else {
+            for device in devices.sorted(by: { $0.id.rawValue < $1.id.rawValue }) {
+                let capabilities = device.capabilities.map { $0.kind.rawValue }.sorted().joined(separator: ",")
+                io.write("\(device.id.rawValue)\t\(device.name)\t\(device.connectivity.rawValue)\t\(capabilities)")
+            }
+        }
+        return 0
+    }
+
+    private func control(kind: IntegrationKind, deviceQuery: String, commandWords: [String], assumeYes: Bool) async throws -> Int {
+        let command = try Self.command(from: commandWords)
+        guard command.sensitivity != .sensitive || assumeYes else {
+            throw CLIError.confirmationRequired
+        }
+        let adapter = try makeAdapter(kind)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        guard let device = try matchDevice(devices, query: deviceQuery) else {
+            throw CLIError.deviceNotFound(deviceQuery)
+        }
+        try device.validate(command)
+        let result = try await adapter.execute(command, on: device.id)
+        io.write("\(result.status.rawValue)\trefresh=\(result.refreshPerformed)\(result.message.map { "\t\($0)" } ?? "")")
+        return result.status == .rejected ? 1 : 0
+    }
+
+    private func makeAdapter(_ kind: IntegrationKind) throws -> any IntegrationAdapter {
+        try adapterFactory(kind, credentialStore)
+    }
+
+    private func integrationKind(_ rawValue: String) throws -> IntegrationKind {
+        guard let kind = IntegrationKind(rawValue: rawValue.lowercased()), kind == .tapo || kind == .hive || kind == .ring else {
+            throw CLIError.unsupportedIntegration(rawValue)
+        }
+        return kind
+    }
+
+    private func requireExactPositionals(_ parsed: ParsedArguments, count: Int) throws {
+        guard parsed.positional.count == count else {
+            throw CLIError.usage("Unexpected or missing argument\n\n\(Self.usage)")
+        }
+    }
+
+    private func requireInput(_ prompt: String, sensitive: Bool) throws -> String {
+        guard let value = io.read(prompt, sensitive), !value.isEmpty else {
+            throw CLIError.usage("Input is required")
+        }
+        return value
+    }
+
+    private func matchDevice(_ devices: [Device], query: String) throws -> Device? {
+        let lowered = query.lowercased()
+        if let exactID = devices.first(where: { $0.id.rawValue == query || $0.nativeID == query }) {
+            return exactID
+        }
+        let exactNameMatches = devices.filter { $0.name.lowercased() == lowered }
+        if exactNameMatches.count == 1 {
+            return exactNameMatches[0]
+        }
+        if exactNameMatches.count > 1 {
+            throw CLIError.ambiguousDevice(query)
+        }
+        let matches = devices.filter { $0.name.lowercased().contains(lowered) || $0.id.rawValue.lowercased().contains(lowered) }
+        if matches.count > 1 {
+            throw CLIError.ambiguousDevice(query)
+        }
+        return matches.first
+    }
+
+    public static func command(from words: [String]) throws -> DeviceCommand {
+        guard let name = words.first?.lowercased() else { throw CLIError.usage("Missing device command") }
+        func argument(_ index: Int, _ label: String) throws -> String {
+            guard words.count > index else { throw CLIError.usage("Missing \(label) for \(name)") }
+            return words[index]
+        }
+        func intArgument(_ index: Int, _ label: String) throws -> Int {
+            guard let value = Int(try argument(index, label)) else { throw CLIError.usage("\(label) must be an integer") }
+            return value
+        }
+        func doubleArgument(_ index: Int, _ label: String) throws -> Double {
+            guard let value = Double(try argument(index, label)) else { throw CLIError.usage("\(label) must be a number") }
+            return value
+        }
+        func boolArgument(_ index: Int) throws -> Bool {
+            switch try argument(index, "on/off").lowercased() {
+            case "on", "true", "1": return true
+            case "off", "false", "0": return false
+            default: throw CLIError.usage("Expected on or off")
+            }
+        }
+
+        switch name {
+        case "power":
+            guard words.count == 2 else { throw CLIError.usage("power requires on/off") }
+            return .setPower(try boolArgument(1))
+        case "brightness":
+            guard words.count == 2 else { throw CLIError.usage("brightness requires percent") }
+            return .setBrightness(percent: try intArgument(1, "percent"))
+        case "color-hsv":
+            guard words.count == 3 || words.count == 4 else { throw CLIError.usage("color-hsv requires hue saturation [brightness]") }
+            return .setColorHSV(hue: try intArgument(1, "hue"), saturation: try intArgument(2, "saturation"), brightness: words.count == 4 ? try intArgument(3, "brightness") : nil)
+        case "color-temperature":
+            guard words.count == 2 || words.count == 3 else { throw CLIError.usage("color-temperature requires kelvin [brightness]") }
+            return .setColorTemperature(kelvin: try intArgument(1, "kelvin"), brightness: words.count == 3 ? try intArgument(2, "brightness") : nil)
+        case "light-effect":
+            guard words.count == 2 else { throw CLIError.usage("light-effect requires an effect id") }
+            return .setLightEffect(effectID: words[1])
+        case "clear-light-effect":
+            guard words.count == 1 else { throw CLIError.usage("clear-light-effect takes no arguments") }
+            return .clearLightEffect
+        case "thermostat-setpoint":
+            guard words.count == 2 else { throw CLIError.usage("thermostat-setpoint requires celsius") }
+            return .setThermostatSetpoint(celsius: try doubleArgument(1, "celsius"))
+        case "thermostat-mode":
+            guard words.count == 2, let mode = ThermostatMode(rawValue: words[1].lowercased()) else { throw CLIError.usage("thermostat-mode requires schedule, manual or off") }
+            return .setThermostatMode(mode)
+        case "heating-boost":
+            guard words.count == 3 else { throw CLIError.usage("heating-boost requires minutes target-celsius") }
+            return .startHeatingBoost(minutes: try intArgument(1, "minutes"), targetCelsius: try doubleArgument(2, "target-celsius"))
+        case "stop-heating-boost":
+            guard words.count == 1 else { throw CLIError.usage("stop-heating-boost takes no arguments") }
+            return .stopHeatingBoost
+        case "hot-water-mode":
+            guard words.count == 2, let mode = HotWaterMode(rawValue: words[1].lowercased()) else { throw CLIError.usage("hot-water-mode requires schedule, manual or off") }
+            return .setHotWaterMode(mode)
+        case "hot-water-boost":
+            guard words.count == 2 else { throw CLIError.usage("hot-water-boost requires minutes") }
+            return .startHotWaterBoost(minutes: try intArgument(1, "minutes"))
+        case "stop-hot-water-boost":
+            guard words.count == 1 else { throw CLIError.usage("stop-hot-water-boost takes no arguments") }
+            return .stopHotWaterBoost
+        case "camera-light":
+            guard words.count == 2 else { throw CLIError.usage("camera-light requires on/off") }
+            return .setCameraLight(try boolArgument(1))
+        case "siren":
+            guard words.count == 2 else { throw CLIError.usage("siren requires on/off") }
+            return .setSiren(try boolArgument(1))
+        default:
+            throw CLIError.usage("Unknown device command \(name)")
+        }
+    }
+
+    public static let usage = """
+    Usage:
+      homecore-cli login <tapo|hive|ring> [--username USER]
+      homecore-cli login ring --refresh-token
+      homecore-cli list <tapo|hive|ring> [--json]
+      homecore-cli control <tapo|hive|ring> <device-id-or-name> <command> [args] [--yes]
+
+    Commands:
+      power on|off
+      brightness PERCENT
+      color-hsv HUE SATURATION [BRIGHTNESS]
+      color-temperature KELVIN [BRIGHTNESS]
+      light-effect EFFECT_ID | clear-light-effect
+      thermostat-setpoint CELSIUS | thermostat-mode schedule|manual|off
+      heating-boost MINUTES TARGET_CELSIUS | stop-heating-boost
+      hot-water-mode schedule|manual|off | hot-water-boost MINUTES | stop-hot-water-boost
+      camera-light on|off
+      siren on|off
+
+    Passwords, verification codes and refresh tokens are always entered at hidden prompts so they do not appear in process arguments. Thermostat, hot-water and siren commands require --yes.
+    """
+}

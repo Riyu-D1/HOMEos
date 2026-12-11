@@ -1,4 +1,5 @@
 import Foundation
-import HomeCore
+import HomeCoreCLI
 
-print("homecore-cli foundation scaffold. Adapter commands are implemented in later milestones.")
+let exitCode = await HomeCoreCLI().run(arguments: Array(CommandLine.arguments.dropFirst()))
+exit(Int32(exitCode))
