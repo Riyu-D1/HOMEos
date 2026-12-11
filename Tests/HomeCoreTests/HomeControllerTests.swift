@@ -94,6 +94,10 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
         refreshCount
     }
 
+    func executionCallCount() -> Int {
+        executionCount
+    }
+
     func refreshAll() async throws {
         let delay = refreshCount == 0 ? refreshDelayNanos : subsequentRefreshDelayNanos
         refreshCount += 1
@@ -737,6 +741,11 @@ struct HomeControllerTests {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         #expect(observedLoading)
+        for _ in 0..<100 {
+            if await adapter.refreshCallCount() == 1 { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(await adapter.refreshCallCount() == 1)
 
         let secondRefresh = Task { try await controller.refreshIntegration(id: "mock") }
         try await secondRefresh.value
@@ -775,6 +784,11 @@ struct HomeControllerTests {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         #expect(observedExecuting)
+        for _ in 0..<100 {
+            if await adapter.executionCallCount() == 1 { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(await adapter.executionCallCount() == 1)
 
         let secondCommand = Task { try await controller.execute(.setPower(false), on: deviceID) }
         _ = try await secondCommand.value
