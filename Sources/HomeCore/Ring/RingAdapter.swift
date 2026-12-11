@@ -425,7 +425,6 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         await refreshSemaphore.wait()
         do {
             guard credentialEpoch == epoch else {
-                await refreshSemaphore.signal()
                 throw RingError.reauthenticationRequired
             }
             var current = storedSession ?? session
