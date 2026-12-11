@@ -374,4 +374,35 @@ struct HomeControllerTests {
         #expect(await controller.loadingState().isBusy == false)
     }
 
+
+    @Test func adapterEventsAfterIntegrationRemovalDoNotRestoreDevices() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        let integrationID = IntegrationAdapterFactory.canonicalInstanceID(for: .tapo)
+        _ = try await controller.configureIntegration(.tapo)
+        let deviceID = DeviceID(integrationID: integrationID, nativeID: "plug")
+        let device = Device(
+            id: deviceID,
+            integrationID: integrationID,
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let adapter = MockAdapter(device: device, integrationID: integrationID)
+        await controller.registerAdapter(adapter)
+        try await adapter.refreshAll()
+
+        for _ in 0..<20 {
+            if await controller.device(id: deviceID) != nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        try await controller.removeIntegration(id: integrationID)
+        try await adapter.refreshAll()
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        #expect(await controller.device(id: deviceID) == nil)
+        #expect(try await persistence.device(id: deviceID) == nil)
+    }
+
 }

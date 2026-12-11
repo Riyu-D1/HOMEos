@@ -6,6 +6,7 @@ public actor HomeController {
     private let eventBus: HomeEventBus
     private var adapters: [IntegrationID: any IntegrationAdapter] = [:]
     private var adapterTasks: [IntegrationID: [Task<Void, Never>]] = [:]
+    private var adapterGenerations: [IntegrationID: UInt64] = [:]
     private var integrationCache: [IntegrationID: IntegrationInstance] = [:]
     private var deviceCache: [DeviceID: Device] = [:]
     private var healthCache: [IntegrationID: AdapterHealth] = [:]
@@ -79,6 +80,7 @@ public actor HomeController {
     }
 
     public func registerAdapter(_ adapter: any IntegrationAdapter, startObserving: Bool = true) async {
+        invalidateAdapterGeneration(adapter.integrationID)
         if let previous = adapters[adapter.integrationID] {
             await previous.stop()
         }
@@ -89,32 +91,38 @@ public actor HomeController {
     }
 
     public func unregisterAdapter(_ integrationID: IntegrationID) async {
-        if let tasks = adapterTasks.removeValue(forKey: integrationID) {
-            for task in tasks {
-                task.cancel()
-            }
-        }
+        invalidateAdapterGeneration(integrationID)
         if let adapter = adapters.removeValue(forKey: integrationID) {
             await adapter.stop()
         }
     }
 
-    private func observeAdapter(_ adapter: any IntegrationAdapter) {
-        if let tasks = adapterTasks.removeValue(forKey: adapter.integrationID) {
+    private func invalidateAdapterGeneration(_ integrationID: IntegrationID) {
+        adapterGenerations[integrationID, default: 0] &+= 1
+        if let tasks = adapterTasks.removeValue(forKey: integrationID) {
             for task in tasks {
                 task.cancel()
             }
         }
+    }
+
+    private func adapterGenerationIsCurrent(_ integrationID: IntegrationID, generation: UInt64) -> Bool {
+        !removingIntegrationIDs.contains(integrationID) && adapterGenerations[integrationID, default: 0] == generation
+    }
+
+    private func observeAdapter(_ adapter: any IntegrationAdapter) {
+        invalidateAdapterGeneration(adapter.integrationID)
+        let generation = adapterGenerations[adapter.integrationID, default: 0]
         let eventTask = Task { [weak self] in
             guard let self else { return }
             for await event in adapter.eventStream() {
-                await self.handleAdapterEvent(event, integrationID: adapter.integrationID)
+                await self.handleAdapterEvent(event, integrationID: adapter.integrationID, generation: generation)
             }
         }
         let healthTask = Task { [weak self] in
             guard let self else { return }
             for await health in adapter.healthStream() {
-                await self.handleAdapterHealth(health, integrationID: adapter.integrationID)
+                await self.handleAdapterHealth(health, integrationID: adapter.integrationID, generation: generation)
             }
         }
         adapterTasks[adapter.integrationID] = [eventTask, healthTask]
@@ -151,8 +159,19 @@ public actor HomeController {
         await publishLoadingState()
     }
 
-    private func handleAdapterEvent(_ event: AdapterEvent, integrationID: IntegrationID) async {
-        guard !removingIntegrationIDs.contains(integrationID) else { return }
+    private func reconciledWithLocalState(_ eventDevice: Device) -> Device {
+        var device = eventDevice
+        if let existing = deviceCache[device.id] {
+            device.roomID = existing.roomID
+        }
+        if let roomID = device.roomID, roomCache[roomID] == nil {
+            device.roomID = nil
+        }
+        return device
+    }
+
+    private func handleAdapterEvent(_ event: AdapterEvent, integrationID: IntegrationID, generation: UInt64) async {
+        guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
         switch event {
         case .devicesChanged(let devices):
             let receivedIDs = Set(devices.map { $0.id })
@@ -162,32 +181,29 @@ public actor HomeController {
                 missing.state.isStale = true
                 deviceCache[missingID] = missing
                 try? await persistence.saveDevice(missing)
+                guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
                 await publish(HomeEvent(kind: .deviceStateChanged, integrationID: integrationID, deviceID: missingID, summary: "Device missing from refresh: \(missing.name)"))
             }
             for eventDevice in devices {
-                var device = eventDevice
-                if let existingRoomID = deviceCache[device.id]?.roomID {
-                    device.roomID = existingRoomID
-                }
+                let device = reconciledWithLocalState(eventDevice)
                 deviceCache[device.id] = device
                 try? await persistence.saveDevice(device)
+                guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
                 await publish(HomeEvent(kind: .deviceUpdated, integrationID: integrationID, deviceID: device.id, summary: "Device updated: \(device.name)"))
             }
         case .deviceStateChanged(let eventDevice):
-            var device = eventDevice
-            if let existingRoomID = deviceCache[device.id]?.roomID {
-                device.roomID = existingRoomID
-            }
+            let device = reconciledWithLocalState(eventDevice)
             deviceCache[device.id] = device
             try? await persistence.saveDevice(device)
+            guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
             await publish(HomeEvent(kind: .deviceStateChanged, integrationID: integrationID, deviceID: device.id, summary: "State changed: \(device.name)"))
         case .homeEvent(let event):
             await publish(event)
         }
     }
 
-    private func handleAdapterHealth(_ health: AdapterHealth, integrationID: IntegrationID) async {
-        guard !removingIntegrationIDs.contains(integrationID) else { return }
+    private func handleAdapterHealth(_ health: AdapterHealth, integrationID: IntegrationID, generation: UInt64) async {
+        guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
         healthCache[integrationID] = health
         if var integration = integrationCache[integrationID] {
             integration.health = health
@@ -195,6 +211,7 @@ public actor HomeController {
             integrationCache[integrationID] = integration
             try? await persistence.saveIntegration(integration)
         }
+        guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
         await publish(HomeEvent(kind: .adapterHealthChanged, integrationID: integrationID, summary: "Adapter \(integrationID.rawValue) is \(health.state.rawValue)", payload: [
             "state": .string(health.state.rawValue),
             "message": health.message.map(StateValue.string) ?? .null
