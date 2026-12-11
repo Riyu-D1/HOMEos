@@ -34,6 +34,7 @@ public enum CLIError: Error, Equatable, Sendable, CustomStringConvertible {
     case unsupportedIntegration(String)
     case authenticationFailed(String)
     case deviceNotFound(String)
+    case ambiguousDevice(String)
     case confirmationRequired
 
     public var description: String {
@@ -41,6 +42,7 @@ public enum CLIError: Error, Equatable, Sendable, CustomStringConvertible {
         case .usage(let message), .authenticationFailed(let message): return message
         case .unsupportedIntegration(let name): return "Unsupported integration \(name). Use tapo, hive or ring."
         case .deviceNotFound(let query): return "No device matched \(query)"
+        case .ambiguousDevice(let query): return "More than one device matched \(query); use the full device ID"
         case .confirmationRequired: return "Sensitive command requires --yes"
         }
     }
@@ -224,7 +226,7 @@ public struct HomeCoreCLI: Sendable {
         let adapter = try makeAdapter(kind)
         try await adapter.start()
         let devices = try await adapter.discoverDevices()
-        guard let device = matchDevice(devices, query: deviceQuery) else {
+        guard let device = try matchDevice(devices, query: deviceQuery) else {
             throw CLIError.deviceNotFound(deviceQuery)
         }
         try device.validate(command)
@@ -257,16 +259,23 @@ public struct HomeCoreCLI: Sendable {
         return value
     }
 
-    private func matchDevice(_ devices: [Device], query: String) -> Device? {
+    private func matchDevice(_ devices: [Device], query: String) throws -> Device? {
         let lowered = query.lowercased()
         if let exactID = devices.first(where: { $0.id.rawValue == query || $0.nativeID == query }) {
             return exactID
         }
-        if let exactName = devices.first(where: { $0.name.lowercased() == lowered }) {
-            return exactName
+        let exactNameMatches = devices.filter { $0.name.lowercased() == lowered }
+        if exactNameMatches.count == 1 {
+            return exactNameMatches[0]
+        }
+        if exactNameMatches.count > 1 {
+            throw CLIError.ambiguousDevice(query)
         }
         let matches = devices.filter { $0.name.lowercased().contains(lowered) || $0.id.rawValue.lowercased().contains(lowered) }
-        return matches.count == 1 ? matches[0] : nil
+        if matches.count > 1 {
+            throw CLIError.ambiguousDevice(query)
+        }
+        return matches.first
     }
 
     public static func command(from words: [String]) throws -> DeviceCommand {

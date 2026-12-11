@@ -200,6 +200,25 @@ struct HomeCoreCLITests {
         #expect(await adapter.executedCommands == [.setSiren(true)])
     }
 
+
+    @Test func controlRejectsDuplicateDeviceNamesInsteadOfChoosingOne() async {
+        let first = fixtureDevice()
+        var second = fixtureDevice()
+        second.id = DeviceID(integrationID: "tapo.test", nativeID: "plug-2")
+        second.nativeID = "plug-2"
+        let adapter = FakeCLIAdapter(kind: .tapo, devices: [first, second])
+        let recorder = CLIRecorder()
+        let cli = cli(adapter: adapter, recorder: recorder)
+        let code = await cli.run(arguments: ["control", "tapo", "Kitchen Plug", "power", "on"])
+        #expect(code == 2)
+        #expect(await adapter.executedCommands.isEmpty)
+        #expect(recorder.output.contains("More than one device matched"))
+
+        let byID = await cli.run(arguments: ["control", "tapo", "tapo.test:plug-2", "power", "on"])
+        #expect(byID == 0)
+        #expect(await adapter.executedCommands == [.setPower(true)])
+    }
+
     @Test func controlValidatesCapabilityBeforeAdapterExecution() async {
         let adapter = FakeCLIAdapter(kind: .tapo, devices: [fixtureDevice()])
         let recorder = CLIRecorder()
