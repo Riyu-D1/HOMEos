@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-build-test-ios:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          swift --version
+          xcodebuild -version
+
+      - name: Build HomeCore for macOS
+        run: swift build
+
+      - name: Run HomeCore tests
+        run: swift test
+
+      - name: Resolve SwiftPM package scheme
+        id: package-scheme
+        run: |
+          xcodebuild -list -json > schemes.json
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+
+          with open("schemes.json", "r", encoding="utf-8") as handle:
+              data = json.load(handle)
+          container = data.get("workspace") or data.get("project") or {}
+          schemes = container.get("schemes", [])
+          print("available=" + ",".join(schemes))
+          for candidate in ("HOMEos-Package", "HomeCore"):
+              if candidate in schemes:
+                  print("name=" + candidate)
+                  break
+          else:
+              raise SystemExit("No HOMEos package scheme found in: " + ", ".join(schemes))
+          PY
+
+      - name: Build for generic iOS destination
+        run: >-
+          xcodebuild
+          -scheme "${{ steps.package-scheme.outputs.name }}"
+          -destination 'generic/platform=iOS'
+          build
+          CODE_SIGNING_ALLOWED=NO

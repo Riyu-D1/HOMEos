@@ -10,6 +10,7 @@ public enum CapabilityKind: String, Codable, Sendable, CaseIterable {
     case heatingBoost
     case hotWater
     case camera
+    case motionSensor
     case motionEvents
     case dingEvents
     case battery
@@ -88,10 +89,10 @@ public struct ThermostatCapability: Hashable, Codable, Sendable {
 }
 
 public struct HeatingBoostCapability: Hashable, Codable, Sendable {
-    public var maximumMinutes: Int
+    public var maximumMinutes: Int?
     public var minimumCelsius: Double
     public var maximumCelsius: Double
-    public init(maximumMinutes: Int = 360, minimumCelsius: Double = 5, maximumCelsius: Double = 32) {
+    public init(maximumMinutes: Int? = nil, minimumCelsius: Double = 5, maximumCelsius: Double = 32) {
         self.maximumMinutes = maximumMinutes
         self.minimumCelsius = minimumCelsius
         self.maximumCelsius = maximumCelsius
@@ -118,6 +119,10 @@ public struct CameraCapability: Hashable, Codable, Sendable {
         self.supportsRecordingHistory = supportsRecordingHistory
         self.streamKinds = streamKinds
     }
+}
+
+public struct MotionSensorCapability: Hashable, Codable, Sendable {
+    public init() {}
 }
 
 public struct EventCapability: Hashable, Codable, Sendable {
@@ -152,6 +157,7 @@ public enum Capability: Hashable, Codable, Sendable {
     case heatingBoost(HeatingBoostCapability)
     case hotWater(HotWaterCapability)
     case camera(CameraCapability)
+    case motionSensor(MotionSensorCapability)
     case motionEvents(EventCapability)
     case dingEvents(EventCapability)
     case battery(BatteryCapability)
@@ -170,6 +176,7 @@ public enum Capability: Hashable, Codable, Sendable {
         case .heatingBoost: return .heatingBoost
         case .hotWater: return .hotWater
         case .camera: return .camera
+        case .motionSensor: return .motionSensor
         case .motionEvents: return .motionEvents
         case .dingEvents: return .dingEvents
         case .battery: return .battery

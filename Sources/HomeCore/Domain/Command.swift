@@ -120,8 +120,13 @@ public extension Device {
                 throw CommandValidationError.invalidValue("Unsupported thermostat mode \(mode.rawValue)")
             }
         case (.startHeatingBoost(let minutes, let target), .heatingBoost(let boost)):
-            guard minutes > 0 && minutes <= boost.maximumMinutes else {
-                throw CommandValidationError.invalidValue("Boost minutes must be 1...\(boost.maximumMinutes)")
+            guard minutes > 0 else {
+                throw CommandValidationError.invalidValue("Boost minutes must be positive")
+            }
+            if let maximumMinutes = boost.maximumMinutes {
+                guard minutes <= maximumMinutes else {
+                    throw CommandValidationError.invalidValue("Boost minutes must be 1...\(maximumMinutes)")
+                }
             }
             guard target >= boost.minimumCelsius && target <= boost.maximumCelsius else {
                 throw CommandValidationError.invalidValue("Boost target must be \(boost.minimumCelsius)...\(boost.maximumCelsius) °C")

@@ -1,25 +1,40 @@
 # HOMEos implementation progress
 
-Last updated: 2025-12-21
+Last updated: 2026-12-11
 
-This file is the honest verification log. It distinguishes code that merely exists, behaviour verified against synthetic fixtures/reference vectors, and behaviour verified against real devices.
+This file is the honest verification log. It distinguishes code that merely exists, behaviour verified against synthetic fixtures/reference vectors, and behaviour verified against real devices or live accounts.
 
 ## Verified locally
 
 | Area | Status | Evidence |
 |---|---|---|
 | HomeCore foundation | macOS `swift build` passes | domain model, adapter protocol, persistence, credential-store abstraction, event bus, `HomeController` facade |
-| HomeCore tests | 31 tests in 9 suites pass on macOS | `scripts/test-local.sh` |
+| Complete HomeCore test suite | **58 tests in 14 suites pass on macOS** | `scripts/test-local.sh`, final local run completed in about 21 seconds after the build |
 | Tapo KLAP v1/v2 crypto | fixture/reference-vector tested | exact upstream-derived vectors for auth hashes, handshake digests, AES-CBC payloads, sequence/signature validation |
 | Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough |
 | Tapo UDP discovery framing | reference-vector tested | XOR algorithm, CRC32, modern discovery header/CRC framing, RSA OAEP-SHA1 round trip |
 | Tapo SMART protocol | scripted fixture tested | single-request envelopes, 5-method batching with fallback to individual requests, terminal UUID/time fields, authentication/non-retryable error mapping |
 | Tapo adapter | scripted end-to-end KLAP fixture tested | discovery-provider initialisation, component negotiation, bulb mapping, power/brightness/HSV/colour-temperature/effect writes plus verified refresh |
-| Component/capability mapping | synthetic fixture tested | brightness, HSV, colour-temperature range/degenerate range, light effects, energy milliwatt→watt conversion, stable IDs |
+| Tapo component/capability mapping | synthetic fixture tested | brightness, HSV, colour-temperature range/degenerate range, light effects, energy milliwatt→watt conversion, stable IDs |
+| Hive Cognito SRP | deterministic synthetic reference-vector tested | password and remembered-device authentication keys/signatures, Cognito padding, timestamps, HKDF truncation, device salt/verifier encoding |
+| Hive SSO/Cognito HTTP behaviour | scripted fixture tested | SSO script-value parsing, exact Cognito targets, error-to-authentication mapping, device registration/remembered status, access-token use for Cognito device APIs |
+| Hive token refresh/re-login | scripted fixture tested | refresh at 90% lifetime, single-flight lock behaviour in implementation, `DEVICE_KEY` inclusion, refresh-token preservation when rotation omits it, invalid-refresh fallback to remembered-device login at pyhive retry delays, no expensive re-login on ordinary Cognito endpoint failure |
+| Hive Beekeeper API behaviour | scripted fixture tested | `/1.0` path joining, 5-second timeout, mobile user agent, raw ID token in `Authorization` with no `Bearer` prefix, 401/403 versus server/invalid-response mapping |
+| Hive interactive authentication | scripted fixture tested | lowercase username, password verifier, SMS challenge continuation, automatic remembered-device registration, session persistence, remote `ForgetDevice` sign-out, local secret deletion even if remote sign-out fails |
+| Hive whole-home mapping | synthetic fixture plus adapted pyhive 1.0.10 anonymised fixture tested | heating, TRV control, hot water, plugs, all three light classes, contact and motion sensors; 16 supported logical devices from the real payload shape; unsupported `hivecamera`, `nathermostat`, `sense` and siren/alarm-shaped products are omitted rather than misrepresented |
+| Hive commands | scripted end-to-end fixture tested | heating setpoint/mode/boost start/stop, hot-water mode/boost start/stop, plug/light power, brightness, colour temperature and HSV payloads; writes are followed by whole-home verification refresh; offline devices reject writes before network I/O |
+| Hive polling/cache failure behaviour | scripted fixture tested | 120-second effective gate, no duplicate immediate refresh, failed cloud fetch marks cached state stale without changing the last known connectivity state, empty product/device data requires reauthentication |
+| Hive temperature-unit boundary | synthetic fixture tested only | canonical Celsius internally; Fahrenheit-labelled account values convert at read/write boundaries; physical 5–32 °C limits are not incorrectly converted |
 | Foreground resume | unit tested | adapters are restarted before refresh after backgrounding |
 
-## Implemented but not yet proven against real devices
+## Implemented but not yet proven against real devices or live accounts
 
+- **No real Tapo, Hive or Ring device/account has been contacted yet.** Every Tapo and Hive result above is fixture/scripted-reference validation only.
+- Hive live SSO scraping, Cognito SRP, SMS delivery, remembered-device registration, token rotation and Beekeeper acceptance may differ from the scripted responses.
+- Hive account temperature-unit behaviour needs live evidence. The implementation follows HA/pyhive semantics (raw values are labelled with the account unit), but the pinned fixture account is Celsius and current pyhive documentation often describes heating values simply as Celsius.
+- Hive TRV writes, grouped heating products, boost restoration of `props.previous`, plug power-consumption freshness and light colour-mode edge cases need live-account validation.
+- Hive cloud rate limits are unknown. The 120-second default follows effective pinned HA/pyhive behaviour rather than an official published limit.
+- Hive SRP tests take several seconds each in an unoptimised debug test build on the user's Intel Mac because modular exponentiation uses pure-Swift BigInt. This is not necessarily representative of an optimised iPad build, but real A8 performance still needs measurement.
 - Tapo UDP broadcast/unicast discovery on a real LAN. The implementation uses BSD UDP sockets for upstream-compatible unconnected datagram semantics; iOS local-network permission, router isolation and broadcast behaviour still need iPad validation.
 - KLAP/AES interoperability with real firmware. The implementation follows pinned `python-kasa==0.13.0` behaviour and passes synthetic wire fixtures, but no physical Tapo device has been contacted yet.
 - Manual-host probing when UDP discovery is blocked. It tries SMART KLAP v2/v1 and AES login v1/v2, but real firmware behaviour may differ.
@@ -27,7 +42,19 @@ This file is the honest verification log. It distinguishes code that merely exis
 - Tapo energy metering state. The milliwatt-to-watt conversion is fixture-tested, but no real P110/P115-class device has validated firmware-version-specific energy methods.
 - Tapo device churn/IP changes. Stable-ID mismatch protection exists, but real DHCP rediscovery needs validation.
 
-## Deliberately deferred or unsupported in the first Tapo milestone
+## Deliberately deferred or unsupported in the current milestones
+
+### Hive
+
+- Heating/hot-water schedule reading/editing as a canonical capability. pyhive supports whole-week replacement, but this needs careful timezone/account-unit semantics and real-device verification.
+- Heat on Demand (`autoBoost`) control.
+- Sense smoke/CO/glass-break/dog-bark detection. These need accurate safety-sensor capability types; they must not be misrepresented as generic motion events.
+- Siren/alarm control panel and standalone hub diagnostic devices. Security semantics need deliberate modelling and confirmations.
+- Hive actions/automations. pyhive contains action switch code, but the pinned discovery condition does not actually create those entities in the pinned HA path.
+- Hive cameras and `nathermostat`. Camera support is commented out upstream, and `nathermostat` appears in the fixture but not in pinned HA's supported product map.
+- Realtime motion/contact events. Hive is cloud polling; sensors expose poll-derived state only.
+
+### Tapo
 
 - Legacy XOR device control transport. XOR discovery framing/encryption is implemented and tested, but legacy IoT JSON command transport is not yet part of the first SMART plug/bulb adapter milestone.
 - SMART camera HTTPS/SSL AES transport.
@@ -37,13 +64,20 @@ This file is the honest verification log. It distinguishes code that merely exis
 
 ## Environment blockers
 
-- Local `xcodebuild`/iOS validation is blocked until the Xcode licence is accepted with administrator privileges (`sudo xcodebuild -license`). CI validation is still pending too.
-- The Mac's system disk was nearly full during implementation. HOMEos build artifacts were cleaned once with `swift package clean`; no user data was removed. At the time of the last successful build there was enough space for tests, but the broader disk issue still needs attention.
-- No real Tapo, Hive or Ring accounts/devices have been tested yet.
-- `homecore-cli` is still a scaffold and cannot yet exercise the Tapo adapter.
+- Local plain `swift test` fails before running tests with `no such module 'Testing'` because `xcode-select` points at Command Line Tools and the Xcode licence is not accepted. Use `./scripts/test-local.sh` locally; the final run passed 58 tests in 14 suites.
+- Local `xcodebuild`/iOS validation exits 69 until the Xcode licence is accepted with administrator privileges (`sudo xcodebuild -license`). `.github/workflows/ci.yml` has been added and does trigger on push/PR, but the first macOS jobs failed before any step because GitHub reports failed account payments/spending-limit restrictions; no CI build/test result is available yet.
+- The Mac's system disk was nearly full during earlier implementation. HOMEos build artifacts were cleaned once with `swift package clean`; no user data was removed. Disk space is sufficient at the time of this update, but the broader disk issue still needs attention.
+- `homecore-cli` is still a scaffold and cannot yet exercise the Tapo or Hive adapters against real accounts/devices.
+
+## Security and credential handling notes
+
+- Hive passwords, tokens and remembered-device secrets are stored only behind `CredentialStore` (Keychain in production, in-memory in tests), not SQLite or fixture files.
+- Hive error/health messages redact the currently stored username/password/tokens/device secrets, pending passwords, SMS codes at the authentication boundary and JWT-shaped token strings. This is defence in depth, not a substitute for avoiding secret logging.
+- No real credentials are present in fixtures or documentation.
 
 ## Licensing/fixture hygiene
 
 - `python-kasa` and `plugp100` are GPL-licensed behavioural references only. HOMEos does not copy their implementation or fixture files.
 - Tapo tests use synthetic fixture payloads shaped from documented/observed protocol behaviour and exact independently computed cryptographic vectors.
 - `tapo-rs` remains the cleaner MIT-licensed secondary implementation reference where behaviour is ambiguous.
+- The Hive `/nodes/all` test fixture is the already-anonymised parsed sample from MIT-licensed `pyhive-integration==1.0.10`; attribution and the upstream MIT licence are in `Tests/HomeCoreTests/Fixtures/hive/`.
