@@ -30,3 +30,4 @@ xcuserdata/
 *.sqlite-wal
 *.db
 *.log
+captures/
