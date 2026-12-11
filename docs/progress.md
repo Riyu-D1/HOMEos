@@ -164,7 +164,7 @@ The backend implementation therefore reaches the requested code/test/package mil
 - Tapo UDP broadcast/unicast discovery on a real LAN. The implementation uses BSD UDP sockets for upstream-compatible unconnected datagram semantics; iOS local-network permission, router isolation and broadcast behaviour still need iPad validation.
 - KLAP/AES interoperability with real firmware. The implementation follows pinned `python-kasa==0.13.0` behaviour and passes synthetic wire fixtures, but no physical Tapo device has been contacted yet.
 - Manual-host probing when UDP discovery is blocked. It tries SMART KLAP v2/v1 and AES login v1/v2, but real firmware behaviour may differ.
-- Tapo light-effect activation. Basic enable/disable by rule ID is implemented and fixture-tested; upstream brightness-editing behaviour for active effects is not fully ported yet.
+- Tapo light-effect activation and brightness editing. Enable/disable by rule ID and upstream-compatible `edit_dynamic_light_effect_rule` brightness writes are implemented and fixture-tested, but real firmware behaviour still needs validation.
 - Tapo energy metering state. The milliwatt-to-watt conversion is fixture-tested, but no real P110/P115-class device has validated firmware-version-specific energy methods.
 - Tapo device churn/IP changes. Stable-ID mismatch protection exists, but real DHCP rediscovery needs validation.
 - Ring subscription, Ring Edge/end-to-end-encryption, per-model light/siren support, snapshot freshness and event-history latency need live-account validation.
@@ -193,7 +193,6 @@ The backend implementation therefore reaches the requested code/test/package mil
 - Legacy XOR device control transport. XOR discovery framing/encryption is implemented and tested, but legacy IoT JSON command transport is not yet part of the first SMART plug/bulb adapter milestone.
 - SMART camera HTTPS/SSL AES transport.
 - Tapo hub children/power-strip child control.
-- Dynamic light-effect brightness editing through `edit_dynamic_light_effect_rule`.
 - List pagination for rarely large SMART list responses.
 
 ## Environment blockers

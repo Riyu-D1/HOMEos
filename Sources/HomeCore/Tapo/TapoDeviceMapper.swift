@@ -68,7 +68,7 @@ enum TapoDeviceMapper {
             .power: .bool(info["device_on"]?.boolValue ?? false),
             .online: .bool(true)
         ]
-        if let brightness = info["brightness"]?.intValue {
+        if let brightness = activeEffectBrightness(info: info, rules: snapshot.lightEffectRules) ?? info["brightness"]?.intValue {
             values[.brightnessPercent] = .int(brightness)
         }
         if let hue = info["hue"]?.intValue {
@@ -83,7 +83,8 @@ enum TapoDeviceMapper {
         if let rssi = info["rssi"]?.intValue {
             values[.signalStrength] = .int(rssi)
         }
-        if info["dynamic_light_effect_enable"]?.boolValue == true, let effectID = info["dynamic_light_effect_id"]?.stringValue {
+        if info["dynamic_light_effect_enable"]?.boolValue == true,
+           let effectID = info["dynamic_light_effect_id"]?.stringValue ?? snapshot.lightEffectRules?["current_rule_id"]?.stringValue {
             values[.lightEffectID] = .string(effectID)
         }
         if let milliwatts = snapshot.emeterData?["power_mw"]?.doubleValue {
@@ -156,6 +157,20 @@ enum TapoDeviceMapper {
     static func effectIDs(from rules: JSONValue?) -> [String]? {
         guard let list = rules?["rule_list"]?.arrayValue else { return nil }
         return list.compactMap { $0["id"]?.stringValue }.sorted()
+    }
+
+    static func effectRule(id: String, from rules: JSONValue?) -> JSONValue? {
+        rules?["rule_list"]?.arrayValue?.first { $0["id"]?.stringValue == id }
+    }
+
+    static func effectBrightness(id: String, from rules: JSONValue?) -> Int? {
+        effectRule(id: id, from: rules)?["color_status_list"]?.arrayValue?.first?.arrayValue?.first?.intValue
+    }
+
+    static func activeEffectBrightness(info: JSONValue, rules: JSONValue?) -> Int? {
+        guard info["dynamic_light_effect_enable"]?.boolValue == true else { return nil }
+        guard let effectID = info["dynamic_light_effect_id"]?.stringValue ?? rules?["current_rule_id"]?.stringValue else { return nil }
+        return effectBrightness(id: effectID, from: rules)
     }
 
     static func effectNamesByID(from rules: JSONValue?) -> [String: String]? {

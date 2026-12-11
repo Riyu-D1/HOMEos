@@ -240,7 +240,7 @@ Next concrete steps:
 1. Run `homecore-cli login/list/control` against the user's actual Tapo devices on their LAN. This cloud VM is not on the user's home LAN, so meaningful Tapo discovery/control validation cannot happen there without user-side execution or another approved machine on that LAN.
 2. Validate UDP broadcast behaviour and iOS local-network permission on the iPad.
 3. Validate KLAP/AES interoperability against real firmware and manual-host probing.
-4. Decide whether to port legacy XOR control transport, hub child devices, smart-camera transport and dynamic light-effect brightness editing.
+4. Decide whether to port legacy XOR control transport, hub child devices and smart-camera transport.
 
 ## 3.4 Current user-action blockers — 2026-12-11
 

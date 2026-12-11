@@ -415,7 +415,7 @@ Health may include a redacted message, retry time and affected capabilities. Do 
 - Direct local LAN control; no cloud service is used by the adapter.
 - UDP discovery and local-network permission are required on iOS.
 - Login validates the TP-Link/Tapo account against discovered local devices. A login attempt on a LAN with no compatible discovered device can fail even if the account credentials are correct.
-- Implemented first scope is SMART plugs/bulbs/switches: power plus evidenced brightness/HSV/colour-temperature/light-effect/energy capabilities.
+- Implemented first scope is SMART plugs/bulbs/switches: power plus evidenced brightness/HSV/colour-temperature/light-effect/energy capabilities. While a dynamic light effect is active, brightness state comes from that effect's first `color_status_list` entry; brightness writes edit the active rule with `edit_dynamic_light_effect_rule`. Activating an effect first copies the current brightness into the target rule, then enables it.
 - Polling is foreground-only. If broadcast rediscovery finds no endpoints, startup falls back to direct refresh of already known devices before reporting offline. Rejected credentials surface as `.needsAuthentication`; unsupported-only discovery surfaces as `.unsupported`, not a transient retry. IP changes/device churn need live validation.
 
 ### Hive

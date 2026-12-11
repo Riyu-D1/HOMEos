@@ -82,6 +82,36 @@ struct TapoDeviceMapperTests {
         #expect(device.metadata["tapo.effect.FX2"] == "Synthetic")
     }
 
+    @Test func activeLightEffectBrightnessOverridesPlainBrightnessState() throws {
+        let info = try json(#"""
+        {
+          "device_id":"synthetic-device-id",
+          "type":"SMART.TAPOBULB",
+          "model":"L530",
+          "device_on":true,
+          "brightness":73,
+          "dynamic_light_effect_enable":true,
+          "dynamic_light_effect_id":"L1"
+        }
+        """#)
+        let effects = try json(#"""
+        {
+          "current_rule_id":"L1",
+          "rule_list":[{"id":"L1","scene_name":"","enable":true,"color_status_list":[[33,0,0,2700],[33,321,99,0]]}]
+        }
+        """#)
+        let device = try TapoDeviceMapper.device(from: TapoDeviceSnapshot(
+            integrationID: "tapo-test",
+            endpoint: endpoint(),
+            info: info,
+            components: ["device": 1, "brightness": 1, "light_effect": 1],
+            lightEffectRules: effects
+        ))
+
+        #expect(device.state[.brightnessPercent]?.intValue == 33)
+        #expect(device.state[.lightEffectID]?.stringValue == "L1")
+    }
+
     @Test func plugEnergyUsageUsesMilliwattToWattConversion() throws {
         let info = try json(#"""
         {
