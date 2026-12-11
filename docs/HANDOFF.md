@@ -4,6 +4,17 @@ Last updated: 2026-12-11
 
 This repository is the complete handoff source for the next Devin Cloud session. Do not rely on local files outside the repo. The user's product constraints remain authoritative: native Swift only, iPad mini 4/A8/2 GB RAM, iPadOS 15 deployment target, no server or bridge, no web-view UI, no SwiftUI frontend in this phase.
 
+## Current stop-state handoff — 2026-12-11
+
+This is the authoritative short state for the local Devin CLI takeover. Older sections below retain detailed evidence and historical context.
+
+- `main` is still `94ad0c26d035fc37b7231ba543ae11185fc7f3d9`; nothing from stack #8 has merged.
+- The implementation tip is branch `devin/1797008900-bound-event-streams`, one commit ahead of PR #33. Its pre-handoff code commit is `b1a7017792d4a127e2760d73e02e48fa2f852753`; the branch tip after this handoff edit is a docs-only commit on top of it. Do not open a PR for it in the cloud session because the user explicitly stopped new PRs; the local session may decide whether to open it.
+- Exact validation immediately before this handoff edit: `swift test` passed **178/178 tests in 19 suites**. The code compiled and the working tree was clean. The full `test-local`/IPA/simulator matrix passed on PR #33 tip `21ec311dbc9844326b672d5e8a6d2310c6a74f72` with 175/175 tests, and an earlier superseded event-stream commit passed that matrix with 177/177; it was not rerun again after the stop instruction.
+- Secret scan at the event-stream tip found no private keys or strong cloud/GitHub/Slack token markers outside fixtures; the older full-history scan described in `docs/progress.md` also found no real secrets. Fixture/test credentials remain synthetic.
+- PR #33 is pushed through `21ec311dbc9844326b672d5e8a6d2310c6a74f72`. Devin Review triage for three rounds was completed; a fresh automated review of that commit was still running at stop time and must be checked before merging/restacking.
+- In-progress but code-complete files on the tip branch: `Sources/HomeCore/Events/HomeEventBus.swift`, `AdapterEventBroadcaster.swift`, `AdapterHealthBroadcaster.swift`, `Tests/HomeCoreTests/EventBusTests.swift`, `docs/architecture.md`, `docs/frontend-contract.md`, `docs/progress.md` and this file. Next step: inspect the PR #33 review/CI state, then decide whether to open a PR for `devin/1797008900-bound-event-streams` and continue/merge the stack according to the user's current rules. Do not treat the bounded-event-stream branch as merged or reviewed.
+
 ## 0. Cloud-session orientation correction — 2026-12-11
 
 The next cloud Mac revalidated `main` before writing feature code. Important corrections to the older local-machine evidence below:
@@ -251,7 +262,7 @@ The older research plan's optional Ring/Home Assistant bridge work is **not** a 
 Locally verified at the top-of-stack implementation state:
 
 - `swift build` passes.
-- 178/178 tests in 19 suites pass with both `swift test` and `./scripts/test-local.sh` at the current top-of-stack implementation state.
+- `swift test` passes **178/178 tests in 19 suites** at the pre-handoff code tip `b1a7017792d4a127e2760d73e02e48fa2f852753`. `./scripts/test-local.sh`, the IPA build and simulator smoke last passed at PR #33 tip `21ec311dbc9844326b672d5e8a6d2310c6a74f72` with 175/175 tests; they were not rerun after the final docs-only handoff edit because the user explicitly stopped new work.
 - `scripts/build-unsigned-ipa.sh` performs the generic iOS build, links an arm64/minimum-iOS-15.0 executable and produces `build/unsigned-ipa/HOMEos-unsigned.ipa`.
 - `scripts/test-ios-simulator.sh` passes on an available iPadOS 26.5 iPad simulator and verifies HomeCore startup, Keychain CRUD/update/delete and Security RSA generation through `HOMEOS_SIMULATOR_TEST: PASS`.
 - Tapo, Hive and Ring adapters are implemented through the capability model and `HomeController`; `homecore-cli` implements login/list/control for all three.
@@ -366,21 +377,39 @@ Use macOS for the above. Do not assume Linux succeeds until Apple-crypto depende
 
 ## 8. Git/branch context at handoff
 
-The historical local branches (`research/feasibility` through `implementation/hive-adapter`) were superseded by the cloud-session stack. PRs #1–#5 are merged. The current implementation stack is:
+The historical local branches (`research/feasibility` through `implementation/hive-adapter`) were superseded by the cloud-session stack. PRs #1–#5 are merged. `main` remains `94ad0c26d035fc37b7231ba543ae11185fc7f3d9`. Stack #8 is unmerged in this merge order:
 
-1. PR #6 `devin/1796950207-cloud-orientation`
-2. PR #7 `devin/1796950372-ring-adapter`
-3. PR #9 `devin/1796951600-homecore-cli`
-4. PR #10 `devin/1796953200-frontend-contract-licenses`
-5. PR #11 `devin/1796960000-unsigned-ipa`
-6. PR #12 `devin/1796979427-backend-cleanup`
-7. PR #13 `devin/1796981400-facade-lifecycle`
-8. PR #14 `devin/1796983200-ai-confirmations`
-9. PR #15 `devin/1796985523-hive-schedules`
-10. PR #16 `devin/1796987026-diagnostics-shell`
-11. PR #17 `devin/1796988000-ring-reconnect-health`
-12. PR #18 `devin/1796995294-facade-loading-contract`
-13. PR #19 `devin/1796995925-sanitized-http-capture`
-14. PR #20 `devin/1796995925-live-validation-handoff`
+1. [PR #6](https://github.com/Riyu-D1/HOMEos/pull/6) `devin/1796950207-cloud-orientation` — correct cloud orientation evidence.
+2. [PR #7](https://github.com/Riyu-D1/HOMEos/pull/7) `devin/1796950372-ring-adapter` — implement the native Ring adapter.
+3. [PR #9](https://github.com/Riyu-D1/HOMEos/pull/9) `devin/1796951600-homecore-cli` — implement homecore-cli adapter commands.
+4. [PR #10](https://github.com/Riyu-D1/HOMEos/pull/10) `devin/1796953200-frontend-contract-licenses` — document frontend contract and integration lifecycle.
+5. [PR #11](https://github.com/Riyu-D1/HOMEos/pull/11) `devin/1796960000-unsigned-ipa` — build the unsigned TrollStore smoke IPA.
+6. [PR #12](https://github.com/Riyu-D1/HOMEos/pull/12) `devin/1796979427-backend-cleanup` — remove server and bridge leftovers.
+7. [PR #13](https://github.com/Riyu-D1/HOMEos/pull/13) `devin/1796981400-facade-lifecycle` — refine integration and room lifecycle.
+8. [PR #14](https://github.com/Riyu-D1/HOMEos/pull/14) `devin/1796983200-ai-confirmations` — implement AI command confirmations.
+9. [PR #15](https://github.com/Riyu-D1/HOMEos/pull/15) `devin/1796985523-hive-schedules` — implement Hive weekly schedules.
+10. [PR #16](https://github.com/Riyu-D1/HOMEos/pull/16) `devin/1796987026-diagnostics-shell` — add the backend diagnostics app shell.
+11. [PR #17](https://github.com/Riyu-D1/HOMEos/pull/17) `devin/1796988000-ring-reconnect-health` — publish Ring polling recovery health.
+12. [PR #18](https://github.com/Riyu-D1/HOMEos/pull/18) `devin/1796995294-facade-loading-contract` — track overlapping facade work.
+13. [PR #19](https://github.com/Riyu-D1/HOMEos/pull/19) `devin/1796995925-sanitized-http-capture` — add the sanitized live HTTP capture harness.
+14. [PR #20](https://github.com/Riyu-D1/HOMEos/pull/20) `devin/1796995925-live-validation-handoff` — update live-validation handoff state.
+15. [PR #21](https://github.com/Riyu-D1/HOMEos/pull/21) `devin/1796995925-ci-runner-toolchain` — align CI toolchain and record release SRP cost.
+16. [PR #22](https://github.com/Riyu-D1/HOMEos/pull/22) `devin/1796995925-diagnostics-stability` — track diagnostics stability counters.
+17. [PR #23](https://github.com/Riyu-D1/HOMEos/pull/23) `devin/1796995925-ring-write-lag` — suppress lagging Ring command state.
+18. [PR #24](https://github.com/Riyu-D1/HOMEos/pull/24) `devin/1796995925-parallel-refresh` — refresh integrations independently in parallel.
+19. [PR #25](https://github.com/Riyu-D1/HOMEos/pull/25) `devin/1796995925-sanitized-error-text` — sanitize persisted diagnostic errors.
+20. [PR #26](https://github.com/Riyu-D1/HOMEos/pull/26) `devin/1797004096-foreground-refresh-lifecycle` — avoid duplicate foreground adapter syncs.
+21. [PR #27](https://github.com/Riyu-D1/HOMEos/pull/27) `devin/1797004855-bounded-persistence-history` — bound persisted activity history.
+22. [PR #28](https://github.com/Riyu-D1/HOMEos/pull/28) `devin/1797005600-dedupe-adapter-health` — deduplicate adapter health activity.
+23. [PR #29](https://github.com/Riyu-D1/HOMEos/pull/29) `devin/1797006200-ci-trigger-cost` — reduce duplicate macOS CI triggers.
+24. [PR #30](https://github.com/Riyu-D1/HOMEos/pull/30) `devin/1797006900-ipa-validation-output` — harden IPA signature validation.
+25. [PR #31](https://github.com/Riyu-D1/HOMEos/pull/31) `devin/1797007300-foreground-start-retry` — retry offline foreground adapter starts.
+26. [PR #32](https://github.com/Riyu-D1/HOMEos/pull/32) `devin/1797008500-tapo-network-recovery` — reset Tapo sessions after transport failures.
+27. [PR #33](https://github.com/Riyu-D1/HOMEos/pull/33) `devin/1797008700-stop-auth-polling` — pause adapter polling for reauthentication.
 
-At this handoff these PRs are open and unmerged because GitHub Actions is not green/available for the private repository. Do not treat `main` as containing the Ring/CLI/frontend-contract/IPA/refinement work until those PRs actually merge. Before continuing feature work, fetch/pull fresh, inspect the latest PR/CI state and preserve the stack ordering.
+Additional pushed branches not in the PR stack:
+
+- `devin/1797008900-bound-event-streams` — final implementation tip, one commit ahead of PR #33 plus this handoff docs commit; bounds live event-stream buffering. No PR was opened because the user explicitly stopped new PRs.
+- `devin/1797007800-tapo-offline-recovery-test` — stale duplicate exploratory branch fully contained in PR #31; pushed only because the user asked for every branch to be pushed. It can be deleted after confirming PR #31.
+
+Before continuing, run `git fetch --all --prune`, inspect current review/CI state, and preserve this dependency order. Do not treat `main` as containing the Ring/CLI/frontend-contract/IPA/refinement work until the PRs actually merge.
