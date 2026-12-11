@@ -514,7 +514,43 @@ final class DiagnosticsViewController: UIViewController {
 
     @objc private func commandTapped(_ sender: CommandButton) {
         guard let deviceID = sender.deviceID, let command = sender.command else { return }
-        execute(command, on: deviceID)
+        guard command.sensitivity == .sensitive else {
+            execute(command, on: deviceID)
+            return
+        }
+        let alert = UIAlertController(
+            title: "Confirm device change",
+            message: "\(sensitiveCommandDescription(command)) on \(deviceID.rawValue)?",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Send command", style: .default) { [weak self] _ in
+            self?.execute(command, on: deviceID)
+        })
+        present(alert, animated: true)
+    }
+
+    private func sensitiveCommandDescription(_ command: DeviceCommand) -> String {
+        switch command {
+        case .setThermostatSetpoint(let celsius):
+            return String(format: "Set the thermostat target to %.1f°C", celsius)
+        case .setThermostatMode(let mode):
+            return "Set thermostat mode to \(mode.rawValue)"
+        case .startHeatingBoost(let minutes, let targetCelsius):
+            return String(format: "Start a %d-minute heating boost at %.1f°C", minutes, targetCelsius)
+        case .stopHeatingBoost:
+            return "Stop the active heating boost"
+        case .setHotWaterMode(let mode):
+            return "Set hot-water mode to \(mode.rawValue)"
+        case .startHotWaterBoost(let minutes):
+            return "Start a \(minutes)-minute hot-water boost"
+        case .stopHotWaterBoost:
+            return "Stop the active hot-water boost"
+        case .setSiren(let on):
+            return "Turn the siren \(on ? "on" : "off")"
+        default:
+            return "Send this sensitive command"
+        }
     }
 
     private func execute(_ command: DeviceCommand, on deviceID: DeviceID) {
