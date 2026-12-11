@@ -26,6 +26,8 @@ public struct StateKey: RawRepresentable, Hashable, Codable, Sendable, Expressib
     public static let motionDetected: StateKey = "motionDetected"
     public static let contactOpen: StateKey = "contactOpen"
     public static let lightEffectID: StateKey = "lightEffectID"
+    public static let cameraLightOn: StateKey = "cameraLightOn"
+    public static let sirenActive: StateKey = "sirenActive"
 }
 
 public enum StateValue: Hashable, Codable, Sendable {

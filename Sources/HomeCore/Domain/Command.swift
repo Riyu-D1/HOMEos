@@ -19,11 +19,13 @@ public enum DeviceCommand: Hashable, Codable, Sendable {
     case setHotWaterMode(HotWaterMode)
     case startHotWaterBoost(minutes: Int)
     case stopHotWaterBoost
+    case setCameraLight(Bool)
+    case setSiren(Bool)
 
     public var sensitivity: CommandSensitivity {
         switch self {
         case .setThermostatSetpoint, .setThermostatMode, .startHeatingBoost, .stopHeatingBoost,
-             .setHotWaterMode, .startHotWaterBoost, .stopHotWaterBoost:
+             .setHotWaterMode, .startHotWaterBoost, .stopHotWaterBoost, .setSiren:
             return .sensitive
         default:
             return .normal
@@ -40,6 +42,8 @@ public enum DeviceCommand: Hashable, Codable, Sendable {
         case .setThermostatSetpoint, .setThermostatMode: return .thermostat
         case .startHeatingBoost, .stopHeatingBoost: return .heatingBoost
         case .setHotWaterMode, .startHotWaterBoost, .stopHotWaterBoost: return .hotWater
+        case .setCameraLight: return .cameraLight
+        case .setSiren: return .siren
         }
     }
 }

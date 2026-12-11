@@ -1,0 +1,559 @@
+import Foundation
+import Testing
+@testable import HomeCore
+
+struct RingAdapterTests {
+    @Test func syntheticRingDevicesMapEvidenceBackedCapabilitiesAndState() async throws {
+        let response = try loadRingDevicesFixture()
+        let mapped = RingDeviceMapper.devices(from: response, integrationID: "ring.test")
+        #expect(mapped.count == 2)
+
+        let doorbell = try #require(mapped.first { $0.name == "Front Door" })
+        #expect(doorbell.id == DeviceID(integrationID: "ring.test", nativeID: "48291001"))
+        #expect(doorbell.supports(.camera))
+        #expect(doorbell.supports(.motionEvents))
+        #expect(doorbell.supports(.dingEvents))
+        #expect(doorbell.supports(.battery))
+        #expect(doorbell.supports(.cameraLight))
+        #expect(doorbell.supports(.siren))
+        #expect(doorbell.state[.batteryPercent]?.intValue == 87)
+        #expect(doorbell.state[.signalStrength]?.intValue == -54)
+        #expect(doorbell.state[.cameraLightOn]?.boolValue == false)
+        #expect(doorbell.state[.sirenActive]?.boolValue == false)
+        #expect(doorbell.connectivity == .online)
+        if case .camera(let camera) = try #require(doorbell.capability(.camera)) {
+            #expect(camera.supportsSnapshot)
+            #expect(!camera.supportsLiveStream)
+            #expect(camera.supportsRecordingHistory)
+            #expect(camera.streamKinds.isEmpty)
+        } else {
+            Issue.record("Expected camera capability")
+        }
+
+        let garden = try #require(mapped.first { $0.name == "Garden" })
+        #expect(garden.connectivity == .offline)
+        #expect(!garden.supports(.dingEvents))
+        #expect(garden.supports(.motionEvents))
+        #expect(!garden.supports(.battery))
+        #expect(garden.metadata["ring.edgeLocalStorage"] == "true")
+    }
+
+    @Test func passwordLoginUsesRingOAuthShapeAndPersistsNoPassword() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        let adapter = makeAdapter(http: http, store: store)
+        let result = try await adapter.beginAuthentication(.usernamePassword(username: "fixture@example.invalid", password: "synthetic-password"))
+        #expect(result.isAuthenticated)
+
+        let requests = await http.requests()
+        let oauth = try #require(requests.first { $0.url.host == "oauth.ring.com" })
+        #expect(oauth.method == .post)
+        #expect(oauth.headers["2fa-support"] == "true")
+        #expect(oauth.headers["hardware_id"]?.isEmpty == false)
+        #expect(oauth.headers["User-Agent"] == "android:com.ringapp")
+        let body = try #require(oauth.body)
+        let json = formFields(body)
+        #expect(json["client_id"] == "ring_official_android")
+        #expect(json["scope"] == "client")
+        #expect(json["grant_type"] == "password")
+        #expect(json["username"] == "fixture@example.invalid")
+        #expect(oauth.headers["content-type"] == "application/x-www-form-urlencoded;charset=UTF-8")
+        #expect(oauth.headers["authorization"] == "Basic " + Data("ring_official_android:".utf8).base64EncodedString())
+
+        let stored = try await store.value(for: CredentialKey(rawValue: "homeos.ring.ring.test.session"), as: RingStoredSession.self)
+        #expect(stored?.tokens.refreshToken == "fixture-refresh-1")
+        let rawSecret = try #require(await store.secret(for: CredentialKey(rawValue: "homeos.ring.ring.test.session")))
+        #expect(!String(decoding: rawSecret, as: UTF8.self).contains("synthetic-password"))
+    }
+
+    @Test func invalidPasswordMapsToInvalidCredentials() async throws {
+        let http = ScriptedHTTPClient { _ in
+            HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"error":"invalid_grant"}"#.utf8))
+        }
+        let client = RingAPIClient(httpClient: http)
+        do {
+            _ = try await client.passwordLogin(username: "fixture@example.invalid", password: "bad-password", hardwareID: "fixture-hardware")
+            Issue.record("Expected invalid-password login to fail")
+        } catch let error as RingError {
+            #expect(error == .invalidUsernameOrPassword)
+        }
+    }
+
+    @Test func passwordLoginCanRequireAndContinueWithOneTimeCode() async throws {
+        let cloud = RingFixtureCloud(require2FA: true)
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        let adapter = makeAdapter(http: http, store: store)
+        let first = try await adapter.beginAuthentication(.usernamePassword(username: "fixture@example.invalid", password: "synthetic-password"))
+        guard case .needsOneTimeCode(let prompt) = first else {
+            Issue.record("Expected 2FA continuation, got \(first)")
+            return
+        }
+        #expect(prompt.contains("sms") || prompt.contains("text/email"))
+
+        let wrong = try await adapter.continueAuthentication(.oneTimeCode("000000"))
+        guard case .needsOneTimeCode = wrong else {
+            Issue.record("Expected invalid-code retry continuation, got \(wrong)")
+            return
+        }
+        let second = try await adapter.continueAuthentication(.oneTimeCode("123456"))
+        #expect(second.isAuthenticated)
+        let requests = await http.requests()
+        let oauthRequests = requests.filter { $0.url.host == "oauth.ring.com" }
+        #expect(oauthRequests.count == 3)
+        #expect(oauthRequests[1].headers["2fa-code"] == "000000")
+        #expect(oauthRequests[2].headers["2fa-code"] == "123456")
+    }
+
+    @Test func startCreatesSessionFetchesDevicesAndUsesBearerHeaders() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        #expect(devices.count == 2)
+
+        let requests = await http.requests()
+        let session = try #require(requests.first { $0.url.path == "/clients_api/session" })
+        #expect(session.method == .post)
+        #expect(session.headers["authorization"] == "Bearer fixture-access")
+        let sessionBody = try #require(session.body)
+        let sessionJSON = try JSONValue.decode(data: sessionBody)
+        #expect(sessionJSON["device"]?["hardware_id"]?.stringValue == "fixture-hardware")
+        #expect(sessionJSON["device"]?["metadata"]?["api_version"]?.stringValue == "11")
+
+        let devicesRequest = try #require(requests.first { $0.url.path == "/clients_api/ring_devices" })
+        #expect(devicesRequest.headers["authorization"] == "Bearer fixture-access")
+        #expect(devicesRequest.headers["hardware_id"] == "fixture-hardware")
+    }
+
+    @Test func cameraLightAndSirenCommandsUseCapabilityValidationAndVerifiedRefresh() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        try await adapter.start()
+        let deviceID = DeviceID(integrationID: "ring.test", nativeID: "48291001")
+
+        let lightResult = try await adapter.execute(.setCameraLight(true), on: deviceID)
+        #expect(lightResult.status == .completed)
+        #expect(lightResult.refreshPerformed)
+        let sirenResult = try await adapter.execute(.setSiren(true), on: deviceID)
+        #expect(sirenResult.status == .completed)
+
+        let requests = await http.requests()
+        let lightPut = try #require(requests.first { $0.method == .put && $0.url.path == "/clients_api/doorbots/48291001/floodlight_light_on" })
+        #expect(lightPut.headers["content-type"] == "application/json")
+        #expect(lightPut.body == Data("null".utf8))
+        #expect(requests.contains { $0.method == .put && $0.url.path == "/clients_api/doorbots/48291001/siren_on" })
+
+        let gardenID = DeviceID(integrationID: "ring.test", nativeID: "48291002")
+        do {
+            _ = try await adapter.execute(.setCameraLight(true), on: gardenID)
+            Issue.record("Expected unsupported camera-light command to be rejected")
+        } catch let error as CommandValidationError {
+            #expect(error == .unsupportedCapability(.cameraLight))
+        }
+    }
+
+    @Test func eventHistoryParsesMotionAndDingMetadata() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        try await adapter.start()
+        let events = try await adapter.eventHistory(deviceID: DeviceID(integrationID: "ring.test", nativeID: "48291001"), limit: 2)
+        #expect(events.count == 2)
+        #expect(events[0].kind == "motion")
+        #expect(events[0].recordingStatus == "ready")
+        #expect(events[1].kind == "ding")
+        #expect(events[1].id == "7074542152815228737")
+        #expect(events[1].recordingStatus == "ready")
+        #expect(events[1].occurredAt != nil)
+
+        let requests = await http.requests()
+        let eventRequest = try #require(requests.first { $0.url.path == "/clients_api/doorbots/48291001/history" && $0.url.query?.contains("limit=2") == true })
+        #expect(eventRequest.url.query?.contains("limit=2") == true)
+    }
+
+    @Test func snapshotAndRecordingURLHelpersUseFreshnessBoundedRingEndpoints() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        try await adapter.start()
+        let deviceID = DeviceID(integrationID: "ring.test", nativeID: "48291001")
+
+        let snapshot = try await adapter.snapshot(deviceID: deviceID)
+        #expect(snapshot == Data([0xFF, 0xD8, 0xFF, 0xD9]))
+        let recording = try await adapter.recordingURL(deviceID: deviceID, dingID: "7074542152815228737")
+        #expect(recording.absoluteString == "https://recordings.example.invalid/video.mp4")
+
+        let requests = await http.requests()
+        let snapshotRequest = try #require(requests.first { $0.url.path == "/snapshots/next/48291001" })
+        #expect(snapshotRequest.url.query?.contains("max-wait-ms=10000") == true)
+        #expect(snapshotRequest.url.query?.contains("extras=force") == true)
+        #expect(snapshotRequest.url.query?.contains("after-ms=") == true)
+        #expect(snapshotRequest.timeoutInterval == 11)
+        let recordingRequest = try #require(requests.first { $0.url.path == "/clients_api/dings/7074542152815228737/share/play" })
+        #expect(recordingRequest.url.query?.contains("disable_redirect=true") == true)
+    }
+
+    @Test func polledHistorySuppressesBaselineAndPublishesOnlyNewRingEvents() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        let stream = adapter.eventStream()
+
+        try await adapter.start()
+        try await adapter.refreshAll()
+        await cloud.addLateMotion()
+        try await adapter.refreshAll()
+
+        let motionEvent = await nextHomeEvent(from: stream, kind: .ringMotion)
+        #expect(motionEvent?.payload["ring.eventID"]?.stringValue == "987654322")
+    }
+
+    @Test func expiredRefreshTokenRequiresReauthentication() async throws {
+        let cloud = RingFixtureCloud(refreshFails: true)
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "expired-access", refreshToken: "expired-refresh", expiresAt: Date().addingTimeInterval(-10))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        do {
+            try await adapter.start()
+            Issue.record("Expected start to require reauthentication")
+        } catch let error as RingError {
+            #expect(error == .reauthenticationRequired)
+        }
+    }
+
+    @Test func startWithoutCredentialsCanBeRetriedAfterRefreshTokenLogin() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        let adapter = makeAdapter(http: http, store: store)
+
+        try await adapter.start()
+        let login = try await adapter.beginAuthentication(.refreshToken("raw-refresh-token"))
+        #expect(login.isAuthenticated)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        #expect(devices.count == 2)
+    }
+
+    @Test func wrappedRefreshTokenSuppliesRawTokenAndHardwareID() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        let adapter = makeAdapter(http: http, store: store)
+        let wrapped = Data(#"{"rt":"wrapped-refresh","hid":"wrapped-hardware"}"#.utf8).base64EncodedString()
+        let result = try await adapter.beginAuthentication(.refreshToken(wrapped))
+        #expect(result.isAuthenticated)
+
+        let requests = await http.requests()
+        let oauth = try #require(requests.first { $0.url.host == "oauth.ring.com" })
+        let body = try #require(oauth.body)
+        let json = formFields(body)
+        #expect(json["grant_type"] == "refresh_token")
+        #expect(json["refresh_token"] == "wrapped-refresh")
+        #expect(oauth.headers["hardware_id"] == "wrapped-hardware")
+        let stored = try await store.value(for: CredentialKey(rawValue: "homeos.ring.ring.test.session"), as: RingStoredSession.self)
+        #expect(stored?.hardwareID == "wrapped-hardware")
+    }
+
+    @Test func ringAdapterWorksThroughHomeControllerCapabilityRouting() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: store)
+        try await controller.start()
+        await controller.registerAdapter(adapter)
+        try await adapter.start()
+
+        let deviceID = DeviceID(integrationID: "ring.test", nativeID: "48291001")
+        var cached: Device?
+        for _ in 0..<20 {
+            cached = await controller.device(id: deviceID)
+            if cached != nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(cached?.supports(.cameraLight) == true)
+
+        let result = try await controller.execute(.setCameraLight(true), on: deviceID)
+        #expect(result.status == .completed)
+        let requests = await http.requests()
+        #expect(requests.contains { $0.method == .put && $0.url.path == "/clients_api/doorbots/48291001/floodlight_light_on" })
+    }
+
+    @Test func concurrentExpiredSessionsShareOneTokenRefresh() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "expired-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(-10))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+
+        async let first = adapter.discoverDevices()
+        async let second = adapter.discoverDevices()
+        let results = try await [first, second]
+        #expect(results.allSatisfy { $0.count == 2 })
+        #expect(await cloud.refreshCountValue == 1)
+    }
+
+    @Test func unauthorizedSessionCreationRefreshesTokenInsteadOfReusingIt() async throws {
+        let cloud = RingFixtureCloud(unauthorizedSessionOnce: true)
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "stale-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        let devices = try await adapter.discoverDevices()
+        #expect(devices.count == 2)
+        #expect(await cloud.refreshCountValue == 1)
+        let requests = await http.requests()
+        let sessionRequests = requests.filter { $0.url.path == "/clients_api/session" }
+        #expect(sessionRequests.count == 2)
+        #expect(sessionRequests[1].headers["authorization"] == "Bearer fixture-access-refreshed-1")
+    }
+
+    @Test func unauthorizedDeviceFetchRefreshesTokenAndRetriesOnce() async throws {
+        let cloud = RingFixtureCloud(unauthorizedDeviceFetchOnce: true)
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "stale-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        let devices = try await adapter.discoverDevices()
+        #expect(devices.count == 2)
+        #expect(await cloud.refreshCountValue == 1)
+        let requests = await http.requests()
+        let deviceRequests = requests.filter { $0.url.path == "/clients_api/ring_devices" }
+        #expect(deviceRequests.count == 2)
+        #expect(deviceRequests[1].headers["authorization"] == "Bearer fixture-access-refreshed-1")
+    }
+
+    private func makeAdapter(http: ScriptedHTTPClient, store: InMemoryCredentialStore) -> RingAdapter {
+        RingAdapter(
+            instance: IntegrationInstance(id: "ring.test", kind: .ring, displayName: "Ring"),
+            credentialStore: store,
+            client: RingAPIClient(httpClient: http),
+            pollInterval: 3600,
+            commandRefreshDelay: 0,
+            sleep: { _ in }
+        )
+    }
+
+    private func loadRingDevicesFixture() throws -> JSONValue {
+        let url = try #require(Bundle.module.url(forResource: "ring-devices-synthetic", withExtension: "json", subdirectory: "Fixtures/ring"))
+        return try JSONValue.decode(data: Data(contentsOf: url))
+    }
+}
+
+private func nextHomeEvent(from stream: AsyncStream<AdapterEvent>, kind: HomeEventKind) async -> HomeEvent? {
+    await withTaskGroup(of: HomeEvent?.self) { group in
+        group.addTask {
+            var iterator = stream.makeAsyncIterator()
+            while let event = await iterator.next() {
+                if case .homeEvent(let homeEvent) = event, homeEvent.kind == kind {
+                    return homeEvent
+                }
+            }
+            return nil
+        }
+        group.addTask {
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            return nil
+        }
+        let result = await group.next() ?? nil
+        group.cancelAll()
+        return result
+    }
+}
+
+private func formFields(_ body: Data) -> [String: String] {
+    let text = String(decoding: body, as: UTF8.self)
+    var fields: [String: String] = [:]
+    for pair in text.split(separator: "&") {
+        let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
+        guard let name = parts.first else { continue }
+        let value = parts.count > 1 ? parts[1] : ""
+        fields[name.removingPercentEncoding ?? name] = value.removingPercentEncoding ?? value
+    }
+    return fields
+}
+
+private extension AuthenticationContinuation {
+    var isAuthenticated: Bool {
+        if case .authenticated = self { return true }
+        return false
+    }
+}
+
+actor RingFixtureCloud {
+    let require2FA: Bool
+    let refreshFails: Bool
+    private var refreshCount = 0
+    private var unauthorizedDeviceFetchOnce: Bool
+    private var unauthorizedSessionOnce: Bool
+    private var lateMotion = false
+
+    var refreshCountValue: Int { refreshCount }
+
+    init(require2FA: Bool = false, refreshFails: Bool = false, unauthorizedDeviceFetchOnce: Bool = false, unauthorizedSessionOnce: Bool = false) {
+        self.require2FA = require2FA
+        self.refreshFails = refreshFails
+        self.unauthorizedDeviceFetchOnce = unauthorizedDeviceFetchOnce
+        self.unauthorizedSessionOnce = unauthorizedSessionOnce
+    }
+
+    func addLateMotion() {
+        lateMotion = true
+    }
+
+    func handle(_ request: HTTPRequest) throws -> HTTPResponse {
+        if request.url.host == "oauth.ring.com" {
+            return oauthResponse(request)
+        }
+        switch request.url.path {
+        case "/clients_api/session":
+            if unauthorizedSessionOnce {
+                unauthorizedSessionOnce = false
+                return HTTPResponse(statusCode: 401, headers: [:], body: Data())
+            }
+            return jsonResponse(raw: #"{"profile":{"id":1,"email":"fixture@example.invalid"}}"#)
+        case "/clients_api/ring_devices":
+            if unauthorizedDeviceFetchOnce {
+                unauthorizedDeviceFetchOnce = false
+                return HTTPResponse(statusCode: 401, headers: [:], body: Data())
+            }
+            return HTTPResponse(statusCode: 200, headers: ["content-type": "application/json"], body: ringDevicesBody)
+        case "/clients_api/doorbots/48291001/history":
+            return jsonResponse(raw: #"""
+[
+  {
+    "answered": false,
+    "created_at": "2025-01-02T03:04:05.000Z",
+    "events": [],
+    "favorite": false,
+    "id": 987654321,
+    "kind": "motion",
+    "recording": { "status": "ready" },
+    "snapshot_url": ""
+  },
+  {
+    "answered": false,
+    "created_at": "2025-01-02T03:05:05.000Z",
+    "events": [],
+    "favorite": false,
+    "id": 7074542152815228737,
+    "kind": "ding",
+    "recording": { "status": "ready" },
+    "snapshot_url": ""
+  }\#(lateMotion ? #"""
+  ,{
+    "answered": false,
+    "created_at": "2025-01-02T03:06:05.000Z",
+    "events": [],
+    "favorite": false,
+    "id": 987654322,
+    "kind": "motion",
+    "recording": { "status": "ready" },
+    "snapshot_url": ""
+  }
+  """# : "")
+]
+"""#)
+        case "/clients_api/doorbots/48291001/floodlight_light_on", "/clients_api/doorbots/48291001/floodlight_light_off", "/clients_api/doorbots/48291001/siren_on", "/clients_api/doorbots/48291001/siren_off":
+            return HTTPResponse(statusCode: 204, headers: [:], body: Data())
+        case "/snapshots/next/48291001":
+            return HTTPResponse(statusCode: 200, headers: ["content-type": "image/jpeg"], body: Data([0xFF, 0xD8, 0xFF, 0xD9]))
+        case "/clients_api/dings/7074542152815228737/share/play":
+            return jsonResponse(raw: #"{"url":"https://recordings.example.invalid/video.mp4"}"#)
+        default:
+            return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+        }
+    }
+
+    private func oauthResponse(_ request: HTTPRequest) -> HTTPResponse {
+        guard let body = request.body else {
+            return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"error":"invalid_request"}"#.utf8))
+        }
+        let json = formFields(body)
+        if json["grant_type"] == "refresh_token" {
+            if refreshFails {
+                return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"error":"invalid_grant"}"#.utf8))
+            }
+            refreshCount += 1
+            return tokenResponse(access: "fixture-access-refreshed-\(refreshCount)", refresh: "fixture-refresh-rotated-\(refreshCount)")
+        }
+        if require2FA, (request.headers["2fa-code"] ?? "").isEmpty {
+            return HTTPResponse(statusCode: 412, headers: [:], body: Data(#"{"tsv_state":"sms","phone":"+44 *** *** 0000","next_time_in_secs":30}"#.utf8))
+        }
+        if require2FA, request.headers["2fa-code"] != "123456" {
+            return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"error":"Verification Code is invalid"}"#.utf8))
+        }
+        return tokenResponse(access: "fixture-access", refresh: "fixture-refresh-1")
+    }
+
+    private func tokenResponse(access: String, refresh: String) -> HTTPResponse {
+        jsonResponse([
+            "access_token": .string(access),
+            "refresh_token": .string(refresh),
+            "expires_in": .number(3600),
+            "scope": .string("client"),
+            "token_type": .string("Bearer")
+        ])
+    }
+
+
+    private func jsonResponse(raw: String) -> HTTPResponse {
+        HTTPResponse(statusCode: 200, headers: ["content-type": "application/json"], body: Data(raw.utf8))
+    }
+
+    private func jsonResponse(_ object: [String: JSONValue]) -> HTTPResponse {
+        let body = (try? JSONValue.object(object).encodedData()) ?? Data()
+        return HTTPResponse(statusCode: 200, headers: ["content-type": "application/json"], body: body)
+    }
+
+    private var ringDevicesBody: Data {
+        let fixtureURL = Bundle.module.url(forResource: "ring-devices-synthetic", withExtension: "json", subdirectory: "Fixtures/ring")
+        return fixtureURL.flatMap { try? Data(contentsOf: $0) } ?? Data()
+    }
+}

@@ -91,12 +91,20 @@ public actor HomeController {
     private func handleAdapterEvent(_ event: AdapterEvent, integrationID: IntegrationID) async {
         switch event {
         case .devicesChanged(let devices):
-            for device in devices {
+            for eventDevice in devices {
+                var device = eventDevice
+                if let existingRoomID = deviceCache[device.id]?.roomID {
+                    device.roomID = existingRoomID
+                }
                 deviceCache[device.id] = device
                 try? await persistence.saveDevice(device)
                 await eventBus.publish(HomeEvent(kind: .deviceUpdated, integrationID: integrationID, deviceID: device.id, summary: "Device updated: \(device.name)"))
             }
-        case .deviceStateChanged(let device):
+        case .deviceStateChanged(let eventDevice):
+            var device = eventDevice
+            if let existingRoomID = deviceCache[device.id]?.roomID {
+                device.roomID = existingRoomID
+            }
             deviceCache[device.id] = device
             try? await persistence.saveDevice(device)
             await eventBus.publish(HomeEvent(kind: .deviceStateChanged, integrationID: integrationID, deviceID: device.id, summary: "State changed: \(device.name)"))

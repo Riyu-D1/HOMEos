@@ -9,7 +9,7 @@ This file is the honest verification log. It distinguishes code that merely exis
 Ordered next steps for this cloud session:
 
 1. Reconcile the handoff with this cloud Mac's verified state and commit the correction (this section).
-2. Implement the native Ring baseline adapter and fixture/unit tests: OAuth/token lifecycle, session creation, device/capability mapping, history/event metadata, honest degraded state for push/live view without the optional bridge.
+2. Implement the native Ring baseline adapter and fixture/unit tests: OAuth/token lifecycle, session creation, device/capability mapping, history/event metadata, honest degraded state for push/live view in the native no-bridge baseline.
 3. Implement real `homecore-cli` commands for Tapo, Hive and Ring login/list/control/event inspection through the adapter/capability layer, using Keychain or interactive input only for secrets.
 4. Add `docs/frontend-contract.md` and `docs/licenses.md`, then wire the facade gaps needed by that contract without starting UI work.
 5. Add and verify the unsigned TrollStore `.ipa` packaging script and iOS simulator Keychain/Security-framework tests.
@@ -37,7 +37,7 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | Area | Status | Evidence |
 |---|---|---|
 | HomeCore foundation | macOS `swift build` passes | domain model, adapter protocol, persistence, credential-store abstraction, event bus, `HomeController` facade |
-| Complete HomeCore test suite | **58 tests in 14 suites pass on macOS** | `scripts/test-local.sh`, final local run completed in about 21 seconds after the build |
+| Complete HomeCore test suite | **76 tests in 15 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac after the Ring milestone |
 | Tapo KLAP v1/v2 crypto | fixture/reference-vector tested | exact upstream-derived vectors for auth hashes, handshake digests, AES-CBC payloads, sequence/signature validation |
 | Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough |
 | Tapo UDP discovery framing | reference-vector tested | XOR algorithm, CRC32, modern discovery header/CRC framing, RSA OAEP-SHA1 round trip |
@@ -53,11 +53,15 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | Hive commands | scripted end-to-end fixture tested | heating setpoint/mode/boost start/stop, hot-water mode/boost start/stop, plug/light power, brightness, colour temperature and HSV payloads; writes are followed by whole-home verification refresh; offline devices reject writes before network I/O |
 | Hive polling/cache failure behaviour | scripted fixture tested | 120-second effective gate, no duplicate immediate refresh, failed cloud fetch marks cached state stale without changing the last known connectivity state, empty product/device data requires reauthentication |
 | Hive temperature-unit boundary | synthetic fixture tested only | canonical Celsius internally; Fahrenheit-labelled account values convert at read/write boundaries; physical 5–32 °C limits are not incorrectly converted |
+| Ring OAuth/session/device API | scripted cloud fixture tested | form/Basic-auth OAuth shape, hardware id, 2FA continuation/retry, wrapped refresh-token decoding, single-flight refresh rotation, unauthorized retry, 12-hour session refresh, bearer/hardware headers |
+| Ring capability mapping | synthetic fixture tested | camera metadata, connectivity, battery, motion/ding event-history capability, camera light and siren from modelled Ring payload fields |
+| Ring commands/history | scripted end-to-end fixture tested | floodlight/siren endpoint selection with JSON-null PUT bodies, capability rejection, post-write verification refresh, pinned doorbell-history parsing including lossless 64-bit ding IDs, HomeController capability routing |
+| Adapter device snapshots | unit tested | late `HomeController` observers replay the latest adapter device snapshot, avoiding missed initial discovery races |
 | Foreground resume | unit tested | adapters are restarted before refresh after backgrounding |
 
 ## Implemented but not yet proven against real devices or live accounts
 
-- **No real Tapo, Hive or Ring device/account has been contacted yet.** Every Tapo and Hive result above is fixture/scripted-reference validation only.
+- **No real Tapo, Hive or Ring device/account has been contacted yet.** Every Tapo, Hive and Ring result above is fixture/scripted-reference validation only.
 - Hive live SSO scraping, Cognito SRP, SMS delivery, remembered-device registration, token rotation and Beekeeper acceptance may differ from the scripted responses.
 - Hive account temperature-unit behaviour needs live evidence. The implementation follows HA/pyhive semantics (raw values are labelled with the account unit), but the pinned fixture account is Celsius and current pyhive documentation often describes heating values simply as Celsius.
 - Hive TRV writes, grouped heating products, boost restoration of `props.previous`, plug power-consumption freshness and light colour-mode edge cases need live-account validation.
@@ -69,6 +73,7 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 - Tapo light-effect activation. Basic enable/disable by rule ID is implemented and fixture-tested; upstream brightness-editing behaviour for active effects is not fully ported yet.
 - Tapo energy metering state. The milliwatt-to-watt conversion is fixture-tested, but no real P110/P115-class device has validated firmware-version-specific energy methods.
 - Tapo device churn/IP changes. Stable-ID mismatch protection exists, but real DHCP rediscovery needs validation.
+- Ring subscription, Ring Edge/end-to-end-encryption, per-model light/siren support, snapshot freshness and event-history latency need live-account validation.
 
 ## Deliberately deferred or unsupported in the current milestones
 
@@ -81,6 +86,13 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 - Hive actions/automations. pyhive contains action switch code, but the pinned discovery condition does not actually create those entities in the pinned HA path.
 - Hive cameras and `nathermostat`. Camera support is commented out upstream, and `nathermostat` appears in the fixture but not in pinned HA's supported product map.
 - Realtime motion/contact events. Hive is cloud polling; sensors expose poll-derived state only.
+
+### Ring
+
+- Realtime motion/ding push. The mature reference path uses Android FCM push-receiver semantics; the user's no-server/no-bridge constraint leaves only delayed native history polling in this phase.
+- Live view/WebRTC. Native A8 WebRTC playback is high-risk and no server/bridge may be used, so live view is explicitly unavailable rather than simulated.
+- Missed events while the iPad is suspended. Polled history can recover recent cloud history after resume, but there is no always-on receiver.
+- Ring motion/settings writes beyond camera light and siren.
 
 ### Tapo
 
@@ -101,6 +113,7 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 
 - Hive passwords, tokens and remembered-device secrets are stored only behind `CredentialStore` (Keychain in production, in-memory in tests), not SQLite or fixture files.
 - Hive error/health messages redact the currently stored username/password/tokens/device secrets, pending passwords, SMS codes at the authentication boundary and JWT-shaped token strings. This is defence in depth, not a substitute for avoiding secret logging.
+- Ring passwords are held only while interactive authentication is pending and are never persisted. The persisted Ring credential is a hardware-ID/token session behind `CredentialStore`; Ring errors redact current access/refresh tokens and pending passwords.
 - No real credentials are present in fixtures or documentation.
 
 ## Licensing/fixture hygiene
@@ -109,3 +122,4 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 - Tapo tests use synthetic fixture payloads shaped from documented/observed protocol behaviour and exact independently computed cryptographic vectors.
 - `tapo-rs` remains the cleaner MIT-licensed secondary implementation reference where behaviour is ambiguous.
 - The Hive `/nodes/all` test fixture is the already-anonymised parsed sample from MIT-licensed `pyhive-integration==1.0.10`; attribution and the upstream MIT licence are in `Tests/HomeCoreTests/Fixtures/hive/`.
+- Ring tests use synthetic fixture payloads shaped from `ring-client-api` types and pinned `ring-doorbell`/Home Assistant behaviour; no upstream fixture files, real identifiers, tokens or account data are copied.

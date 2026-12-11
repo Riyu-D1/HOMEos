@@ -87,6 +87,42 @@ struct HomeControllerTests {
         #expect(cached?.state[.power]?.boolValue == true)
     }
 
+
+    @Test func adapterRefreshesPreserveAssignedRooms() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        let deviceID = DeviceID(integrationID: "mock", nativeID: "plug")
+        let device = Device(
+            id: deviceID,
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let adapter = MockAdapter(device: device)
+        await controller.registerAdapter(adapter)
+        try await adapter.refreshAll()
+
+        var observedDevice: Device?
+        for _ in 0..<20 {
+            observedDevice = await controller.device(id: deviceID)
+            if observedDevice != nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        let room = try await controller.createRoom(name: "Kitchen")
+        try await controller.assignDevice(deviceID, to: room.id)
+        try await adapter.refreshAll()
+
+        var cached: Device?
+        for _ in 0..<20 {
+            cached = await controller.device(id: deviceID)
+            if cached?.roomID == room.id { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(cached?.roomID == room.id)
+    }
+
     @Test func foregroundRestartAdaptersBeforeRefresh() async throws {
         let persistence = try PersistenceController()
         let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
