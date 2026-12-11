@@ -39,6 +39,8 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     private let events = AdapterEventBroadcaster()
     private let health = AdapterHealthBroadcaster(initial: .notConfigured)
     private let devices: [Device]
+    private var started = false
+    var isStarted: Bool { started }
     private(set) var startCount = 0
     private(set) var executedCommands: [DeviceCommand] = []
     private(set) var capturedUsername: String?
@@ -67,10 +69,13 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     }
 
     func start() async throws {
+        started = true
         startCount += 1
     }
 
-    func stop() async {}
+    func stop() async {
+        started = false
+    }
 
     func discoverDevices() async throws -> [Device] {
         devices

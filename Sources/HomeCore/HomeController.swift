@@ -388,7 +388,14 @@ public actor HomeController {
     }
 
     public func refreshAll() async {
-        let currentAdapters = adapters.values.sorted { $0.integrationID.rawValue < $1.integrationID.rawValue }
+        await refreshAdapters(sortedAdapters())
+    }
+
+    private func sortedAdapters() -> [any IntegrationAdapter] {
+        adapters.values.sorted { $0.integrationID.rawValue < $1.integrationID.rawValue }
+    }
+
+    private func refreshAdapters(_ currentAdapters: [any IntegrationAdapter]) async {
         await withTaskGroup(of: Void.self) { group in
             for adapter in currentAdapters {
                 group.addTask { [self] in
@@ -426,10 +433,20 @@ public actor HomeController {
         for id in deviceCache.keys {
             deviceCache[id]?.state.isStale = true
         }
-        for adapter in adapters.values {
-            try? await adapter.start()
+        var adaptersNeedingRefresh: [any IntegrationAdapter] = []
+        for adapter in sortedAdapters() {
+            let wasStarted = await adapter.isStarted
+            var shouldRefresh = wasStarted
+            do {
+                try await adapter.start()
+            } catch {
+                shouldRefresh = true
+            }
+            if shouldRefresh {
+                adaptersNeedingRefresh.append(adapter)
+            }
         }
-        await refreshAll()
+        await refreshAdapters(adaptersNeedingRefresh)
     }
 
     public func applicationDidEnterBackground() async {

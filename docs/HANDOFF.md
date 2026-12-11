@@ -251,7 +251,7 @@ The older research plan's optional Ring/Home Assistant bridge work is **not** a 
 Locally verified at the top-of-stack implementation state:
 
 - `swift build` passes.
-- 149/150 tests in 19 suites pass with both `swift test` and `./scripts/test-local.sh` at the sanitized-capture handoff state.
+- 152/152 tests in 19 suites pass with both `swift test` and `./scripts/test-local.sh` at the sanitized-capture handoff state.
 - `scripts/build-unsigned-ipa.sh` performs the generic iOS build, links an arm64/minimum-iOS-15.0 executable and produces `build/unsigned-ipa/HOMEos-unsigned.ipa`.
 - `scripts/test-ios-simulator.sh` passes on an available iPadOS 26.5 iPad simulator and verifies HomeCore startup, Keychain CRUD/update/delete and Security RSA generation through `HOMEOS_SIMULATOR_TEST: PASS`.
 - Tapo, Hive and Ring adapters are implemented through the capability model and `HomeController`; `homecore-cli` implements login/list/control for all three.

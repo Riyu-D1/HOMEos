@@ -9,6 +9,7 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
     private let health = AdapterHealthBroadcaster(initial: AdapterHealth(state: .ready))
     private var device: Device
     private var includeDevice = true
+    private var started = false
     private let refreshDelayNanos: UInt64
     private let subsequentRefreshDelayNanos: UInt64
     private let executionDelayNanos: UInt64
@@ -18,6 +19,7 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
     private var rejectedCommands: Set<DeviceCommand> = []
     private var refreshError: Error?
     private(set) var executedCommands: [DeviceCommand] = []
+    var isStarted: Bool { started }
     private(set) var startCount = 0
     private(set) var stopCount = 0
     private(set) var signOutCount = 0
@@ -39,10 +41,13 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
     }
 
     func start() async throws {
+        guard !started else { return }
+        started = true
         startCount += 1
     }
 
     func stop() async {
+        started = false
         stopCount += 1
     }
 
@@ -69,6 +74,10 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
 
     func discoverDevices() async throws -> [Device] {
         includeDevice ? [device] : []
+    }
+
+    func refreshCallCount() -> Int {
+        refreshCount
     }
 
     func refreshAll() async throws {
@@ -302,6 +311,50 @@ struct HomeControllerTests {
         #expect(await adapter.stopCount == 1)
         await controller.applicationDidEnterForeground()
         #expect(await adapter.startCount == 1)
+    }
+
+    @Test func foregroundStartDoesNotDuplicateInitialAdapterSync() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        let device = Device(
+            id: DeviceID(integrationID: "mock", nativeID: "plug"),
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let adapter = MockAdapter(device: device)
+        await controller.registerAdapter(adapter)
+
+        await controller.applicationDidEnterForeground()
+        #expect(await adapter.startCount == 1)
+        #expect(await adapter.refreshCallCount() == 0)
+
+        await controller.applicationDidEnterBackground()
+        await controller.applicationDidEnterForeground()
+        #expect(await adapter.startCount == 2)
+        #expect(await adapter.refreshCallCount() == 0)
+    }
+
+    @Test func foregroundRefreshesAdapterThatWasAlreadyStarted() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        let device = Device(
+            id: DeviceID(integrationID: "mock", nativeID: "plug"),
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let adapter = MockAdapter(device: device)
+        try await adapter.start()
+        await controller.registerAdapter(adapter)
+
+        await controller.applicationDidEnterForeground()
+        #expect(await adapter.startCount == 1)
+        #expect(await adapter.refreshCallCount() == 1)
     }
 
     @Test func signOutAndRemoveIntegrationClearFacadeAndPersistence() async throws {
