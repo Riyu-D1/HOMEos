@@ -33,7 +33,7 @@ await controller.applicationDidEnterForeground()
 await controller.applicationDidEnterBackground()
 ```
 
-Foreground marks cached device state stale, restarts adapters and refreshes them. Background stops adapter polling/work. HomeCore does not promise background execution on the iPad. Call the foreground method once after startup as well as when the scene becomes active.
+Foreground marks cached device state stale and restarts adapters. A stopped adapter's successful `start()` performs its initial sync, so the facade does not refresh that adapter again in the same foreground pass; adapters that were already running are refreshed, and a failed start is retried through the refresh path. Background stops adapter polling/work. HomeCore does not promise background execution on the iPad. Call the foreground method once after startup as well as when the scene becomes active.
 
 `stop()` is for tests/shutdown; ordinary UI lifecycle should use the foreground/background methods.
 

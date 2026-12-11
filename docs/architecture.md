@@ -274,7 +274,7 @@ flowchart TB
 public protocol IntegrationAdapter: Sendable {
     var integrationID: IntegrationID { get }
     var kind: IntegrationKind { get }
-    var health: AdapterHealth { get }
+    var isStarted: Bool { get async }
 
     func start() async throws
     func stop() async
@@ -633,8 +633,8 @@ On launch/foreground:
 
 1. load cached devices/states/events immediately;
 2. mark states stale until refresh succeeds;
-3. start/restart adapters;
-4. refresh integrations in parallel but with per-adapter serialization;
+3. start/restart adapters; a stopped adapter's successful `start()` performs its initial sync;
+4. manually refresh only adapters that were already running (or whose start failed), in parallel but with per-adapter serialization, avoiding duplicate start-plus-refresh syncs;
 5. persist refreshed state and append events only for meaningful changes/errors.
 
 ---
