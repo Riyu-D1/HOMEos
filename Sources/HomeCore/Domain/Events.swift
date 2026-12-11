@@ -17,7 +17,6 @@ public enum HomeEventKind: String, Codable, Sendable {
     case aiConfirmationApproved
     case aiConfirmationRejected
     case aiConfirmationExpired
-    case bridgeHealthChanged
     case diagnostic
 }
 

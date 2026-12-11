@@ -69,8 +69,6 @@ It does **not** complete login or guarantee that discovery has succeeded. Call a
 
 Passing `config` replaces the persisted adapter configuration for that canonical integration. Do not put secrets in `config`; adapter configuration is SQLite, not a secret store.
 
-`.homeAssistant` and `.ringBridge` are currently unsupported and throw `HomeCoreError.unsupported`.
-
 ### Restoration after launch
 
 `controller.start()` loads persisted integration instances and recreates supported adapters automatically. Use these snapshot methods for settings/onboarding state:
@@ -105,7 +103,7 @@ while true {
     case .needsOneTimeCode(let prompt):
         let code = collectCodeFromUser(prompt)
         continuation = try await auth.continueAuthentication(.oneTimeCode(code))
-    case .needsPassword(let prompt), .needsBridgeConfiguration(let prompt):
+    case .needsPassword(let prompt):
         showNonSecretConfigurationPrompt(prompt)
         return
     case .failed(let message):
@@ -195,7 +193,7 @@ Important `HomeEventKind` values for the UI:
 | `.ringDing` | Ring doorbell ding appeared in cloud history; polling-delayed, not realtime. |
 | `.diagnostic` | Redacted diagnostic/user-actionable backend note. |
 
-AI and bridge event cases exist in the enum for forward compatibility but are not produced by the implemented backend milestone.
+AI event cases exist in the enum for forward compatibility but are not produced by the implemented backend milestone.
 
 `AdapterEvent.devicesChanged` is a full adapter snapshot, but discovery can be lossy (especially Tapo UDP). `HomeController` upserts the received devices and preserves missing cached/persisted devices rather than deleting user assignments on transient discovery failure. A missing device is marked stale/unreachable and emits `.deviceStateChanged`; explicit device removal is not implemented yet.
 
@@ -350,7 +348,6 @@ Do not design UI that depends on these yet:
 
 - SwiftUI/frontend code itself;
 - AI assistant service or AI confirmation pipeline;
-- Home Assistant or Ring bridge adapters;
 - uniform integration removal/sign-out across all ecosystems;
 - room rename/delete or multi-home management;
 - Ring realtime push, WebRTC live view or guaranteed missed-event collection while suspended;

@@ -63,7 +63,7 @@ No currently known test is flaky. One Hive event-ordering race in `failedWholeHo
 ### Repository/research/architecture foundation
 
 - `docs/research.md` contains per-ecosystem feasibility classification, dependency pins, source links, risks and behavioural notes.
-- `docs/architecture.md` contains the system design, Mermaid diagrams, adapter/capability model, authentication model, persistence/event design, AI plan and CLI/frontend boundaries. Its older optional-bridge material is superseded by the user's current no-server/no-bridge constraint.
+- `docs/architecture.md` contains the current no-server/no-bridge system design, Mermaid diagrams, adapter/capability model, authentication model, persistence/event design, AI plan and CLI/frontend boundaries. Optional bridge/Home Assistant-server implementation material has been removed; remaining mentions are explicit limitations or behavioural-reference context.
 - The original product brief is preserved under `docs/brief/`.
 - `AGENTS.md` records build/test and dependency/security rules for future agents.
 
@@ -297,19 +297,16 @@ Not verified / definition-of-done blockers:
 
 ## 7. Exact commands
 
-### On the user's Mac
+### On a correctly configured macOS development machine
 
 ```bash
-cd /Users/deepakdiwan/HOMEos
+cd /path/to/HOMEos
 
-# Normal package build; passes locally.
+# Normal package build and test. Both pass on the cloud Mac/Xcode 26.6 toolchain.
 swift build
-
-# Plain test command; currently fails in this machine's toolchain with
-# "no such module 'Testing'" before running tests.
 swift test
 
-# Correct local test command on this machine; final run passed 58/58 tests.
+# Compatibility fallback for machines whose xcode-select/licence state breaks plain SwiftPM testing.
 ./scripts/test-local.sh
 
 # Focused test examples.
@@ -326,7 +323,7 @@ swift run homecore-cli help
 ./scripts/test-ios-simulator.sh
 ```
 
-If the user has accepted the licence and selected Xcode, plain `swift test` may work without `scripts/test-local.sh`.
+`scripts/test-local.sh` is only a compatibility fallback; it is not the preferred command on a correctly configured machine.
 
 ### In a clean CI/dev environment
 
@@ -341,14 +338,12 @@ Use macOS for the above. Do not assume Linux succeeds until Apple-crypto depende
 
 ## 8. Git/branch context at handoff
 
-The branches were intentionally stacked in this order:
+The historical local branches (`research/feasibility` through `implementation/hive-adapter`) were superseded by the cloud-session stack. PRs #1–#5 are merged. The current implementation stack is:
 
-1. `research/feasibility`
-2. `architecture/core`
-3. `implementation/core-foundation`
-4. `implementation/tapo-adapter`
-5. `implementation/hive-adapter`
+1. PR #6 `devin/1796950207-cloud-orientation`
+2. PR #7 `devin/1796950372-ring-adapter`
+3. PR #9 `devin/1796951600-homecore-cli`
+4. PR #10 `devin/1796953200-frontend-contract-licenses`
+5. PR #11 `devin/1796960000-unsigned-ipa`
 
-Existing PRs #1–#4 target `main` and therefore include earlier stacked commits until the predecessors are merged. Merge them in the order above. The Hive adapter handoff commit belongs on `implementation/hive-adapter` and should become the final PR in that stack.
-
-Before continuing feature work, the next session should verify that `main` contains the merged stack, fetch/pull fresh, inspect the latest CI result and only then create a new small branch for the next milestone.
+At the unsigned-IPA audit these PRs were open, mergeable and unmerged because CI was not green. Do not treat `main` as containing the Ring/CLI/frontend-contract/IPA work until those PRs actually merge. Before continuing feature work, fetch/pull fresh, inspect the latest CI result and preserve the stack ordering.

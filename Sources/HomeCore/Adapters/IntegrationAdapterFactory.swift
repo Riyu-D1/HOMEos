@@ -31,8 +31,6 @@ public enum IntegrationAdapterFactory {
             return HiveAdapter(instance: instance, credentialStore: credentialStore)
         case .ring:
             return RingAdapter(instance: instance, credentialStore: credentialStore)
-        case .homeAssistant, .ringBridge:
-            throw HomeCoreError.unsupported("\(instance.kind.rawValue) is not implemented")
         }
     }
 
@@ -41,8 +39,6 @@ public enum IntegrationAdapterFactory {
         case .tapo: return "Tapo"
         case .hive: return "Hive"
         case .ring: return "Ring"
-        case .homeAssistant: return "Home Assistant"
-        case .ringBridge: return "Ring Bridge"
         }
     }
 }

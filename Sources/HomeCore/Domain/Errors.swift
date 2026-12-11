@@ -11,7 +11,6 @@ public enum HomeCoreError: Error, Sendable, CustomStringConvertible {
     case deviceUnavailable(String)
     case commandRejected(String)
     case persistence(String)
-    case bridgeUnavailable(String)
 
     public var description: String {
         switch self {
@@ -25,7 +24,6 @@ public enum HomeCoreError: Error, Sendable, CustomStringConvertible {
         case .deviceUnavailable(let message): return "Device unavailable: \(message)"
         case .commandRejected(let message): return "Command rejected: \(message)"
         case .persistence(let message): return "Persistence error: \(message)"
-        case .bridgeUnavailable(let message): return "Bridge unavailable: \(message)"
         }
     }
 }

@@ -209,8 +209,6 @@ public struct HomeCoreCLI: Sendable {
                 continuation = try await authenticating.continueAuthentication(.oneTimeCode(code))
             case .needsPassword(let prompt):
                 throw CLIError.authenticationFailed(prompt)
-            case .needsBridgeConfiguration(let prompt):
-                throw CLIError.authenticationFailed(prompt)
             case .failed(let message):
                 throw CLIError.authenticationFailed(message)
             }
