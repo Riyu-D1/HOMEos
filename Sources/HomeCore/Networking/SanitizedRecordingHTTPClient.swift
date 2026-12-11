@@ -211,7 +211,7 @@ enum HTTPCaptureSanitizer {
     private static func isSensitiveKey(_ key: String) -> Bool {
         let normalized = normalizedKey(key)
         if isLocationKey(key) || isSSIDKey(key) { return true }
-        if normalized == "pin" || normalized == "mobile" { return true }
+        if normalized == "pin" || normalized == "mobile" || normalized == "salt" || normalized == "xamzcfpop" { return true }
         return [
             "password", "passwd", "token", "secret", "authorization", "cookie", "apikey",
             "username", "email", "serial", "hardwareid", "devicekey", "privatekey",
@@ -238,7 +238,7 @@ enum HTTPCaptureSanitizer {
         let lowercased = key.lowercased()
         let normalized = normalizedKey(key)
         if normalized == "id" || normalized == "uuid" || lowercased.hasSuffix("_id") || lowercased.hasSuffix("-id") { return true }
-        if key.hasSuffix("ID") || key.hasSuffix("Id") { return true }
+        if key.hasSuffix("ID") || key.hasSuffix("Id") || normalized.contains("requestid") || normalized == "cfray" { return true }
         return ["deviceid", "nodeid", "zoneid", "dingid", "hardwareid", "productid", "userid", "ownerid", "parent", "clipid", "useridforsrp", "sub"].contains(normalized)
     }
 

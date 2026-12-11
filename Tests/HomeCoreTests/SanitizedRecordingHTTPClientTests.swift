@@ -52,6 +52,7 @@ struct SanitizedRecordingHTTPClientTests {
         #expect(!sanitized.contains("+447700900123"))
         #expect(!sanitized.contains("hive-parent-raw-id"))
         #expect(!sanitized.contains("f205e4d4-5061-7087-8465-13a120c2661a"))
+        #expect(!sanitized.contains("beed944527a9eb7fec3432e45253ef0b"))
         #expect(sanitized.contains("false"))
         #expect(!sanitized.contains("real-serial"))
         #expect(!sanitized.contains("raw-signature"))
@@ -64,11 +65,19 @@ struct SanitizedRecordingHTTPClientTests {
             "Authorization": "Bearer raw-token",
             "hardware_id": "hardware-secret",
             "Cookie": "session=secret",
+            "x-amzn-requestid": "262082ea-9459-4a14-8009-8ddf86c8dfc5",
+            "cf-ray": "a68512cc2dd8b84b-PDX",
+            "x-amz-cf-pop": "HIO52-P1",
             "Accept": "application/json"
         ])
         #expect(headers["Authorization"] == "<redacted>")
         #expect(headers["hardware_id"] == "<redacted>")
         #expect(headers["Cookie"] == "<redacted>")
+        #expect(headers["x-amzn-requestid"]?.hasPrefix("id-") == true)
+        #expect(headers["x-amzn-requestid"]?.contains("262082ea") == false)
+        #expect(headers["cf-ray"]?.hasPrefix("id-") == true)
+        #expect(headers["cf-ray"]?.contains("PDX") == false)
+        #expect(headers["x-amz-cf-pop"] == "<redacted>")
         #expect(headers["Accept"] == "application/json")
 
         let url = try #require(URL(string: "http://user:password@192.168.1.20/app/devices/123456789/history?token=raw-token&limit=10#fragment-token"))
