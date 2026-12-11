@@ -935,6 +935,88 @@ struct HiveAdapterTests {
     }
 
 
+    @Test func operationalRefreshDoesNotMutatePendingReplacementSMSLogin() async throws {
+        final class MutableDate: @unchecked Sendable {
+            var date: Date
+            init(_ date: Date) { self.date = date }
+        }
+        let server = try HiveFixtureCloud()
+        let fixedDate = isoDate("2025-01-06T12:00:00Z")
+        let mutableDate = MutableDate(fixedDate)
+        let (adapter, _, store) = try await makeAdapter(server: server, tokenCreatedAt: fixedDate, cognitoHandler: { request in
+            guard let data = request.body, let body = try? JSONValue.decode(data: data) else {
+                return HTTPResponse(statusCode: 400, headers: [:], body: Data())
+            }
+            switch request.headers["x-amz-target"] {
+            case "AWSCognitoIdentityProviderService.InitiateAuth":
+                if body["AuthParameters"]?["REFRESH_TOKEN"] != nil {
+                    return try jsonResponse(.object([
+                        "AuthenticationResult": .object([
+                            "AccessToken": .string("refreshed-access"),
+                            "IdToken": .string("refreshed-id"),
+                            "ExpiresIn": .number(3600)
+                        ])
+                    ]))
+                }
+                #expect(body["AuthParameters"]?["USERNAME"]?.stringValue == "replacement@example.com")
+                return try jsonResponse(.object([
+                    "ChallengeName": .string("PASSWORD_VERIFIER"),
+                    "ChallengeParameters": .object([
+                        "USER_ID_FOR_SRP": .string("replacement-user-001"),
+                        "SALT": .string("aa801234567890ab"),
+                        "SRP_B": .string("abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"),
+                        "SECRET_BLOCK": .string("c3ludGhldGljIHNlY3JldCBibG9jaw==")
+                    ])
+                ]))
+            case "AWSCognitoIdentityProviderService.RespondToAuthChallenge":
+                if body["ChallengeName"]?.stringValue == "PASSWORD_VERIFIER" {
+                    return try jsonResponse(.object([
+                        "ChallengeName": .string("SMS_MFA"),
+                        "Session": .string("replacement-mfa-session")
+                    ]))
+                }
+                #expect(body["ChallengeResponses"]?["USERNAME"]?.stringValue == "replacement-user-001")
+                return try jsonResponse(.object([
+                    "AuthenticationResult": .object([
+                        "AccessToken": .string("replacement-access"),
+                        "IdToken": .string("replacement-id"),
+                        "RefreshToken": .string("replacement-refresh"),
+                        "ExpiresIn": .number(3600),
+                        "NewDeviceMetadata": .object([
+                            "DeviceGroupKey": .string("replacement-group"),
+                            "DeviceKey": .string("replacement-device-key")
+                        ])
+                    ])
+                ]))
+            case "AWSCognitoIdentityProviderService.ConfirmDevice", "AWSCognitoIdentityProviderService.UpdateDeviceStatus":
+                return try jsonResponse(.object([:]))
+            default:
+                return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"UnexpectedTestRequest","message":"unexpected request"}"#.utf8))
+            }
+        }, dateProvider: { mutableDate.date })
+
+        try await adapter.start()
+        let initial = try await adapter.beginAuthentication(.usernamePassword(username: "Replacement@Example.com", password: "replacement-password"))
+        guard case .needsOneTimeCode = initial else {
+            Issue.record("Expected SMS continuation, got \(initial)")
+            return
+        }
+
+        mutableDate.date = mutableDate.date.addingTimeInterval(3300)
+        try await adapter.refreshAll()
+        let final = try await adapter.continueAuthentication(.oneTimeCode("123456"))
+        guard case .authenticated = final else {
+            Issue.record("Expected replacement login to authenticate, got \(final)")
+            return
+        }
+
+        let credentialKey: CredentialKey = .integration(.hive, account: "default", kind: "session")
+        let persisted = try #require(try await store.value(for: credentialKey, as: HiveStoredSession.self))
+        #expect(persisted.username == "replacement@example.com")
+        #expect(persisted.password == "replacement-password")
+        #expect(persisted.tokens.idToken == "replacement-id")
+    }
+
     @Test func staleFailedVerificationDoesNotInvalidateReplacementLogin() async throws {
         let wrongCodeStarted = HiveSMSRaceTracker()
         let client = ScriptedHTTPClient { request in

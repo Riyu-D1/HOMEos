@@ -86,14 +86,8 @@ actor HiveAuthService {
         accessToken = token
     }
 
-    func updateCredentials(username: String, password: String, deviceCredentials: HiveDeviceCredentials?) {
-        self.username = username.lowercased()
-        self.password = password
-        deviceGroupKey = deviceCredentials?.deviceGroupKey
-        deviceKey = deviceCredentials?.deviceKey
-        devicePassword = deviceCredentials?.devicePassword
-        srp = nil
-    }
+    // Credentials are immutable for the lifetime of a service so an operational
+    // refresh cannot mutate an interactive authentication flow that is awaiting 2FA.
 
     func login() async throws -> JSONValue {
         let client = try await cognitoClient()
