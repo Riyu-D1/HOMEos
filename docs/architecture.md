@@ -655,7 +655,7 @@ flowchart LR
     N --> DB[(events/device_states)]
 ```
 
-`HomeEventBus` is an actor using one continuation per subscriber. It does not use Combine as a hard requirement because AsyncStream is sufficient and iOS 15-safe. Events are value types and `Sendable`.
+`HomeEventBus` is an actor using one continuation per subscriber. It does not use Combine as a hard requirement because AsyncStream is sufficient and iOS 15-safe. Events are value types and `Sendable`. Subscriber buffering is bounded instead of AsyncStream's default unbounded buffering: facade subscribers retain the newest 500 events by default, adapter-event subscribers retain the newest 100, and health subscribers retain only the latest health. Slow consumers can therefore miss intermediate live events but cannot grow memory indefinitely; snapshots and bounded persisted history remain the recovery path.
 
 Core event kinds:
 
