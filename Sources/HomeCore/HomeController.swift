@@ -13,6 +13,8 @@ public actor HomeController {
     private var homeCache: [HomeID: Home] = [:]
     private var roomCache: [RoomID: Room] = [:]
     private var currentLoadingState = LoadingState()
+    private var refreshingOperationCounts: [IntegrationID: Int] = [:]
+    private var executingOperationCounts: [DeviceID: Int] = [:]
     private var removingIntegrationIDs: Set<IntegrationID> = []
     private var isStarted = false
 
@@ -143,18 +145,34 @@ public actor HomeController {
 
     private func setRefreshing(_ integrationID: IntegrationID, _ active: Bool) async {
         if active {
+            refreshingOperationCounts[integrationID, default: 0] += 1
             currentLoadingState.refreshingIntegrationIDs.insert(integrationID)
         } else {
-            currentLoadingState.refreshingIntegrationIDs.remove(integrationID)
+            let count = refreshingOperationCounts[integrationID, default: 0]
+            guard count > 0 else { return }
+            if count == 1 {
+                refreshingOperationCounts.removeValue(forKey: integrationID)
+                currentLoadingState.refreshingIntegrationIDs.remove(integrationID)
+            } else {
+                refreshingOperationCounts[integrationID] = count - 1
+            }
         }
         await publishLoadingState()
     }
 
     private func setExecuting(_ deviceID: DeviceID, _ active: Bool) async {
         if active {
+            executingOperationCounts[deviceID, default: 0] += 1
             currentLoadingState.executingDeviceIDs.insert(deviceID)
         } else {
-            currentLoadingState.executingDeviceIDs.remove(deviceID)
+            let count = executingOperationCounts[deviceID, default: 0]
+            guard count > 0 else { return }
+            if count == 1 {
+                executingOperationCounts.removeValue(forKey: deviceID)
+                currentLoadingState.executingDeviceIDs.remove(deviceID)
+            } else {
+                executingOperationCounts[deviceID] = count - 1
+            }
         }
         await publishLoadingState()
     }
