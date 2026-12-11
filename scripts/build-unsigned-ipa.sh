@@ -4,6 +4,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIGURATION="${CONFIGURATION:-Release}"
 BUILD_ROOT="${BUILD_ROOT:-$ROOT/build/unsigned-ipa}"
+case "$BUILD_ROOT" in
+    /*) ;;
+    *) BUILD_ROOT="$PWD/${BUILD_ROOT#./}" ;;
+esac
 DERIVED_DATA="$BUILD_ROOT/DerivedData"
 PRODUCTS="$DERIVED_DATA/Build/Products/$CONFIGURATION-iphoneos"
 APP_ROOT="$BUILD_ROOT/Payload/HOMEos.app"
