@@ -176,6 +176,7 @@ public actor AIAssistantService {
         case .setThermostatMode(let mode): return "set heating mode to \(mode.rawValue)"
         case .startHeatingBoost(let minutes, let target): return "boost heating to \(target)°C for \(minutes) minutes"
         case .stopHeatingBoost: return "stop heating boost"
+        case .setHeatOnDemand(let enabled): return enabled ? "enable Heat on Demand" : "disable Heat on Demand"
         case .setHotWaterMode(let mode): return "set hot water mode to \(mode.rawValue)"
         case .startHotWaterBoost(let minutes): return "boost hot water for \(minutes) minutes"
         case .stopHotWaterBoost: return "stop hot water boost"

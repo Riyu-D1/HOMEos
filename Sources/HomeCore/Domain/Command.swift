@@ -16,6 +16,7 @@ public enum DeviceCommand: Hashable, Codable, Sendable {
     case setThermostatMode(ThermostatMode)
     case startHeatingBoost(minutes: Int, targetCelsius: Double)
     case stopHeatingBoost
+    case setHeatOnDemand(Bool)
     case setHotWaterMode(HotWaterMode)
     case startHotWaterBoost(minutes: Int)
     case stopHotWaterBoost
@@ -25,7 +26,7 @@ public enum DeviceCommand: Hashable, Codable, Sendable {
     public var sensitivity: CommandSensitivity {
         switch self {
         case .setThermostatSetpoint, .setThermostatMode, .startHeatingBoost, .stopHeatingBoost,
-             .setHotWaterMode, .startHotWaterBoost, .stopHotWaterBoost, .setSiren:
+             .setHotWaterMode, .startHotWaterBoost, .stopHotWaterBoost, .setHeatOnDemand, .setSiren:
             return .sensitive
         default:
             return .normal
@@ -41,6 +42,7 @@ public enum DeviceCommand: Hashable, Codable, Sendable {
         case .setLightEffect, .clearLightEffect: return .lightEffect
         case .setThermostatSetpoint, .setThermostatMode: return .thermostat
         case .startHeatingBoost, .stopHeatingBoost: return .heatingBoost
+        case .setHeatOnDemand: return .heatOnDemand
         case .setHotWaterMode, .startHotWaterBoost, .stopHotWaterBoost: return .hotWater
         case .setCameraLight: return .cameraLight
         case .setSiren: return .siren

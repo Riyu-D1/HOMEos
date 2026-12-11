@@ -75,6 +75,10 @@ struct AIAssistantServiceTests {
     }
 
 
+    @Test func parserSupportsHeatOnDemandCommand() throws {
+        #expect(try AICommandParser.parse(.object(["type": .string("setHeatOnDemand"), "value": .bool(true)])) == .setHeatOnDemand(true))
+    }
+
     @Test func parserRejectsOversizedWholeNumbersWithoutCrashing() async throws {
         do {
             _ = try AICommandParser.parse(.object(["type": .string("setBrightness"), "percent": .number(1e100)]))

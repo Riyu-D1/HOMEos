@@ -214,7 +214,7 @@ Next concrete steps, in order:
 3. Validate Beekeeper token acceptance, refresh rotation, rate limiting, grouped heating behaviour, TRV writes and boost `props.previous` restoration on real devices.
 4. Validate account temperature-unit behaviour on a real Fahrenheit account if available. Current conversion follows HA/pyhive account-unit semantics, but upstream documentation is inconsistent and the pinned fixture is Celsius.
 5. Measure optimised SRP login cost on the actual iPad mini 4/A8. A focused release-build test now completes the cloud-Mac password-SRP path in 0.064 seconds versus roughly 18 seconds in unoptimised debug tests, confirming that debug cost is dominated by optimisation level; this is still not evidence about release-mode A8 performance.
-6. Schedule reading/replacement is now implemented and fixture-tested, but still requires live-account verification. Only after live validation, consider Heat on Demand, Sense safety sensor types, siren/alarm semantics, hub diagnostics and Hive actions. These are deliberately not represented by generic/inaccurate capabilities.
+6. Schedule reading/replacement is now implemented and fixture-tested, but still requires live-account verification. Only after live validation, consider Sense safety sensor types, siren/alarm semantics, hub diagnostics and Hive actions. These are deliberately not represented by generic/inaccurate capabilities.
 
 ### 3.2 CI/iOS validation
 

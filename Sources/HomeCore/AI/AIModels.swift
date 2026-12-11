@@ -180,6 +180,8 @@ public enum AICommandParser {
             return .startHeatingBoost(minutes: try requiredInt(value, "minutes"), targetCelsius: try requiredDouble(value, "targetCelsius"))
         case "stopHeatingBoost":
             return .stopHeatingBoost
+        case "setHeatOnDemand":
+            return .setHeatOnDemand(try requiredBool(value, "value"))
         case "setHotWaterMode":
             guard let mode = HotWaterMode(rawValue: try requiredString(value, "mode")) else {
                 throw AICommandParseError.invalidField("mode")

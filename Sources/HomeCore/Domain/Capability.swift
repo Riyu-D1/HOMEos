@@ -8,6 +8,7 @@ public enum CapabilityKind: String, Codable, Sendable, CaseIterable {
     case lightEffect
     case thermostat
     case heatingBoost
+    case heatOnDemand
     case hotWater
     case camera
     case motionSensor
@@ -101,6 +102,10 @@ public struct HeatingBoostCapability: Hashable, Codable, Sendable {
     }
 }
 
+public struct HeatOnDemandCapability: Hashable, Codable, Sendable {
+    public init() {}
+}
+
 public struct HotWaterCapability: Hashable, Codable, Sendable {
     public var modes: [HotWaterMode]
     public var supportsBoost: Bool
@@ -165,6 +170,7 @@ public enum Capability: Hashable, Codable, Sendable {
     case lightEffect(LightEffectCapability)
     case thermostat(ThermostatCapability)
     case heatingBoost(HeatingBoostCapability)
+    case heatOnDemand(HeatOnDemandCapability)
     case hotWater(HotWaterCapability)
     case camera(CameraCapability)
     case motionSensor(MotionSensorCapability)
@@ -186,6 +192,7 @@ public enum Capability: Hashable, Codable, Sendable {
         case .lightEffect: return .lightEffect
         case .thermostat: return .thermostat
         case .heatingBoost: return .heatingBoost
+        case .heatOnDemand: return .heatOnDemand
         case .hotWater: return .hotWater
         case .camera: return .camera
         case .motionSensor: return .motionSensor

@@ -16,6 +16,7 @@ public struct StateKey: RawRepresentable, Hashable, Codable, Sendable, Expressib
     public static let thermostatMode: StateKey = "thermostatMode"
     public static let heatingAction: StateKey = "heatingAction"
     public static let boostRemainingMinutes: StateKey = "boostRemainingMinutes"
+    public static let heatOnDemandEnabled: StateKey = "heatOnDemandEnabled"
     public static let hotWaterMode: StateKey = "hotWaterMode"
     public static let batteryPercent: StateKey = "batteryPercent"
     public static let online: StateKey = "online"

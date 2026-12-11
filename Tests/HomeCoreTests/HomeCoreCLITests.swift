@@ -193,6 +193,7 @@ struct HomeCoreCLITests {
         #expect(try HomeCoreCLI.command(from: ["thermostat-mode", "manual"]) == .setThermostatMode(.manual))
         #expect(try HomeCoreCLI.command(from: ["heating-boost", "30", "22"]) == .startHeatingBoost(minutes: 30, targetCelsius: 22))
         #expect(try HomeCoreCLI.command(from: ["stop-heating-boost"]) == .stopHeatingBoost)
+        #expect(try HomeCoreCLI.command(from: ["heat-on-demand", "on"]) == .setHeatOnDemand(true))
         #expect(try HomeCoreCLI.command(from: ["hot-water-mode", "manual"]) == .setHotWaterMode(.manual))
         #expect(try HomeCoreCLI.command(from: ["hot-water-boost", "45"]) == .startHotWaterBoost(minutes: 45))
         #expect(try HomeCoreCLI.command(from: ["stop-hot-water-boost"]) == .stopHotWaterBoost)

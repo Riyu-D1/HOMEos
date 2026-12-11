@@ -422,6 +422,9 @@ public struct HomeCoreCLI: Sendable {
         case "stop-heating-boost":
             guard words.count == 1 else { throw CLIError.usage("stop-heating-boost takes no arguments") }
             return .stopHeatingBoost
+        case "heat-on-demand":
+            guard words.count == 2 else { throw CLIError.usage("heat-on-demand requires on/off") }
+            return .setHeatOnDemand(try boolArgument(1))
         case "hot-water-mode":
             guard words.count == 2, let mode = HotWaterMode(rawValue: words[1].lowercased()) else { throw CLIError.usage("hot-water-mode requires schedule, manual or off") }
             return .setHotWaterMode(mode)
@@ -458,12 +461,12 @@ public struct HomeCoreCLI: Sendable {
       color-temperature KELVIN [BRIGHTNESS]
       light-effect EFFECT_ID | clear-light-effect
       thermostat-setpoint CELSIUS | thermostat-mode schedule|manual|off
-      heating-boost MINUTES TARGET_CELSIUS | stop-heating-boost
+      heating-boost MINUTES TARGET_CELSIUS | stop-heating-boost | heat-on-demand on|off
       hot-water-mode schedule|manual|off | hot-water-boost MINUTES | stop-hot-water-boost
       camera-light on|off
       siren on|off
 
-    Passwords, verification codes and refresh tokens are always entered at hidden prompts so they do not appear in process arguments. Thermostat, hot-water, siren and schedule-write commands require --yes. Schedule files use the JSON form emitted by `schedule ... --json`.
+    Passwords, verification codes and refresh tokens are always entered at hidden prompts so they do not appear in process arguments. Thermostat, Heat-on-Demand, hot-water, siren and schedule-write commands require --yes. Schedule files use the JSON form emitted by `schedule ... --json`.
 
     Set HOMECORE_CAPTURE_DIR to a directory outside the repository to record sanitized HTTP evidence in http-capture.jsonl for live-account debugging. The wrapper redacts credentials, tokens, emails, identifiers, serials, locations and binary media before writing, and the directory/file are user-only on macOS; review captures before sharing or converting them into fixtures.
     """
