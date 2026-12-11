@@ -180,6 +180,51 @@ struct AIAssistantServiceTests {
         }
     }
 
+
+    @Test func concurrentConfirmationDecisionsProduceSingleWinner() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        let service = AIAssistantService(
+            controller: controller,
+            persistence: persistence,
+            provider: ScriptedAIProvider { _, _ in AIProviderProposal(summary: "unused") }
+        )
+        let confirmation = AIPendingConfirmation(
+            createdAt: Date(),
+            expiresAt: Date().addingTimeInterval(300),
+            summary: "Race test",
+            commands: []
+        )
+        try await persistence.saveAIConfirmation(confirmation)
+
+        let successes = await withTaskGroup(of: Bool.self) { group in
+            for index in 0..<30 {
+                group.addTask {
+                    do {
+                        if index.isMultiple(of: 2) {
+                            _ = try await service.approve(id: confirmation.id)
+                        } else {
+                            try await service.reject(id: confirmation.id)
+                        }
+                        return true
+                    } catch {
+                        return false
+                    }
+                }
+            }
+            var count = 0
+            for await succeeded in group where succeeded {
+                count += 1
+            }
+            return count
+        }
+
+        #expect(successes == 1)
+        let final = try #require(try await persistence.aiConfirmation(id: confirmation.id))
+        #expect(final.status == .approved || final.status == .rejected)
+    }
+
     @Test func expiredConfirmationIsMarkedAndRejectedForApproval() async throws {
         final class MutableDate: @unchecked Sendable {
             var date = Date(timeIntervalSince1970: 1_000)

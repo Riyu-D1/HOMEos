@@ -351,6 +351,21 @@ public actor PersistenceController {
         }
     }
 
+
+    public func transitionAIConfirmationStatus(id: UUID, from expectedStatus: AIConfirmationStatus, to newStatus: AIConfirmationStatus) throws -> AIPendingConfirmation? {
+        try dbQueue.write { db in
+            try db.execute(
+                sql: "UPDATE ai_pending_confirmations SET status = ? WHERE id = ? AND status = ?",
+                arguments: [newStatus.rawValue, id.uuidString, expectedStatus.rawValue]
+            )
+            guard db.changesCount > 0 else { return nil }
+            guard let row = try Row.fetchOne(db, sql: "SELECT * FROM ai_pending_confirmations WHERE id = ?", arguments: [id.uuidString]) else {
+                throw HomeCoreError.persistence("AI confirmation disappeared during status update")
+            }
+            return decodeAIConfirmation(row: row)
+        }
+    }
+
     public func aiConfirmation(id: UUID) throws -> AIPendingConfirmation? {
         try dbQueue.read { db in
             guard let row = try Row.fetchOne(db, sql: "SELECT * FROM ai_pending_confirmations WHERE id = ?", arguments: [id.uuidString]) else {
