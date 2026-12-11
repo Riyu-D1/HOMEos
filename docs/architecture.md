@@ -653,13 +653,16 @@ Core event kinds:
 - device added/updated/removed;
 - device state changed;
 - adapter health changed;
+- integration added/updated/removed;
+- room added/updated/removed;
+- live-only loading state changed;
 - command accepted/completed/failed;
 - Ring motion/ding event;
 - camera snapshot/stream availability changed;
 - AI confirmation requested/approved/rejected/expired;
 - diagnostic error (redacted).
 
-Events must have monotonically sortable timestamps and stable IDs. Duplicate cloud notifications are either coalesced or marked as updates using the HA/ring-doorbell event-key behaviour.
+Events must have monotonically sortable timestamps and stable IDs. Facade lifecycle/device/command/health events are persisted as activity history; ephemeral loading transitions are live-only. Duplicate cloud notifications are either coalesced or marked as updates using the HA/ring-doorbell event-key behaviour.
 
 ---
 
@@ -775,6 +778,13 @@ classDiagram
       +integration(id:)
       +adapter(id:)
       +configureIntegration(...)
+      +signOutIntegration(id:)
+      +removeIntegration(id:signOutFirst:)
+      +createRoom(name:sortOrder:)
+      +renameRoom(id:to:)
+      +deleteRoom(id:)
+      +assignDevice(_:to:)
+      +loadingState()
       +applicationDidEnterForeground()
       +applicationDidEnterBackground()
     }
