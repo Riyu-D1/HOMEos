@@ -1,0 +1,8 @@
+76a9bff6637a54224670521c794783c7bccb0779:Sources/HomeCore/Tapo/KlapEncryptionSession.swift:generic-api-key:22
+9659f16b2743c6e6fb53d911b2f8523f0516b2ea:Tests/HomeCoreTests/HiveSRPTests.swift:generic-api-key:19
+9659f16b2743c6e6fb53d911b2f8523f0516b2ea:Tests/HomeCoreTests/HiveSRPTests.swift:generic-api-key:25
+9659f16b2743c6e6fb53d911b2f8523f0516b2ea:Tests/HomeCoreTests/HiveSRPTests.swift:generic-api-key:42
+9659f16b2743c6e6fb53d911b2f8523f0516b2ea:Tests/HomeCoreTests/HiveSRPTests.swift:generic-api-key:48
+9659f16b2743c6e6fb53d911b2f8523f0516b2ea:Tests/HomeCoreTests/HiveAuthServiceTests.swift:generic-api-key:17
+76a9bff6637a54224670521c794783c7bccb0779:Tests/HomeCoreTests/TapoCryptoTests.swift:generic-api-key:15
+76a9bff6637a54224670521c794783c7bccb0779:Tests/HomeCoreTests/TapoCryptoTests.swift:generic-api-key:29
