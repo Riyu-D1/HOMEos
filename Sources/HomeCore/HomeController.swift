@@ -118,6 +118,15 @@ public actor HomeController {
     private func handleAdapterEvent(_ event: AdapterEvent, integrationID: IntegrationID) async {
         switch event {
         case .devicesChanged(let devices):
+            let receivedIDs = Set(devices.map { $0.id })
+            for missingID in Array(deviceCache.keys) where deviceCache[missingID]?.integrationID == integrationID && !receivedIDs.contains(missingID) {
+                guard var missing = deviceCache[missingID], !missing.state.isStale || missing.state.isReachable else { continue }
+                missing.state.isReachable = false
+                missing.state.isStale = true
+                deviceCache[missingID] = missing
+                try? await persistence.saveDevice(missing)
+                await eventBus.publish(HomeEvent(kind: .deviceStateChanged, integrationID: integrationID, deviceID: missingID, summary: "Device missing from refresh: \(missing.name)"))
+            }
             for eventDevice in devices {
                 var device = eventDevice
                 if let existingRoomID = deviceCache[device.id]?.roomID {
