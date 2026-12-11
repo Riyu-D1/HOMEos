@@ -101,7 +101,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         } catch {
             started = false
             let state: AdapterHealthState = isAuthenticationFailure(error) ? .needsAuthentication : .offline
-            publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? Date().addingTimeInterval(30) : nil))
+            publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? Date().addingTimeInterval(retryDelay(for: [error])) : nil))
             throw error
         }
     }

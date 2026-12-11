@@ -137,6 +137,27 @@ struct RingAdapterTests {
     }
 
 
+    @Test func startupRateLimitPreservesRetryAfterInOfflineHealth() async throws {
+        let cloud = RingFixtureCloud()
+        await cloud.setRateLimitAllRequests(true)
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+
+        do {
+            try await adapter.start()
+            Issue.record("Ring start unexpectedly succeeded while rate limited")
+        } catch {}
+        let health = await adapter.healthSnapshot
+        #expect(health.state == .offline)
+        let remainingRetryDelay = try #require(health.retryAt?.timeIntervalSinceNow)
+        #expect(remainingRetryDelay > 60)
+        #expect(remainingRetryDelay <= 120)
+    }
+
     @Test func pollingPublishesOfflineRetryAndRecoveredNativeHealth() async throws {
         let cloud = RingFixtureCloud()
         let http = ScriptedHTTPClient { request in
@@ -730,6 +751,7 @@ actor RingFixtureCloud {
     private var unauthorizedSessionOnce: Bool
     private var lateMotion = false
     private var failAllRequests = false
+    private var rateLimitAllRequests = false
     private var failEventHistory = false
     private var rateLimitEventHistory = false
     private var failDoorbellHistory = false
@@ -756,6 +778,10 @@ actor RingFixtureCloud {
         failAllRequests = value
     }
 
+    func setRateLimitAllRequests(_ value: Bool) {
+        rateLimitAllRequests = value
+    }
+
     func setFailEventHistory(_ value: Bool) {
         failEventHistory = value
     }
@@ -777,6 +803,9 @@ actor RingFixtureCloud {
     }
 
     func handle(_ request: HTTPRequest) throws -> HTTPResponse {
+        if rateLimitAllRequests {
+            return HTTPResponse(statusCode: 429, headers: ["Retry-After": "120"], body: Data())
+        }
         if failAllRequests {
             return HTTPResponse(statusCode: 500, headers: [:], body: Data())
         }

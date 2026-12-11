@@ -20,6 +20,7 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
     private var refreshError: Error?
     private var startError: Error?
     private var startErrorHealthState: AdapterHealthState = .offline
+    private var startErrorRetryAt: Date?
     private(set) var executedCommands: [DeviceCommand] = []
     var isStarted: Bool { started }
     var healthSnapshot: AdapterHealth { health.health() }
@@ -47,7 +48,7 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
         guard !started else { return }
         startCount += 1
         if let startError {
-            health.publish(AdapterHealth(state: startErrorHealthState, retryAt: startErrorHealthState == .offline ? Date().addingTimeInterval(30) : nil))
+            health.publish(AdapterHealth(state: startErrorHealthState, retryAt: startErrorHealthState == .offline ? startErrorRetryAt : nil))
             throw startError
         }
         started = true
@@ -79,9 +80,10 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
         refreshError = error
     }
 
-    func setStartError(_ error: Error?, healthState: AdapterHealthState = .offline) {
+    func setStartError(_ error: Error?, healthState: AdapterHealthState = .offline, retryAt: Date? = nil) {
         startError = error
         startErrorHealthState = healthState
+        startErrorRetryAt = retryAt
     }
 
     func discoverDevices() async throws -> [Device] {
@@ -432,6 +434,41 @@ struct HomeControllerTests {
         }
         #expect(await adapter.startCount >= 2)
         #expect(await adapter.isStarted)
+        await controller.applicationDidEnterBackground()
+    }
+
+    @Test func foregroundStartRetryHonoursAdapterRetryAt() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(
+            persistence: persistence,
+            credentialStore: InMemoryCredentialStore(),
+            adapterStartRetryInterval: 0.01
+        )
+        try await controller.start()
+        let device = Device(
+            id: DeviceID(integrationID: "mock", nativeID: "plug"),
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let adapter = MockAdapter(device: device)
+        await adapter.setStartError(
+            HomeCoreError.deviceUnavailable("rate limited"),
+            retryAt: Date().addingTimeInterval(0.2)
+        )
+        await controller.registerAdapter(adapter)
+
+        await controller.applicationDidEnterForeground()
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(await adapter.startCount == 1)
+
+        await adapter.setStartError(nil)
+        for _ in 0..<30 {
+            if await adapter.startCount >= 2 { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(await adapter.startCount >= 2)
         await controller.applicationDidEnterBackground()
     }
 
