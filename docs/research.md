@@ -503,7 +503,7 @@ Important limits verified by design rather than live devices:
 - event freshness is therefore normally up to the one-minute poll interval plus Ring cloud/history latency;
 - exact subscription, Ring Edge/end-to-end-encryption and per-model light/siren behaviour still need real-account validation if the user later chooses to provide a test account interactively.
 
-Live negative-login evidence on 2026-12-11 is inconclusive rather than a wire-shape proof: a deliberately invalid `example.com` login through HOMEos received HTTP 406 `text/plain` from Cloudflare at `oauth.ring.com`. A direct curl probe from the same VM using `ring-client-api`'s JSON/no-Basic shape also received 406, so the current evidence does not isolate account rejection, cloud-edge/TLS blocking, or wire-shape drift. This must be retested from the user's network and then with a valid interactively supplied account before changing the pinned wire format.
+Live negative-login evidence on 2026-12-11 is inconclusive rather than a wire-shape proof: a deliberately invalid `example.com` login through HOMEos received HTTP 406 `text/plain` from Cloudflare at `oauth.ring.com`. Direct curl probes and the pinned `ring-doorbell==0.11.0` Python client from the same VM also received 406, so the current evidence points away from a HOMEos-only wire-shape defect but still does not isolate account rejection from cloud-edge/TLS blocking. This must be retested from the user's network and then with a valid interactively supplied account before changing the pinned wire format.
 
 
 ---
