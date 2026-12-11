@@ -369,6 +369,33 @@ struct RingAdapterTests {
         #expect(deviceRequests[1].headers["authorization"] == "Bearer fixture-access-refreshed-1")
     }
 
+
+    @Test func signOutDuringTokenRefreshDoesNotRestoreCredentials() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            if request.url.host == "oauth.ring.com",
+               let body = request.body,
+               formFields(body)["grant_type"] == "refresh_token" {
+                try await Task.sleep(nanoseconds: 150_000_000)
+            }
+            return try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        let key = CredentialKey(rawValue: "homeos.ring.ring.test.session")
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "expired-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(-10))), for: key)
+        let adapter = makeAdapter(http: http, store: store)
+
+        let refreshTask = Task {
+            try? await adapter.refreshAll()
+        }
+        try await Task.sleep(nanoseconds: 30_000_000)
+        try await adapter.signOut()
+        await refreshTask.value
+
+        let restored = try await store.value(for: key, as: RingStoredSession.self)
+        #expect(restored == nil)
+    }
+
     private func makeAdapter(http: ScriptedHTTPClient, store: InMemoryCredentialStore) -> RingAdapter {
         RingAdapter(
             instance: IntegrationInstance(id: "ring.test", kind: .ring, displayName: "Ring"),
