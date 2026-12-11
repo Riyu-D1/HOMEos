@@ -167,6 +167,34 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         }
 
         if let firstAuthenticationError {
+            guard !contexts.isEmpty else { throw firstAuthenticationError }
+            var recoveredDevices: [Device] = []
+            var recoveryFailures: [String] = []
+            var firstRecoveryError: Error?
+            for existing in contexts.values.sorted(by: { $0.endpoint.host < $1.endpoint.host }) {
+                do {
+                    var recovered = try await initializeContext(endpoint: existing.endpoint, credentials: credentials)
+                    recovered.device.roomID = existing.device.roomID
+                    contexts[recovered.device.id] = recovered
+                    recoveredDevices.append(recovered.device)
+                } catch {
+                    if firstRecoveryError == nil { firstRecoveryError = error }
+                    recoveryFailures.append("\(existing.endpoint.host): \(redactedErrorMessage(error))")
+                }
+            }
+            if !recoveredDevices.isEmpty {
+                let sortedDevices = recoveredDevices.sorted { $0.id.rawValue < $1.id.rawValue }
+                eventBroadcaster.publish(.devicesChanged(sortedDevices))
+                if recoveryFailures.isEmpty {
+                    publishHealth(AdapterHealth(state: .ready))
+                } else {
+                    publishHealth(AdapterHealth(state: .degraded, message: recoveryFailures.first))
+                }
+                return sortedDevices
+            }
+            if let firstRecoveryError {
+                throw firstRecoveryError
+            }
             throw firstAuthenticationError
         }
         if let firstOperationalError {
