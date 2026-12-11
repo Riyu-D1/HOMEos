@@ -28,6 +28,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     private var contexts: [DeviceID: TapoDeviceContext] = [:]
     private var pollingTask: Task<Void, Never>?
     private var credentials: TapoCredentials?
+    private var credentialEpoch = 0
     private var started = false
     private var lastDiscoveryAt: Date?
 
@@ -235,12 +236,17 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         guard case .usernamePassword(let username, let password) = input else {
             return .needsPassword(prompt: "Enter the TP-Link/Tapo account username and password")
         }
+        credentialEpoch += 1
+        let epoch = credentialEpoch
         let credentials = TapoCredentials(username: username, password: password)
         let previousCredentials = self.credentials
         self.credentials = credentials
         publishHealth(AdapterHealth(state: .authenticating, message: "Validating Tapo credentials locally"))
         do {
             _ = try await discoverDevices()
+            guard credentialEpoch == epoch else {
+                return .failed(message: "Tapo authentication was cancelled")
+            }
             try await storeCredentials(credentials)
             publishHealth(AdapterHealth(state: .ready))
             if started {
@@ -249,8 +255,10 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             return .authenticated
         } catch {
             let message = redactedErrorMessage(error)
-            self.credentials = previousCredentials
-            publishHealth(AdapterHealth(state: .degraded, message: message))
+            if credentialEpoch == epoch {
+                self.credentials = previousCredentials
+                publishHealth(AdapterHealth(state: .degraded, message: message))
+            }
             return .failed(message: message)
         }
     }
@@ -260,10 +268,12 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     public func cancelAuthentication() async {
+        credentialEpoch += 1
         publishHealth(AdapterHealth(state: .needsAuthentication, message: "Tapo authentication was cancelled"))
     }
 
     public func signOut() async throws {
+        credentialEpoch += 1
         pollingTask?.cancel()
         pollingTask = nil
         started = false
