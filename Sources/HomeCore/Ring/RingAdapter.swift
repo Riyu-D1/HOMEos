@@ -25,8 +25,8 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     private var sessionCreated = false
     private var sessionCreatedAt: Date?
     private var started = false
-    private var seenEventIDs: Set<String> = []
-    private var seenEventOrder: [String] = []
+    private var seenEventIDs: [DeviceID: Set<String>] = [:]
+    private var seenEventOrder: [DeviceID: [String]] = [:]
     private var establishedEventDeviceIDs: Set<DeviceID> = []
 
     public init(
@@ -339,15 +339,19 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     }
 
     private func publishNewEvents(_ events: [RingEventRecord], for device: Device) {
-        let newEvents = events.filter { !seenEventIDs.contains($0.id) }.sorted { ($0.occurredAt ?? .distantPast) < ($1.occurredAt ?? .distantPast) }
-        for event in events where seenEventIDs.insert(event.id).inserted {
-            seenEventOrder.append(event.id)
+        var deviceSeenEventIDs = seenEventIDs[device.id] ?? []
+        var deviceSeenEventOrder = seenEventOrder[device.id] ?? []
+        let newEvents = events.filter { !deviceSeenEventIDs.contains($0.id) }.sorted { ($0.occurredAt ?? .distantPast) < ($1.occurredAt ?? .distantPast) }
+        for event in events where deviceSeenEventIDs.insert(event.id).inserted {
+            deviceSeenEventOrder.append(event.id)
         }
-        if seenEventOrder.count > 1_000 {
-            let removed = seenEventOrder.prefix(seenEventOrder.count - 1_000)
-            seenEventIDs.subtract(removed)
-            seenEventOrder.removeFirst(removed.count)
+        if deviceSeenEventOrder.count > 1_000 {
+            let removed = Array(deviceSeenEventOrder.prefix(deviceSeenEventOrder.count - 1_000))
+            deviceSeenEventIDs.subtract(removed)
+            deviceSeenEventOrder.removeFirst(removed.count)
         }
+        seenEventIDs[device.id] = deviceSeenEventIDs
+        seenEventOrder[device.id] = deviceSeenEventOrder
         guard establishedEventDeviceIDs.contains(device.id) else {
             establishedEventDeviceIDs.insert(device.id)
             return
