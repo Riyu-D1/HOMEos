@@ -27,8 +27,7 @@ enum SensitiveTextSanitizer {
 
             let contentEnd: String.Index
             let replacement: String
-            if isQuote(value[contentStart]) {
-                let quote = value[contentStart]
+            if let quote = quoteScalarValue(value[contentStart]) {
                 var index = value.index(after: contentStart)
                 while index < value.endIndex {
                     if value[index] == "\\" {
@@ -38,7 +37,7 @@ enum SensitiveTextSanitizer {
                         }
                         continue
                     }
-                    if value[index] == quote {
+                    if scalarValue(value[index]) == quote {
                         index = value.index(after: index)
                         break
                     }
@@ -46,11 +45,14 @@ enum SensitiveTextSanitizer {
                 }
                 contentEnd = index
                 replacement = "\"<redacted>\""
+            } else if closingDelimiterScalar(forOpening: value[contentStart]) != nil {
+                contentEnd = structuredValueEnd(in: value, from: contentStart)
+                replacement = "<redacted>"
             } else {
                 var index = contentStart
                 while index < value.endIndex {
                     let character = value[index]
-                    if character == "\n" || character == "," || character == "&" || character == "}" || character == "]" {
+                    if character == "\n" {
                         break
                     }
                     if character.isWhitespace {
@@ -101,8 +103,69 @@ enum SensitiveTextSanitizer {
         return index
     }
 
+    private static func structuredValueEnd(in value: String, from start: String.Index) -> String.Index {
+        guard let firstClosing = closingDelimiterScalar(forOpening: value[start]) else { return start }
+        var closingStack: [UInt32] = [firstClosing]
+        var activeQuote: UInt32?
+        var index = value.index(after: start)
+        while index < value.endIndex {
+            let character = value[index]
+            if let quote = activeQuote {
+                if character == "\\" {
+                    index = value.index(after: index)
+                    if index < value.endIndex {
+                        index = value.index(after: index)
+                    }
+                    continue
+                }
+                if scalarValue(character) == quote {
+                    activeQuote = nil
+                }
+                index = value.index(after: index)
+                continue
+            }
+            if let quote = quoteScalarValue(character) {
+                activeQuote = quote
+                index = value.index(after: index)
+                continue
+            }
+            if let closing = closingDelimiterScalar(forOpening: character) {
+                closingStack.append(closing)
+                index = value.index(after: index)
+                continue
+            }
+            if scalarValue(character) == closingStack.last {
+                closingStack.removeLast()
+                index = value.index(after: index)
+                if closingStack.isEmpty {
+                    return index
+                }
+                continue
+            }
+            index = value.index(after: index)
+        }
+        return value.endIndex
+    }
+
+    private static func closingDelimiterScalar(forOpening character: Character) -> UInt32? {
+        switch scalarValue(character) {
+        case 123: return 125
+        case 91: return 93
+        default: return nil
+        }
+    }
+
+    private static func scalarValue(_ character: Character) -> UInt32? {
+        character.unicodeScalars.first?.value
+    }
+
+    private static func quoteScalarValue(_ character: Character) -> UInt32? {
+        guard let scalar = scalarValue(character), scalar == 34 || scalar == 39 else { return nil }
+        return scalar
+    }
+
     private static func isQuote(_ character: Character) -> Bool {
-        character == "\"" || character == "'"
+        quoteScalarValue(character) != nil
     }
 
     private static func replace(_ pattern: String, in value: String, with replacement: String) -> String {

@@ -95,7 +95,7 @@ struct SanitizedRecordingHTTPClientTests {
     }
 
     @Test func sensitiveTextSanitizerRedactsKeyValueSecretsAndBearerTokens() {
-        let input = #"Ring request failed: {"access_token":"raw-access-token","device_password":"device's secret with spaces"} username=real.user@example.com hardware_id=hardware-secret SMS_MFA_CODE=123456 authorization: Bearer raw-auth-token, cookie: session=raw-session; other=raw-cookie, Bearer raw-bearer-token {"refresh_token":"raw-truncated-token"#
+        let input = #"Ring request failed: {"access_token":"raw-access-token","device_password":"device's secret with spaces"} username=real.user@example.com hardware_id=hardware-secret SMS_MFA_CODE=123456 authorization: Bearer raw-auth-token, cookie: session=raw-session; other=raw-cookie"# + "\nBearer raw-bearer-token " + #"{"refresh_token":"raw-truncated-token"#
         let sanitized = SensitiveTextSanitizer.sanitize(input)
 
         #expect(!sanitized.contains("raw-access-token"))
@@ -113,6 +113,22 @@ struct SanitizedRecordingHTTPClientTests {
         #expect(sanitized.contains(#""device_password":"<redacted>""#))
         #expect(sanitized.contains("hardware_id=<redacted>"))
         #expect(sanitized.contains("Bearer <redacted>"))
+    }
+
+    @Test func sensitiveTextSanitizerRedactsStructuredCookiesAndUnicodeQuotedSecrets() {
+        let cookie = SensitiveTextSanitizer.sanitize("cookie: session=abc&sig=raw-cookie-signature")
+        #expect(cookie.contains("cookie: <redacted>"))
+        #expect(!cookie.contains("raw-cookie-signature"))
+
+        let nested = SensitiveTextSanitizer.sanitize(#"error {"credential":{"password":"nested,secret"}} trailing"#)
+        #expect(nested.contains(#""credential":<redacted>"#))
+        #expect(!nested.contains("nested,secret"))
+        #expect(!nested.contains("secret"))
+
+        let combining = SensitiveTextSanitizer.sanitize("{\"password\":\"\u{301}combined,secret\"}")
+        #expect(combining.contains(#""password":"<redacted>""#))
+        #expect(!combining.contains("combined"))
+        #expect(!combining.contains("secret"))
     }
 
     @Test func recorderWritesSanitizedJSONLWithoutRawCredentials() async throws {
