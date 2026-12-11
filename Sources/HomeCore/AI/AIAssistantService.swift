@@ -86,16 +86,16 @@ public actor AIAssistantService {
 
     public func approve(id: UUID) async throws -> [CommandResult] {
         try await expireDueConfirmations()
-        guard var confirmation = try await persistence.aiConfirmation(id: id) else {
+        guard let confirmation = try await persistence.aiConfirmation(id: id) else {
             throw HomeCoreError.notConfigured("Unknown AI confirmation \(id.uuidString)")
         }
         guard confirmation.status == .pending else {
             throw HomeCoreError.commandRejected("AI confirmation is \(confirmation.status.rawValue)")
         }
         guard confirmation.expiresAt > dateProvider() else {
-            confirmation.status = .expired
-            try await persistence.saveAIConfirmation(confirmation)
-            await controller.publish(HomeEvent(kind: .aiConfirmationExpired, summary: "AI confirmation expired: \(confirmation.summary)", payload: confirmationPayload(confirmation)))
+            if let expiredConfirmation = try await persistence.transitionAIConfirmationStatus(id: id, from: .pending, to: .expired) {
+                await controller.publish(HomeEvent(kind: .aiConfirmationExpired, summary: "AI confirmation expired: \(expiredConfirmation.summary)", payload: confirmationPayload(expiredConfirmation)))
+            }
             throw HomeCoreError.commandRejected("AI confirmation has expired")
         }
 
