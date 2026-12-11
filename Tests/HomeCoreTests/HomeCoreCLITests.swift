@@ -223,10 +223,28 @@ struct HomeCoreCLITests {
 
     @Test func ringLoginAcceptsRefreshTokenWithoutUsernamePasswordPrompts() async {
         let adapter = FakeCLIAdapter(kind: .ring, devices: [])
-        let recorder = CLIRecorder()
-        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["login", "ring", "--refresh-token", "fixture-token"])
+        let recorder = CLIRecorder(inputs: ["fixture-token"])
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["login", "ring", "--refresh-token"])
         #expect(code == 0)
         #expect(await adapter.capturedRefreshToken == "fixture-token")
-        #expect(recorder.prompts.isEmpty)
+        #expect(recorder.prompts.count == 1)
+        #expect(recorder.prompts.first?.1 == true)
+        #expect(!recorder.output.contains("fixture-token"))
+    }
+
+    @Test func loginRejectsSecretsSuppliedAsProcessArguments() async {
+        let adapter = FakeCLIAdapter(kind: .ring, devices: [])
+        let recorder = CLIRecorder()
+        let cli = cli(adapter: adapter, recorder: recorder)
+
+        let passwordCode = await cli.run(arguments: ["login", "ring", "--password=fixture-password"])
+        #expect(passwordCode == 2)
+        #expect(await adapter.capturedPassword == nil)
+        #expect(recorder.output.contains("Do not pass passwords"))
+
+        let tokenCode = await cli.run(arguments: ["login", "ring", "--refresh-token=fixture-token"])
+        #expect(tokenCode == 2)
+        #expect(await adapter.capturedRefreshToken == nil)
+        #expect(recorder.output.contains("Do not pass refresh tokens"))
     }
 }

@@ -61,7 +61,7 @@ public struct ParsedArguments: Equatable, Sendable {
                 continue
             }
             let option = String(argument.dropFirst(2))
-            if option == "yes" || option == "json" || option == "help" {
+            if option == "yes" || option == "json" || option == "help" || option == "refresh-token" {
                 flags.insert(option)
                 index += 1
                 continue
@@ -156,9 +156,17 @@ public struct HomeCoreCLI: Sendable {
             throw CLIError.unsupportedIntegration(kind.rawValue)
         }
 
+        if parsed.options["refresh-token"] != nil {
+            throw CLIError.usage("Do not pass refresh tokens as process arguments; use --refresh-token without a value and enter it at the hidden prompt")
+        }
+        if parsed.options["password"] != nil {
+            throw CLIError.usage("Do not pass passwords as process arguments; omit --password and enter it at the hidden prompt")
+        }
+
         var continuation: AuthenticationContinuation
-        if let refreshToken = parsed.options["refresh-token"] {
+        if parsed.flags.contains("refresh-token") {
             guard kind == .ring else { throw CLIError.usage("--refresh-token is only supported for ring") }
+            let refreshToken = try requireInput("Refresh token: ", sensitive: true)
             continuation = try await authenticating.beginAuthentication(.refreshToken(refreshToken))
         } else {
             let username: String
@@ -167,12 +175,7 @@ public struct HomeCoreCLI: Sendable {
             } else {
                 username = try requireInput("Username: ", sensitive: false)
             }
-            let password: String
-            if let configuredPassword = parsed.options["password"] {
-                password = configuredPassword
-            } else {
-                password = try requireInput("Password: ", sensitive: true)
-            }
+            let password = try requireInput("Password: ", sensitive: true)
             continuation = try await authenticating.beginAuthentication(.usernamePassword(username: username, password: password))
         }
 
@@ -341,8 +344,8 @@ public struct HomeCoreCLI: Sendable {
 
     public static let usage = """
     Usage:
-      homecore-cli login <tapo|hive|ring> [--username USER] [--password PASS]
-      homecore-cli login ring --refresh-token TOKEN
+      homecore-cli login <tapo|hive|ring> [--username USER]
+      homecore-cli login ring --refresh-token
       homecore-cli list <tapo|hive|ring> [--json]
       homecore-cli control <tapo|hive|ring> <device-id-or-name> <command> [args] [--yes]
 
@@ -358,6 +361,6 @@ public struct HomeCoreCLI: Sendable {
       camera-light on|off
       siren on|off
 
-    Prefer interactive username/password entry; command-line secrets can be visible in process lists. Thermostat, hot-water and siren commands require --yes.
+    Passwords, verification codes and refresh tokens are always entered at hidden prompts so they do not appear in process arguments. Thermostat, hot-water and siren commands require --yes.
     """
 }
