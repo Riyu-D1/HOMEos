@@ -332,11 +332,12 @@ public actor PersistenceController {
         if let cutoff {
             try db.execute(sql: "DELETE FROM events WHERE occurredAt < ?", arguments: [cutoff.timeIntervalSince1970])
         }
+        guard count >= 0 else { return }
         try db.execute(sql: """
             DELETE FROM events WHERE id NOT IN (
                 SELECT id FROM events ORDER BY occurredAt DESC LIMIT ?
             )
-            """, arguments: [max(0, count)])
+            """, arguments: [count])
     }
 
     public func saveCommandResult(_ result: CommandResult) throws {
@@ -360,11 +361,12 @@ public actor PersistenceController {
         if let cutoff {
             try db.execute(sql: "DELETE FROM commands WHERE completedAt < ?", arguments: [cutoff.timeIntervalSince1970])
         }
+        guard count >= 0 else { return }
         try db.execute(sql: """
             DELETE FROM commands WHERE id NOT IN (
                 SELECT id FROM commands ORDER BY completedAt DESC LIMIT ?
             )
-            """, arguments: [max(0, count)])
+            """, arguments: [count])
     }
 
     func eventCount() throws -> Int {
