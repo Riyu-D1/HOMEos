@@ -538,6 +538,27 @@ struct HiveAdapterTests {
         await adapter.stop()
     }
 
+    @Test func temporaryCognitoOutageDoesNotSuspendHivePolling() async throws {
+        final class MutableDate: @unchecked Sendable {
+            var date = Date()
+        }
+        let mutableDate = MutableDate()
+        let server = try HiveFixtureCloud()
+        let (adapter, _, _) = try await makeAdapter(server: server, cognitoHandler: { _ in
+            HTTPResponse(statusCode: 500, headers: [:], body: Data("synthetic Cognito outage".utf8))
+        }, pollInterval: 120, dateProvider: { mutableDate.date })
+        try await adapter.start()
+        #expect(await adapter.isPollingActive)
+
+        mutableDate.date = mutableDate.date.addingTimeInterval(121)
+        await server.setUnauthorizedAllRequests(true)
+        let succeeded = await adapter.pollTick()
+        #expect(succeeded == false)
+        #expect(await adapter.healthSnapshot.state == .offline)
+        #expect(await adapter.isPollingActive)
+        await adapter.stop()
+    }
+
     @Test func failedWholeHomeRefreshMarksCachedDevicesStaleWithoutClaimingTheyAreOffline() async throws {
         let server = try HiveFixtureCloud()
         let (adapter, _, _) = try await makeAdapter(server: server, pollInterval: 0)
