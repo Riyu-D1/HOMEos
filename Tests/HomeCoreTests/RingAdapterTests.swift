@@ -204,6 +204,22 @@ struct RingAdapterTests {
         await adapter.stop()
     }
 
+    @Test func startupAuthenticationFailureDoesNotStartRingPolling() async throws {
+        let cloud = RingFixtureCloud()
+        await cloud.setUnauthorizedEventHistory(true)
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+
+        try await adapter.start()
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        #expect(await adapter.isPollingActive == false)
+        await adapter.stop()
+    }
+
     @Test func pollingReportsEventHistoryFailureSeparatelyFromDeviceRefreshFailure() async throws {
         let cloud = RingFixtureCloud()
         let http = ScriptedHTTPClient { request in
@@ -771,6 +787,7 @@ actor RingFixtureCloud {
     private var failAllRequests = false
     private var rateLimitAllRequests = false
     private var unauthorizedAllRequests = false
+    private var unauthorizedEventHistory = false
     private var failEventHistory = false
     private var rateLimitEventHistory = false
     private var failDoorbellHistory = false
@@ -805,6 +822,10 @@ actor RingFixtureCloud {
         unauthorizedAllRequests = value
     }
 
+    func setUnauthorizedEventHistory(_ value: Bool) {
+        unauthorizedEventHistory = value
+    }
+
     func setFailEventHistory(_ value: Bool) {
         failEventHistory = value
     }
@@ -837,6 +858,9 @@ actor RingFixtureCloud {
         }
         if request.url.path.hasSuffix("/history") {
             historyRequestCount += 1
+        }
+        if unauthorizedEventHistory, request.url.path.hasSuffix("/history") {
+            return HTTPResponse(statusCode: 401, headers: [:], body: Data())
         }
         if failEventHistory, request.url.path.hasSuffix("/history") {
             return HTTPResponse(statusCode: 500, headers: [:], body: Data())
