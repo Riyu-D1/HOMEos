@@ -24,6 +24,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     private var pollingTask: Task<Void, Never>?
     private var sessionCreated = false
     private var sessionCreatedAt: Date?
+    private var credentialEpoch = 0
     private var started = false
     private var seenEventIDs: [DeviceID: Set<String>] = [:]
     private var seenEventOrder: [DeviceID: [String]] = [:]
@@ -161,12 +162,14 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     public func beginAuthentication(_ input: AuthenticationInput) async throws -> AuthenticationContinuation {
         switch input {
         case .usernamePassword(let username, let password):
+            credentialEpoch += 1
             let hardwareID = storedSession?.hardwareID ?? UUID().uuidString.lowercased()
             pendingUsername = username
             pendingPassword = password
             pendingHardwareID = hardwareID
             return try await passwordLogin(username: username, password: password, hardwareID: hardwareID, oneTimeCode: nil)
         case .refreshToken(let token):
+            credentialEpoch += 1
             return try await refreshTokenLogin(token)
         default:
             return .needsPassword(prompt: "Enter the Ring account username and password")
@@ -188,6 +191,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     public func cancelAuthentication() async {
+        credentialEpoch += 1
         pendingUsername = nil
         pendingPassword = nil
         pendingHardwareID = nil
@@ -195,6 +199,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     public func signOut() async throws {
+        credentialEpoch += 1
         pollingTask?.cancel()
         pollingTask = nil
         started = false
@@ -239,13 +244,14 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     private func passwordLogin(username: String, password: String, hardwareID: String, oneTimeCode: String?) async throws -> AuthenticationContinuation {
+        let epoch = credentialEpoch
         publishHealth(AdapterHealth(state: .authenticating, message: "Authenticating with Ring"))
         do {
             let result = try await client.passwordLogin(username: username, password: password, hardwareID: hardwareID, oneTimeCode: oneTimeCode)
             switch result {
             case .authenticated(let tokens):
                 let session = RingStoredSession(hardwareID: hardwareID, tokens: tokens, username: username)
-                try await persist(session: session)
+                try await persist(session: session, expectedEpoch: epoch)
                 pendingUsername = nil
                 pendingPassword = nil
                 pendingHardwareID = nil
@@ -275,12 +281,13 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     private func refreshTokenLogin(_ token: String) async throws -> AuthenticationContinuation {
+        let epoch = credentialEpoch
         let parsed = parseRefreshToken(token)
         publishHealth(AdapterHealth(state: .authenticating, message: "Refreshing Ring token"))
         do {
             let tokens = try await client.refresh(refreshToken: parsed.refreshToken, hardwareID: parsed.hardwareID)
             let session = RingStoredSession(hardwareID: parsed.hardwareID, tokens: tokens, username: storedSession?.username)
-            try await persist(session: session)
+            try await persist(session: session, expectedEpoch: epoch)
             sessionCreated = false
             sessionCreatedAt = nil
             publishNativeDegradedHealth()
@@ -411,11 +418,16 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     private func refreshStoredSession(force: Bool = false, supersedingUnauthorizedAccessToken: String? = nil) async throws -> RingStoredSession {
+        let epoch = credentialEpoch
         guard let session = storedSession else { throw RingError.missingSession }
         if !force && !session.tokens.refreshDue(at: Date()) { return session }
 
         await refreshSemaphore.wait()
         do {
+            guard credentialEpoch == epoch else {
+                await refreshSemaphore.signal()
+                throw RingError.reauthenticationRequired
+            }
             var current = storedSession ?? session
             if let supersededAccessToken = supersedingUnauthorizedAccessToken,
                current.tokens.accessToken != supersededAccessToken,
@@ -430,7 +442,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             do {
                 let tokens = try await client.refresh(refreshToken: current.tokens.refreshToken, hardwareID: current.hardwareID)
                 current.tokens = tokens
-                try await persist(session: current)
+                try await persist(session: current, expectedEpoch: epoch)
                 sessionCreated = false
                 sessionCreatedAt = nil
             } catch RingError.reauthenticationRequired {
@@ -445,7 +457,8 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         }
     }
 
-    private func persist(session: RingStoredSession) async throws {
+    private func persist(session: RingStoredSession, expectedEpoch: Int) async throws {
+        guard credentialEpoch == expectedEpoch else { throw RingError.reauthenticationRequired }
         storedSession = session
         try await credentialStore.setValue(session, for: credentialKey())
     }
