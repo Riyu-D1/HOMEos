@@ -210,9 +210,8 @@ Important `HomeEventKind` values for the UI:
 | `.commandFailed` | Command failed or was rejected. |
 | `.ringMotion` | Ring motion appeared in cloud history; polling-delayed, not realtime. |
 | `.ringDing` | Ring doorbell ding appeared in cloud history; polling-delayed, not realtime. |
+| `.aiConfirmationRequested` / `.aiConfirmationApproved` / `.aiConfirmationRejected` / `.aiConfirmationExpired` | AI confirmation lifecycle changed. Payload includes `ai.confirmationID`, `ai.commandCount` and expiry time. |
 | `.diagnostic` | Redacted diagnostic/user-actionable backend note. |
-
-AI event cases exist in the enum for forward compatibility but are not produced by the implemented backend milestone.
 
 `.loadingStateChanged` is live-only UI feedback and is not durable activity history. The durable activity stream intentionally excludes ephemeral loading transitions.
 
@@ -309,7 +308,78 @@ Hive cannot atomically apply colour temperature and brightness in the pinned ups
 
 ---
 
-## 8. Adapter health semantics
+## 8. AI assistant command flow
+
+The implemented AI backend is a one-shot command planner plus deterministic validation/confirmation pipeline. It does not keep conversational memory and does not execute model output blindly.
+
+### Construction and credentials
+
+Provider API keys are secrets. Store them through `CredentialStore`/Keychain and construct a provider at runtime:
+
+```swift
+let keyData = try await credentialStore.secret(for: AICredentialKeys.openAIAPIKey)
+let apiKey = keyData.map { String(decoding: $0, as: UTF8.self) }
+let provider = OpenAICompatibleAIProvider(model: "gpt-4.1-mini", apiKey: apiKey)
+let ai = controller.makeAIAssistantService(provider: provider)
+```
+
+Implemented providers:
+
+- `OpenAICompatibleAIProvider(endpoint:model:apiKey:httpClient:)`, defaulting to `https://api.openai.com/v1/chat/completions` and using the JSON-object chat-completions shape;
+- `AnthropicAIProvider(endpoint:model:apiKey:maxTokens:httpClient:)`, defaulting to `https://api.anthropic.com/v1/messages` with `anthropic-version: 2023-06-01`.
+
+Useful non-secret setting keys are `AISettingsKeys.provider`, `.openAIModel`, `.openAIEndpoint` and `.anthropicModel`; store them with `PersistenceController.setSetting`. API keys use `AICredentialKeys.openAIAPIKey` or `.anthropicAPIKey`, never SQLite/settings.
+
+### Proposals
+
+```swift
+let outcome = try await ai.propose(prompt: "turn off the office plug")
+switch outcome {
+case .executed(let summary, let results):
+    showCompleted(summary, results)
+case .confirmationRequired(let confirmation):
+    showConfirmation(confirmation)
+}
+```
+
+The backend sends the provider a redacted snapshot containing home/room/device names, opaque per-request device references, integration kinds, capability constraints, state values, connectivity/staleness and adapter-health states. It does not send canonical device IDs, native IDs/serials, integration metadata, credential-store keys, tokens, usernames, passwords or local network addresses. Provider output must reference only those opaque references; unknown references are rejected.
+
+The deterministic pipeline then:
+
+1. parses the concise command JSON into canonical `DeviceCommand` values;
+2. rejects malformed/unsupported command types and unknown device references;
+3. validates every command against the current device capability constraints before any execution;
+4. executes a single normal-sensitivity command immediately;
+5. requires confirmation for any sensitive command or any proposal affecting more than one device command;
+6. rejects proposals over the service maximum of 10 commands.
+
+If the model returns no commands, the outcome is `.executed(summary, results: [])`; treat that as an informational/no-op answer.
+
+### Confirmations
+
+`AIPendingConfirmation` is durable and contains:
+
+- `id`, `createdAt`, `expiresAt` and `status`;
+- user-facing `summary`;
+- exact canonical `commands` (`AIAction` values with device ID/name, room name and `DeviceCommand`).
+
+Default expiry is five minutes after creation. Render the exact command list, not just the model summary. Approval executes the stored canonical commands, revalidated against the devices current at approval time:
+
+```swift
+let pending = try await ai.pendingConfirmations()
+let results = try await ai.approve(id: confirmation.id)
+try await ai.reject(id: confirmation.id)
+```
+
+Approval executes commands sequentially. If validation or execution fails part-way through, the error is thrown after any earlier commands have already run; command events/results are the audit trail. An approved confirmation remains approved even if execution later fails. Rejected/expired confirmations cannot be approved. Expiry is applied lazily when pending/confirmation/approval APIs are called.
+
+Confirmation lifecycle events are `.aiConfirmationRequested`, `.aiConfirmationApproved`, `.aiConfirmationRejected` and `.aiConfirmationExpired`. Payload keys are `ai.confirmationID`, `ai.commandCount` and `ai.expiresAt` as a Unix timestamp.
+
+AI loading is UI-local because `propose`/`approve` are direct async calls; these operations are not included in `LoadingState.executingDeviceIDs` until their stored commands reach `HomeController.execute`.
+
+---
+
+## 9. Adapter health semantics
 
 Read health snapshots with `adapterHealth()` and update from `.adapterHealthChanged` events.
 
@@ -329,7 +399,7 @@ Health may include a redacted message, retry time and affected capabilities. Do 
 
 ---
 
-## 9. Ecosystem-specific behavior the UI must expose honestly
+## 10. Ecosystem-specific behavior the UI must expose honestly
 
 ### Tapo
 
@@ -371,7 +441,7 @@ These are adapter-specific helpers, not generic capabilities. They throw when th
 
 ---
 
-## 10. Errors and user-facing presentation
+## 11. Errors and user-facing presentation
 
 Public errors are typed but still need UI copy. Important categories:
 
@@ -381,18 +451,21 @@ Public errors are typed but still need UI copy. Important categories:
 - `HomeCoreError.unsupported` — unsupported integration/feature;
 - `CommandValidationError.unsupportedCapability` — device does not expose the capability;
 - `CommandValidationError.invalidValue` — value outside capability/ecosystem constraints;
+- `AICommandParseError` — malformed/unsupported provider command JSON;
+- `AIProviderError` — provider HTTP/schema failure;
+- `HomeCoreError.commandRejected` — expired/rejected confirmation, excessive/unknown AI command proposal or empty prompt;
 - ecosystem-specific errors such as `RingError` may escape adapter-specific helper calls.
 
 Messages are intended to be redacted, but UI should present concise copy rather than dumping underlying errors into banners. Preserve detailed text only in local diagnostics if needed.
 
 ---
 
-## 11. Explicitly not available in this backend milestone
+## 12. Explicitly not available in this backend milestone
 
 Do not design UI that depends on these yet:
 
 - SwiftUI/frontend code itself;
-- AI assistant service or AI confirmation pipeline;
+- conversational/multi-step AI memory, tool-calling loops and on-device inference;
 - multi-home management;
 - Ring realtime push, WebRTC live view or guaranteed missed-event collection while suspended;
 - heating/hot-water schedule editing;
@@ -403,12 +476,12 @@ These are product gaps, not hidden functionality.
 
 ---
 
-## 12. UI implementation rules
+## 13. UI implementation rules
 
 1. Use `HomeController` for snapshots, rooms, commands, refresh and lifecycle.
 2. Use adapter objects directly only for interactive authentication and the documented Ring media/history helpers.
 3. Render controls from capabilities, never product-name guesses.
-4. Require explicit confirmation for sensitive commands.
+4. Require explicit confirmation for sensitive direct commands and every AI confirmation; render exact stored AI commands before approval.
 5. Show polling delay/staleness and degraded health honestly.
 6. Never write secrets to UserDefaults, files, SQLite, logs, analytics or the repository.
 7. Keep the UI value-type oriented and small enough for the iPad mini 4/A8/2 GB RAM target; avoid unbounded event/model copies in memory.

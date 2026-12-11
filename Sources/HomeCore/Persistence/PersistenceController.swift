@@ -327,6 +327,69 @@ public actor PersistenceController {
         }
     }
 
+
+    public func saveAIConfirmation(_ confirmation: AIPendingConfirmation) throws {
+        let commandsJSON = String(data: try encoder.encode(confirmation.commands), encoding: .utf8) ?? "[]"
+        try dbQueue.write { db in
+            try db.execute(sql: """
+                INSERT INTO ai_pending_confirmations (id, createdAt, expiresAt, summary, commandsJSON, status)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    createdAt = excluded.createdAt,
+                    expiresAt = excluded.expiresAt,
+                    summary = excluded.summary,
+                    commandsJSON = excluded.commandsJSON,
+                    status = excluded.status
+                """, arguments: [
+                    confirmation.id.uuidString,
+                    confirmation.createdAt.timeIntervalSince1970,
+                    confirmation.expiresAt.timeIntervalSince1970,
+                    confirmation.summary,
+                    commandsJSON,
+                    confirmation.status.rawValue
+                ])
+        }
+    }
+
+    public func aiConfirmation(id: UUID) throws -> AIPendingConfirmation? {
+        try dbQueue.read { db in
+            guard let row = try Row.fetchOne(db, sql: "SELECT * FROM ai_pending_confirmations WHERE id = ?", arguments: [id.uuidString]) else {
+                return nil
+            }
+            return decodeAIConfirmation(row: row)
+        }
+    }
+
+    public func aiConfirmations(status: AIConfirmationStatus? = nil) throws -> [AIPendingConfirmation] {
+        try dbQueue.read { db in
+            let rows: [Row]
+            if let status {
+                rows = try Row.fetchAll(db, sql: "SELECT * FROM ai_pending_confirmations WHERE status = ? ORDER BY createdAt DESC", arguments: [status.rawValue])
+            } else {
+                rows = try Row.fetchAll(db, sql: "SELECT * FROM ai_pending_confirmations ORDER BY createdAt DESC")
+            }
+            return rows.compactMap(decodeAIConfirmation(row:))
+        }
+    }
+
+    private func decodeAIConfirmation(row: Row) -> AIPendingConfirmation? {
+        guard let idString = row["id"] as String?,
+              let id = UUID(uuidString: idString),
+              let commandsData = (row["commandsJSON"] as String).data(using: .utf8),
+              let commands = try? decoder.decode([AIAction].self, from: commandsData),
+              let status = AIConfirmationStatus(rawValue: row["status"]) else {
+            return nil
+        }
+        return AIPendingConfirmation(
+            id: id,
+            createdAt: Date(timeIntervalSince1970: row["createdAt"]),
+            expiresAt: Date(timeIntervalSince1970: row["expiresAt"]),
+            summary: row["summary"],
+            commands: commands,
+            status: status
+        )
+    }
+
     public func setting(forKey key: String) throws -> String? {
         try dbQueue.read { db in
             try String.fetchOne(db, sql: "SELECT value FROM settings WHERE key = ?", arguments: [key])
