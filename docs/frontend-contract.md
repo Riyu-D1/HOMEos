@@ -37,6 +37,15 @@ Foreground marks cached device state stale, restarts adapters and refreshes them
 
 `stop()` is for tests/shutdown; ordinary UI lifecycle should use the foreground/background methods.
 
+### Manual refresh
+
+```swift
+await controller.refreshAll()
+try await controller.refreshIntegration(id: integrationID)
+```
+
+`refreshAll()` refreshes registered adapters sequentially, catches each adapter failure, emits that failure as a redacted `.diagnostic` event and therefore does not throw. `refreshIntegration(id:)` refreshes one registered adapter and rethrows `HomeCoreError.notConfigured` or the adapter failure. Both participate in `LoadingState.refreshingIntegrationIDs`; overlapping refreshes of the same integration keep that ID loading until the last refresh finishes. Neither call proves realtime delivery or individual device reachability.
+
 ---
 
 ## 2. Integration configuration and restoration

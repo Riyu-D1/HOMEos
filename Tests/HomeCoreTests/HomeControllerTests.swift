@@ -10,16 +10,31 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
     private var device: Device
     private var includeDevice = true
     private let refreshDelayNanos: UInt64
+    private let subsequentRefreshDelayNanos: UInt64
+    private let executionDelayNanos: UInt64
+    private let subsequentExecutionDelayNanos: UInt64
+    private var refreshCount = 0
+    private var executionCount = 0
     private var rejectedCommands: Set<DeviceCommand> = []
     private(set) var executedCommands: [DeviceCommand] = []
     private(set) var startCount = 0
     private(set) var stopCount = 0
     private(set) var signOutCount = 0
 
-    init(device: Device, integrationID: IntegrationID = "mock", refreshDelayNanos: UInt64 = 0) {
+    init(
+        device: Device,
+        integrationID: IntegrationID = "mock",
+        refreshDelayNanos: UInt64 = 0,
+        subsequentRefreshDelayNanos: UInt64? = nil,
+        executionDelayNanos: UInt64 = 0,
+        subsequentExecutionDelayNanos: UInt64? = nil
+    ) {
         self.device = device
         self.integrationID = integrationID
         self.refreshDelayNanos = refreshDelayNanos
+        self.subsequentRefreshDelayNanos = subsequentRefreshDelayNanos ?? refreshDelayNanos
+        self.executionDelayNanos = executionDelayNanos
+        self.subsequentExecutionDelayNanos = subsequentExecutionDelayNanos ?? executionDelayNanos
     }
 
     func start() async throws {
@@ -52,8 +67,10 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
     }
 
     func refreshAll() async throws {
-        if refreshDelayNanos > 0 {
-            try? await Task.sleep(nanoseconds: refreshDelayNanos)
+        let delay = refreshCount == 0 ? refreshDelayNanos : subsequentRefreshDelayNanos
+        refreshCount += 1
+        if delay > 0 {
+            try? await Task.sleep(nanoseconds: delay)
         }
         events.publish(.devicesChanged(includeDevice ? [device] : []))
     }
@@ -61,6 +78,11 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
     func refresh(deviceID: DeviceID) async throws {}
 
     func execute(_ command: DeviceCommand, on deviceID: DeviceID) async throws -> CommandResult {
+        let delay = executionCount == 0 ? executionDelayNanos : subsequentExecutionDelayNanos
+        executionCount += 1
+        if delay > 0 {
+            try? await Task.sleep(nanoseconds: delay)
+        }
         executedCommands.append(command)
         if rejectedCommands.contains(command) {
             return CommandResult(deviceID: deviceID, command: command, status: .rejected, message: "Command rejected by mock")
@@ -397,6 +419,76 @@ struct HomeControllerTests {
         #expect(await controller.loadingState().isBusy == false)
     }
 
+
+    @Test func overlappingRefreshesKeepIntegrationLoadingUntilLastFinishes() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        let device = Device(
+            id: DeviceID(integrationID: "mock", nativeID: "plug"),
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let adapter = MockAdapter(device: device, refreshDelayNanos: 250_000_000, subsequentRefreshDelayNanos: 20_000_000)
+        await controller.registerAdapter(adapter)
+
+        let firstRefresh = Task { try await controller.refreshIntegration(id: "mock") }
+        var observedLoading = false
+        for _ in 0..<20 {
+            if await controller.loadingState().refreshingIntegrationIDs.contains("mock") {
+                observedLoading = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(observedLoading)
+
+        let secondRefresh = Task { try await controller.refreshIntegration(id: "mock") }
+        try await secondRefresh.value
+        #expect(await controller.loadingState().refreshingIntegrationIDs.contains("mock"))
+        try await firstRefresh.value
+        #expect(await controller.loadingState().refreshingIntegrationIDs.isEmpty)
+    }
+
+    @Test func overlappingCommandsKeepDeviceExecutingUntilLastFinishes() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        let deviceID = DeviceID(integrationID: "mock", nativeID: "plug")
+        let device = Device(
+            id: deviceID,
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let adapter = MockAdapter(device: device, executionDelayNanos: 250_000_000, subsequentExecutionDelayNanos: 20_000_000)
+        await controller.registerAdapter(adapter)
+        try await adapter.refreshAll()
+        for _ in 0..<20 {
+            if await controller.device(id: deviceID) != nil { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+
+        let firstCommand = Task { try await controller.execute(.setPower(true), on: deviceID) }
+        var observedExecuting = false
+        for _ in 0..<20 {
+            if await controller.loadingState().executingDeviceIDs.contains(deviceID) {
+                observedExecuting = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(observedExecuting)
+
+        let secondCommand = Task { try await controller.execute(.setPower(false), on: deviceID) }
+        _ = try await secondCommand.value
+        #expect(await controller.loadingState().executingDeviceIDs.contains(deviceID))
+        _ = try await firstCommand.value
+        #expect(await controller.loadingState().executingDeviceIDs.isEmpty)
+    }
 
     @Test func adapterEventsAfterIntegrationRemovalDoNotRestoreDevices() async throws {
         let persistence = try PersistenceController()
