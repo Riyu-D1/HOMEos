@@ -129,6 +129,15 @@ struct SanitizedRecordingHTTPClientTests {
         #expect(combining.contains(#""password":"<redacted>""#))
         #expect(!combining.contains("combined"))
         #expect(!combining.contains("secret"))
+
+        let unquotedJSON = SensitiveTextSanitizer.sanitize(#"error {"access_token":abc123,"error_description":"bad credentials"}"#)
+        #expect(!unquotedJSON.contains("abc123"))
+        #expect(unquotedJSON.contains(#""error_description":"bad credentials""#))
+
+        let commaPassword = SensitiveTextSanitizer.sanitize("password=abc,def username=real.user@example.com")
+        #expect(!commaPassword.contains("abc,def"))
+        #expect(!commaPassword.contains("def"))
+        #expect(!commaPassword.contains("real.user@example.com"))
     }
 
     @Test func recorderWritesSanitizedJSONLWithoutRawCredentials() async throws {
