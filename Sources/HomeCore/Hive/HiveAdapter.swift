@@ -475,7 +475,10 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 lastError = error
             }
         }
-        publishHealth(AdapterHealth(state: .needsAuthentication, message: redactedErrorMessage(lastError ?? HiveError.reauthenticationRequired)))
+        if let lastError {
+            throw lastError
+        }
+        publishHealth(AdapterHealth(state: .needsAuthentication, message: redactedErrorMessage(HiveError.reauthenticationRequired)))
         throw HiveError.reauthenticationRequired
     }
 
