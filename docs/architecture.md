@@ -181,11 +181,13 @@ classDiagram
       heatingBoost
       hotWater
       camera
+      motionSensor
       motionEvents
       dingEvents
       battery
       connectivity
       energyMetering
+      contactSensor
     }
     class DeviceState {
       +Date updatedAt
@@ -212,12 +214,14 @@ Planned cases and payload constraints:
 | `colorTemperature` | min/max Kelvin | clamp/reject based on device-reported range |
 | `lightEffect` | effect identifiers from fixture/device data | no invented static effect list unless observed |
 | `thermostat` | min/max °C, supported modes, current/target keys | half-degree validation where Hive evidence requires it |
-| `heatingBoost` | max duration/min/max target | positive minutes, target in range |
+| `heatingBoost` | optional max duration plus min/max target | positive minutes, target in range; no invented Hive duration ceiling |
 | `hotWater` | supported modes/boost | mode-specific payload shape |
 | `camera` | snapshot/live-stream/recording support flags and stream kinds | RTSP/HLS URL exposed as metadata; no decoding in HomeCore |
+| `motionSensor` | read-only occupancy/motion state | poll-derived state is not represented as realtime |
 | `motionEvents`/`dingEvents` | event retention/expiry semantics | no fake realtime guarantee |
 | `battery` | percent/state keys | read-only |
 | `connectivity` | online/RSSI/last-seen keys | read-only |
+| `contactSensor` | open/closed state | read-only |
 | `energyMetering` | measurement keys | only if device/component evidence exists |
 
 `DeviceState` uses typed state keys for common values (`power`, `brightnessPercent`, `hueDegrees`, `temperatureCelsius`, `targetTemperatureCelsius`, `thermostatMode`, `batteryPercent`, `online`) plus integration-specific namespaced keys when necessary. This prevents fake normalization of semantics while still giving the UI predictable keys.
@@ -499,13 +503,14 @@ Initial scope:
 
 | Hive type | HomeCore capability mapping |
 |---|---|
-| `heating`, `trvcontrol` | current temperature, target temperature, thermostat mode, heating action, boost if capability evidence exists, schedule metadata where verified |
-| `hotwater` | mode, boost, schedule metadata where verified |
+| `heating`, `trvcontrol` | current temperature, target temperature, thermostat mode, heating action, boost if capability evidence exists |
+| `hotwater` | mode and boost |
 | `warmwhitelight` | power + brightness |
 | `tuneablelight` | power + brightness + colour temperature |
 | `colourtuneablelight` | power + brightness + either colour temperature or HS colour depending on mode |
 | `activeplug` | power; energy only if fixture/device evidence exists |
-| sensors/contact/motion | read-only event/state capabilities after heating/hot-water baseline |
+| `contactsensor` | read-only contact state, battery/connectivity evidence |
+| `motionsensor` | read-only motion state (`motionSensor`), battery/connectivity evidence |
 
 Heating modes map exactly:
 
@@ -514,6 +519,10 @@ Heating modes map exactly:
 - `OFF` ↔ off.
 
 Hive boost behaviour must match pyhive: positive minutes, target within min/max, restore previous mode/target on boost off. HA's quick preset is 30 minutes at current temperature rounded to nearest 0.5 °C plus 0.5 °C.
+
+Temperature-unit handling is isolated at the adapter boundary. HomeCore state and commands remain canonical Celsius; because HA/pyhive label raw heating values with the Hive account `temperatureUnit`, a Fahrenheit account is converted on read/write. The hard-coded 5–32 °C heating limits remain physical Celsius bounds. This needs real-account validation because the pinned fixture account is Celsius.
+
+Explicitly out of the first Hive capability scope: `nathermostat` (present in the fixture but absent from pinned HA's supported product map), Sense smoke/CO/glass/bark detection, siren/alarm control, standalone hub diagnostics, Hive actions, Heat on Demand and schedule editing. These must be added deliberately with accurate capability types rather than pretending they are motion, power or thermostat features.
 
 ---
 

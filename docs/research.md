@@ -226,7 +226,7 @@ Observed Beekeeper endpoints include:
 - `/devices`, `/products`, `/actions`
 - holiday-mode, weather and long-lived-token-related endpoints
 
-Requests use bearer-token authorization and a Hive-like user agent. A single `/nodes/all` response carries the majority of home state, which is efficient for an iPad app.
+Normal node requests use the Cognito ID token directly in the `Authorization` header (no `Bearer` prefix) plus a Hive-like user agent; camera endpoints are the exception in pyhive and use Bearer-style headers. A single `/nodes/all` response carries the majority of home state, which is efficient for an iPad app.
 
 ### Cognito/SRP flow
 
@@ -256,10 +256,10 @@ pyhive's polling layer is informative:
 - token refresh occurs before fetching devices;
 - `/nodes/all` is the main state read;
 - auth errors trigger token refresh/re-login retry with backoff;
-- Hive sometimes omits normally present state keys, so pyhive carries forward selected required keys for a limited number of consecutive polls;
+- pinned pyhive replaces cached product/device dictionaries only when the fetch returns non-empty collections; empty initial product/device data is treated as requiring reauthentication;
 - schedule writes are verified by re-reading state because Hive can return success/echo without storing the requested schedule.
 
-HOMEos should use a conservative default (30-60 seconds unless user-triggered) and always distinguish fresh cloud state from cached state.
+HOMEos should follow the effective pinned behaviour with a conservative 120-second default unless user-triggered, and always distinguish fresh cloud state from cached state.
 
 
 ## 2.4 Home Assistant Hive behaviour to port
@@ -276,8 +276,9 @@ Pinned HA behaviour (`pyhive-integration==1.0.10`) is more nuanced than “poll 
 - HA lowercases the username before login because the Cognito pool treats email case sensitively.
 - HA stores tokens/device metadata in its config entry and keeps the password there for reauthentication. HOMEos should **not** copy that storage choice literally: tokens, device keys and any retained password belong in Keychain, never in SQLite or plain files.
 - Heating mapping: `SCHEDULE` → auto/schedule, `MANUAL` → heat/on, `OFF` → off. Action is heating when the device-reported heating boolean is true, idle when false. HA's quick boost preset is 30 minutes at current temperature rounded to the nearest 0.5 °C plus 0.5 °C. pyhive validates positive minutes and target within min/max, and boost-off restores `props.previous.mode` plus target for previous manual/off states.
+- Temperature-unit handling is a live-validation risk. pyhive does not convert values itself: it labels heating values with the account `temperatureUnit` and HA interprets them in that unit. HOMEos therefore converts canonical Celsius only at the adapter boundary. The hard-coded 5–32 °C heating limits are physical Celsius limits and must not be converted as if they were Fahrenheit. Real Fahrenheit-account evidence is still needed because the pinned fixture account is Celsius and `nathermostat` is not exposed by pinned HA.
 - Hot-water mapping: `SCHEDULE`, `MANUAL`/`ON`, `OFF`; boost uses `mode: "BOOST"` with minutes and boost-off restores `props.previous.mode`.
-- Light mapping: warm-white brightness only; tuneable colour temperature; colour-tuneable either colour temperature or HS depending on device mode. HA brightness 0–255 converts to a percentage rounded to the nearest 5%, minimum 5% when nonzero. Colour temperature is exchanged with Hive in mireds and converted to Kelvin for user-facing state (roughly 2700–6500 K in HA). Colour writes send `(hue, saturation, 100)`.
+- Light mapping: warm-white brightness only; tuneable colour temperature; colour-tuneable either colour temperature or HS depending on device mode. HA brightness 0–255 converts to a percentage rounded to the nearest 5%, minimum 5% when nonzero. The Hive wire value for colour temperature is Kelvin; pyhive converts it to mireds for HA, and current HA converts that back to Kelvin (roughly 2700–6500 K), so HOMEos should keep canonical Kelvin rather than introducing mireds. Colour writes send `(hue, saturation, 100)` in HA because HA HS colour does not carry brightness; Hive does have a separate HSV `value` field.
 - Hive has no realtime push path in HA; all state is cloud polling. HOMEos must expose staleness rather than pretending events are instantaneous.
 
 ## 2.5 Hive feature feasibility
@@ -292,8 +293,11 @@ Pinned HA behaviour (`pyhive-integration==1.0.10`) is more nuanced than “poll 
 | Heating mode `SCHEDULE`/`MANUAL`/`OFF` | Reverse-engineered | High | Implement with confirmation gates for changes | Write through `/nodes/{type}/{id}` and verify state. |
 | Heating boost on/off | Reverse-engineered | High | Implement | Validate target and positive duration. |
 | Hot water mode and boost | Reverse-engineered | High | Implement | Same mutation pattern, different state shape. |
-| Heating/TRV schedules | Reverse-engineered | Medium/high | Implement carefully after basic control | Hive accepts whole-week replacement; slots use lowercase weekday keys, minute offsets and `target`/`status` values. Must verify after write. |
-| Hive plugs/lights/sensors | Reverse-engineered | Medium/high | Optional after heating core | The brief prioritises heating/hot water. Capability model can represent them later. |
+| Heating/TRV schedules | Reverse-engineered | Medium/high | Defer write support until after real-device validation | Hive accepts whole-week replacement; slots use lowercase weekday keys, minute offsets and `target`/`status` values. Must verify after write. Current pyhive documentation treats heating schedule targets as Celsius; account-unit edge cases need live evidence. |
+| Hive plugs/lights/contact/motion sensors | Reverse-engineered | Medium/high | Implement in the first Hive adapter milestone | Fixture coverage is strong. Motion/contact are poll-derived state, not realtime events. |
+| Sense smoke/CO/glass/bark detection | Reverse-engineered | Medium | Defer domain-model support | pyhive exposes these as separate binary sensors from `sense` product props. HomeCore does not yet have accurate safety-sensor capability types, so they must not be misrepresented as motion events. |
+| Hub/siren alarm and hub diagnostics | Reverse-engineered | Medium | Defer | `siren` devices map to an HA alarm control panel upstream; security semantics need a deliberate model and confirmation design. Hub connectivity diagnostics are useful but not required for basic control. |
+| Hive actions/automations | Reverse-engineered | Medium/low | Do not implement yet | pyhive contains action switch code, but the pinned discovery gate does not include `action` in `HIVE_TYPES["Switch"]`, so the pinned HA path does not actually create action entities. |
 | Heat on Demand | Reverse-engineered | Medium | Defer/optional | Requires careful semantics. |
 | Real-time push events | Not realistically available | Low | Do not design around it | Hive integration is cloud polling; no public push channel found. |
 | Local control of heating | Not realistically available | Low | Do not implement | Hive hub protocol is not documented; cloud dependency remains. |

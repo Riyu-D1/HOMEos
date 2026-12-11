@@ -1,0 +1,641 @@
+import Foundation
+import Testing
+import BigInt
+@testable import HomeCore
+
+actor HiveFixtureCloud {
+    private var nodesResponse: JSONValue
+    private(set) var getAllCount = 0
+    private(set) var writeCount = 0
+    private var failAllRequests = false
+
+    init() throws {
+        nodesResponse = try JSONValue.decode(string: HiveDeviceMapperTests.fixture)
+    }
+
+    func setFailAllRequests(_ value: Bool) {
+        failAllRequests = value
+    }
+
+    func replaceNodesResponse(_ response: JSONValue) {
+        nodesResponse = response
+    }
+
+    func setUserTemperatureUnit(_ unit: String) {
+        guard var root = nodesResponse.objectValue, var user = root["user"]?.objectValue else { return }
+        user["temperatureUnit"] = .string(unit)
+        root["user"] = .object(user)
+        nodesResponse = .object(root)
+    }
+
+    func setProductPropsValue(productID: String, key: String, value: JSONValue) {
+        guard var root = nodesResponse.objectValue,
+              var products = root["products"]?.arrayValue,
+              let index = products.firstIndex(where: { $0["id"]?.stringValue == productID }),
+              var product = products[index].objectValue,
+              var props = product["props"]?.objectValue else {
+            return
+        }
+        props[key] = value
+        product["props"] = .object(props)
+        products[index] = .object(product)
+        root["products"] = .array(products)
+        nodesResponse = .object(root)
+    }
+
+    func setProductStateValue(productID: String, key: String, value: JSONValue) {
+        setProductState(productID: productID, key: key, value: value)
+    }
+
+    func setDeviceOnline(deviceID: String, online: Bool) {
+        guard var root = nodesResponse.objectValue,
+              var devices = root["devices"]?.arrayValue,
+              let index = devices.firstIndex(where: { $0["id"]?.stringValue == deviceID }),
+              var device = devices[index].objectValue,
+              var props = device["props"]?.objectValue else {
+            return
+        }
+        props["online"] = .bool(online)
+        device["props"] = .object(props)
+        devices[index] = .object(device)
+        root["devices"] = .array(devices)
+        nodesResponse = .object(root)
+    }
+
+    func handle(_ request: HTTPRequest) throws -> HTTPResponse {
+        if failAllRequests {
+            return HTTPResponse(statusCode: 500, headers: [:], body: Data("synthetic outage".utf8))
+        }
+        if request.method == .get && request.url.path == "/1.0/nodes/all" {
+            getAllCount += 1
+            return try jsonResponse(nodesResponse)
+        }
+        if request.method == .post && request.url.path.hasPrefix("/1.0/nodes/") {
+            writeCount += 1
+            guard let body = request.body,
+                  let object = try JSONValue.decode(data: body).objectValue else {
+                return HTTPResponse(statusCode: 400, headers: [:], body: Data())
+            }
+            let components = request.url.path.split(separator: "/").map(String.init)
+            guard let nodeID = components.last else {
+                return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+            }
+            for (key, value) in object {
+                setProductState(productID: nodeID, key: key, value: value)
+            }
+            return try jsonResponse(.object([:]))
+        }
+        return HTTPResponse(statusCode: 404, headers: [:], body: Data())
+    }
+
+    func productState(productID: String, key: String) -> JSONValue? {
+        nodesResponse["products"]?.arrayValue?.first { $0["id"]?.stringValue == productID }?["state"]?[key]
+    }
+
+    private func setProductState(productID: String, key: String, value: JSONValue) {
+        guard var root = nodesResponse.objectValue,
+              var products = root["products"]?.arrayValue,
+              let index = products.firstIndex(where: { $0["id"]?.stringValue == productID }),
+              var product = products[index].objectValue,
+              var state = product["state"]?.objectValue else {
+            return
+        }
+        state[key] = value
+        product["state"] = .object(state)
+        products[index] = .object(product)
+        root["products"] = .array(products)
+        nodesResponse = .object(root)
+    }
+}
+
+actor HiveAdapterEventCollector {
+    private(set) var events: [AdapterEvent] = []
+    func append(_ event: AdapterEvent) {
+        events.append(event)
+    }
+}
+
+struct HiveAdapterTests {
+    private static let username = "hive-fixture@example.com"
+    private static let password = "hive-fixture-password"
+
+    private func makeAdapter(server: HiveFixtureCloud, tokenCreatedAt: Date = Date(), cognitoHandler: (@Sendable (HTTPRequest) async throws -> HTTPResponse)? = nil, pollInterval: TimeInterval = 120, dateProvider: @escaping @Sendable () -> Date = Date.init) async throws -> (HiveAdapter, ScriptedHTTPClient, InMemoryCredentialStore) {
+        let client = ScriptedHTTPClient { request in
+            if request.url.host == "cognito-idp.eu-west-1.amazonaws.com", let cognitoHandler {
+                return try await cognitoHandler(request)
+            }
+            return try await server.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        let deviceCredentials = HiveDeviceCredentials(deviceGroupKey: "eu-west-1_fixture", deviceKey: "fixture-device-key", devicePassword: "fixture-device-password")
+        let session = HiveStoredSession(
+            username: Self.username,
+            password: Self.password,
+            tokens: HiveTokenSet(idToken: "fixture-id-token", accessToken: "fixture-access-token", refreshToken: "fixture-refresh-token", expiresIn: 3600, createdAt: tokenCreatedAt),
+            deviceCredentials: deviceCredentials
+        )
+        try await store.setValue(session, for: .integration(.hive, account: "default", kind: "session"))
+        let instance = IntegrationInstance(id: "hive-test", kind: .hive, displayName: "Hive Test")
+        let adapter = HiveAdapter(
+            instance: instance,
+            credentialStore: store,
+            httpClient: client,
+            configurationProvider: {
+                HiveLoginConfiguration(poolID: "eu-west-1_fixture", clientID: "fixture-client", region: "eu-west-1")
+            },
+            dateProvider: dateProvider,
+            sleep: { _ in },
+            requestedSmallA: BigUInt(1),
+            pollInterval: pollInterval
+        )
+        return (adapter, client, store)
+    }
+
+    @Test func startUsesStoredSessionAndWholeHomeFixtureWithoutBearerPrefix() async throws {
+        let server = try HiveFixtureCloud()
+        let (adapter, client, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+
+        let devices = try await adapter.discoverDevices()
+        #expect(devices.count == 6)
+        let requests = await client.requests()
+        let firstGet = try #require(requests.first { $0.method == .get && $0.url.path == "/1.0/nodes/all" })
+        #expect(header(firstGet, "authorization") == "fixture-id-token")
+        #expect(header(firstGet, "authorization")?.hasPrefix("Bearer") == false)
+        #expect(header(firstGet, "user-agent") == "Hive/12.04.0 iOS/18.3.1 Apple")
+        #expect(firstGet.timeoutInterval == 5)
+        #expect(await server.getAllCount == 2)
+        try await adapter.refreshAll()
+        #expect(await server.getAllCount == 2)
+        await adapter.stop()
+    }
+
+
+
+    @Test func emptyHiveProductOrDeviceDataRequiresReauthentication() async throws {
+        let server = try HiveFixtureCloud()
+        await server.replaceNodesResponse(.object([
+            "user": .object(["temperatureUnit": .string("C")]),
+            "products": .array([]),
+            "devices": .array([]),
+            "actions": .array([])
+        ]))
+        let (adapter, _, _) = try await makeAdapter(server: server)
+
+        do {
+            try await adapter.start()
+            Issue.record("Expected empty Hive data to require reauthentication")
+        } catch let error as HiveError {
+            #expect(error == .reauthenticationRequired)
+        }
+    }
+
+    @Test func failedWholeHomeRefreshMarksCachedDevicesStaleWithoutClaimingTheyAreOffline() async throws {
+        let server = try HiveFixtureCloud()
+        let (adapter, _, _) = try await makeAdapter(server: server, pollInterval: 0)
+        let collector = HiveAdapterEventCollector()
+        let eventStream = adapter.eventStream()
+        let observation = Task {
+            for await event in eventStream {
+                await collector.append(event)
+            }
+        }
+        try await adapter.start()
+        _ = try await adapter.discoverDevices()
+        var sawInitialDevices = false
+        for _ in 0..<50 {
+            let events = await collector.events
+            if events.contains(where: { event in
+                guard case .devicesChanged(let devices) = event else { return false }
+                return devices.count == 6
+            }) {
+                sawInitialDevices = true
+                break
+            }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(sawInitialDevices)
+
+        await server.setFailAllRequests(true)
+        do {
+            try await adapter.refreshAll()
+            Issue.record("Expected the synthetic outage to fail refresh")
+        } catch {
+        }
+
+        var staleDevices: [Device] = []
+        for _ in 0..<50 {
+            let events = await collector.events
+            let changedDevices = events.compactMap { event -> Device? in
+                guard case .deviceStateChanged(let device) = event else { return nil }
+                return device
+            }
+            if !changedDevices.isEmpty && changedDevices.allSatisfy({ $0.state.isStale }) {
+                staleDevices = changedDevices
+                break
+            }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        observation.cancel()
+
+        #expect(!staleDevices.isEmpty)
+        #expect(staleDevices.allSatisfy { $0.state.isStale })
+        #expect(staleDevices.allSatisfy { $0.connectivity == .online })
+        await adapter.stop()
+    }
+
+    @Test func heatingCommandsMatchPyhiveWireFieldsAndRefreshAfterWrite() async throws {
+        let server = try HiveFixtureCloud()
+        let (adapter, client, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+
+        let result = try await adapter.execute(.setThermostatSetpoint(celsius: 21.5), on: heating.id)
+        #expect(result.status == .completed)
+        #expect(result.refreshPerformed)
+        #expect(await server.productState(productID: "heating-synthetic-1", key: "target")?.stringValue == "21.5")
+
+        _ = try await adapter.execute(.setThermostatMode(.off), on: heating.id)
+        #expect(await server.productState(productID: "heating-synthetic-1", key: "mode")?.stringValue == "OFF")
+
+        _ = try await adapter.execute(.startHeatingBoost(minutes: 30, targetCelsius: 22), on: heating.id)
+        #expect(await server.productState(productID: "heating-synthetic-1", key: "mode")?.stringValue == "BOOST")
+        #expect(await server.productState(productID: "heating-synthetic-1", key: "boost")?.stringValue == "30")
+        #expect(await server.productState(productID: "heating-synthetic-1", key: "target")?.stringValue == "22")
+
+        _ = try await adapter.execute(.stopHeatingBoost, on: heating.id)
+        #expect(await server.productState(productID: "heating-synthetic-1", key: "mode")?.stringValue == "SCHEDULE")
+
+        let posts = await client.requests().filter { $0.method == .post && $0.url.path == "/1.0/nodes/heating/heating-synthetic-1" }
+        #expect(posts.count == 4)
+        let boostBody = try JSONValue.decode(data: try #require(posts[2].body))
+        #expect(boostBody.objectValue == ["mode": .string("BOOST"), "boost": .string("30"), "target": .string("22")])
+        let stopBody = try JSONValue.decode(data: try #require(posts[3].body))
+        #expect(stopBody.objectValue == ["mode": .string("SCHEDULE")])
+        #expect(await server.writeCount == 4)
+        await adapter.stop()
+    }
+
+
+
+    @Test func offlineDevicesRejectWritesWithoutCallingHive() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setDeviceOnline(deviceID: "thermostat-synthetic-1", online: false)
+        let (adapter, _, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+        #expect(heating.connectivity == .offline)
+
+        do {
+            _ = try await adapter.execute(.setThermostatMode(.off), on: heating.id)
+            Issue.record("Expected an offline device write to be rejected")
+        } catch let error as HomeCoreError {
+            guard case .deviceUnavailable = error else {
+                Issue.record("Expected deviceUnavailable, got \(error)")
+                return
+            }
+        }
+        #expect(await server.writeCount == 0)
+        await adapter.stop()
+    }
+
+    @Test func fahrenheitAccountsReceiveFahrenheitWireSetpoints() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setUserTemperatureUnit("F")
+        await server.setProductPropsValue(productID: "heating-synthetic-1", key: "temperature", value: .number(68.9))
+        await server.setProductStateValue(productID: "heating-synthetic-1", key: "target", value: .number(71.6))
+        let (adapter, client, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+        #expect(heating.state[.targetTemperatureCelsius]?.doubleValue == 22)
+
+        _ = try await adapter.execute(.setThermostatSetpoint(celsius: 20), on: heating.id)
+        let post = try #require(await client.requests().last { $0.method == .post && $0.url.path == "/1.0/nodes/heating/heating-synthetic-1" })
+        let body = try JSONValue.decode(data: try #require(post.body))
+        #expect(body.objectValue == ["target": .string("68")])
+        await adapter.stop()
+    }
+
+    @Test func hotWaterLightAndPlugCommandsUseOnlyChangedFields() async throws {
+        let server = try HiveFixtureCloud()
+        let (adapter, client, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let hotWater = try #require(devices.first { $0.nativeID == "hotwater-synthetic-1" })
+        let warmLight = try #require(devices.first { $0.nativeID == "light-warm-synthetic-1" })
+        let colourLight = try #require(devices.first { $0.nativeID == "light-colour-synthetic-1" })
+        let plug = try #require(devices.first { $0.nativeID == "plug-synthetic-1" })
+
+        let prematureStop = try await adapter.execute(.stopHotWaterBoost, on: hotWater.id)
+        #expect(prematureStop.status == .rejected)
+        #expect(await server.writeCount == 0)
+
+        _ = try await adapter.execute(.setHotWaterMode(.manual), on: hotWater.id)
+        #expect(await server.productState(productID: "hotwater-synthetic-1", key: "mode")?.stringValue == "MANUAL")
+        _ = try await adapter.execute(.startHotWaterBoost(minutes: 45), on: hotWater.id)
+        #expect(await server.productState(productID: "hotwater-synthetic-1", key: "boost")?.stringValue == "45")
+        _ = try await adapter.execute(.stopHotWaterBoost, on: hotWater.id)
+        #expect(await server.productState(productID: "hotwater-synthetic-1", key: "mode")?.stringValue == "OFF")
+
+        _ = try await adapter.execute(.setPower(false), on: warmLight.id)
+        #expect(await server.productState(productID: "light-warm-synthetic-1", key: "status")?.stringValue == "OFF")
+        _ = try await adapter.execute(.setBrightness(percent: 65), on: warmLight.id)
+        #expect(await server.productState(productID: "light-warm-synthetic-1", key: "brightness")?.stringValue == "65")
+
+        _ = try await adapter.execute(.setColorHSV(hue: 120, saturation: 80, brightness: 55), on: colourLight.id)
+        #expect(await server.productState(productID: "light-colour-synthetic-1", key: "colourMode")?.stringValue == "COLOUR")
+        #expect(await server.productState(productID: "light-colour-synthetic-1", key: "hue")?.stringValue == "120")
+        _ = try await adapter.execute(.setColorTemperature(kelvin: 4000, brightness: nil), on: colourLight.id)
+        #expect(await server.productState(productID: "light-colour-synthetic-1", key: "colourMode")?.stringValue == "WHITE")
+        #expect(await server.productState(productID: "light-colour-synthetic-1", key: "colourTemperature")?.stringValue == "4000")
+
+        _ = try await adapter.execute(.setPower(true), on: plug.id)
+        #expect(await server.productState(productID: "plug-synthetic-1", key: "status")?.stringValue == "ON")
+
+        let posts = await client.requests().filter { $0.method == .post && $0.url.path.hasPrefix("/1.0/nodes/") }
+        #expect(posts.count == 8)
+        for post in posts {
+            #expect(header(post, "content-type") == "application/json")
+            #expect(header(post, "authorization") == "fixture-id-token")
+        }
+        await adapter.stop()
+    }
+
+
+
+    @Test func expiredRefreshTokenFallsBackToRememberedDeviceLoginBeforeWholeHomeFetch() async throws {
+        let server = try HiveFixtureCloud()
+        let fixedDate = Date(timeIntervalSince1970: 1_733_566_830)
+        let (adapter, client, store) = try await makeAdapter(server: server, tokenCreatedAt: fixedDate.addingTimeInterval(-3300), cognitoHandler: { request in
+            guard let bodyData = request.body, let body = try? JSONValue.decode(data: bodyData) else {
+                return HTTPResponse(statusCode: 400, headers: [:], body: Data())
+            }
+            switch request.headers["x-amz-target"] {
+            case "AWSCognitoIdentityProviderService.InitiateAuth":
+                if body["AuthFlow"]?.stringValue == "REFRESH_TOKEN_AUTH" {
+                    return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"NotAuthorizedException","message":"Invalid Refresh Token"}"#.utf8))
+                }
+                #expect(body["AuthFlow"]?.stringValue == "USER_SRP_AUTH")
+                #expect(body["AuthParameters"]?["DEVICE_KEY"] == nil)
+                return try jsonResponse(.object([
+                    "ChallengeName": .string("PASSWORD_VERIFIER"),
+                    "ChallengeParameters": .object([
+                        "USER_ID_FOR_SRP": .string("synthetic-user-001"),
+                        "SALT": .string("aa801234567890ab"),
+                        "SRP_B": .string("abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"),
+                        "SECRET_BLOCK": .string("c3ludGhldGljIHNlY3JldCBibG9jaw==")
+                    ])
+                ]))
+            case "AWSCognitoIdentityProviderService.RespondToAuthChallenge":
+                switch body["ChallengeName"]?.stringValue {
+                case "PASSWORD_VERIFIER":
+                    #expect(body["ChallengeResponses"]?["DEVICE_KEY"]?.stringValue == "fixture-device-key")
+                    return try jsonResponse(.object([
+                        "ChallengeName": .string("DEVICE_SRP_AUTH"),
+                        "Session": .string("device-srp-session")
+                    ]))
+                case "DEVICE_SRP_AUTH":
+                    #expect(body["ChallengeResponses"]?["DEVICE_KEY"]?.stringValue == "fixture-device-key")
+                    return try jsonResponse(.object([
+                        "ChallengeName": .string("DEVICE_PASSWORD_VERIFIER"),
+                        "ChallengeParameters": .object([
+                            "USERNAME": .string("synthetic-user-001"),
+                            "SALT": .string("aa801234567890ab"),
+                            "SRP_B": .string("abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"),
+                            "SECRET_BLOCK": .string("c3ludGhldGljIHNlY3JldCBibG9jaw==")
+                        ])
+                    ]))
+                case "DEVICE_PASSWORD_VERIFIER":
+                    #expect(body["ChallengeResponses"]?["DEVICE_KEY"]?.stringValue == "fixture-device-key")
+                    #expect(body["ChallengeResponses"]?["PASSWORD_CLAIM_SIGNATURE"]?.stringValue == "i6Q0X6XBc/1U6YQnja636DKfxW674E0VrtF35LhLZAQ=")
+                    return try jsonResponse(.object([
+                        "AuthenticationResult": .object([
+                            "AccessToken": .string("device-login-access"),
+                            "IdToken": .string("device-login-id"),
+                            "RefreshToken": .string("device-login-refresh"),
+                            "ExpiresIn": .number(3600)
+                        ])
+                    ]))
+                default:
+                    return HTTPResponse(statusCode: 400, headers: [:], body: Data())
+                }
+            case "AWSCognitoIdentityProviderService.GetDevice":
+                #expect(body["AccessToken"]?.stringValue == "fixture-access-token")
+                #expect(body["DeviceKey"]?.stringValue == "fixture-device-key")
+                return try jsonResponse(.object([
+                    "Device": .object([
+                        "DeviceAttributes": .array([
+                            .object(["Name": .string("dev:device_remembered_status"), "Value": .string("remembered")])
+                        ])
+                    ])
+                ]))
+            default:
+                return HTTPResponse(statusCode: 400, headers: [:], body: Data())
+            }
+        }, dateProvider: { fixedDate })
+
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        #expect(devices.count == 6)
+        let credentialKey: CredentialKey = .integration(.hive, account: "default", kind: "session")
+        let persisted = try #require(try await store.value(for: credentialKey, as: HiveStoredSession.self))
+        #expect(persisted.tokens.idToken == "device-login-id")
+        #expect(persisted.tokens.refreshToken == "device-login-refresh")
+        #expect(persisted.deviceCredentials?.deviceKey == "fixture-device-key")
+
+        let targets = await client.requests().compactMap { $0.headers["x-amz-target"] }
+        #expect(targets == [
+            "AWSCognitoIdentityProviderService.InitiateAuth",
+            "AWSCognitoIdentityProviderService.InitiateAuth",
+            "AWSCognitoIdentityProviderService.RespondToAuthChallenge",
+            "AWSCognitoIdentityProviderService.GetDevice",
+            "AWSCognitoIdentityProviderService.RespondToAuthChallenge",
+            "AWSCognitoIdentityProviderService.RespondToAuthChallenge"
+        ])
+        await adapter.stop()
+    }
+
+    @Test func interactiveSMSLoginRegistersDeviceAndPersistsSession() async throws {
+        let counter = HiveTestRequestCounter()
+        let client = ScriptedHTTPClient { request in
+            let step = await counter.next()
+            switch (step, request.headers["x-amz-target"]) {
+            case (1, "AWSCognitoIdentityProviderService.InitiateAuth"):
+                return try jsonResponse(.object([
+                    "ChallengeName": .string("PASSWORD_VERIFIER"),
+                    "ChallengeParameters": .object([
+                        "USER_ID_FOR_SRP": .string("synthetic-user-001"),
+                        "SALT": .string("aa801234567890ab"),
+                        "SRP_B": .string("abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890"),
+                        "SECRET_BLOCK": .string("c3ludGhldGljIHNlY3JldCBibG9jaw==")
+                    ])
+                ]))
+            case (2, "AWSCognitoIdentityProviderService.RespondToAuthChallenge"):
+                return try jsonResponse(.object([
+                    "ChallengeName": .string("SMS_MFA"),
+                    "Session": .string("synthetic-mfa-session")
+                ]))
+            case (3, "AWSCognitoIdentityProviderService.RespondToAuthChallenge"):
+                return try jsonResponse(.object([
+                    "AuthenticationResult": .object([
+                        "AccessToken": .string("interactive-access"),
+                        "IdToken": .string("interactive-id"),
+                        "RefreshToken": .string("interactive-refresh"),
+                        "ExpiresIn": .number(3600),
+                        "NewDeviceMetadata": .object([
+                            "DeviceGroupKey": .string("synthetic-group"),
+                            "DeviceKey": .string("synthetic-device-key")
+                        ])
+                    ])
+                ]))
+            case (4, "AWSCognitoIdentityProviderService.ConfirmDevice"),
+                 (5, "AWSCognitoIdentityProviderService.UpdateDeviceStatus"):
+                return try jsonResponse(.object([:]))
+            default:
+                return HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"UnexpectedTestRequest","message":"unexpected request"}"#.utf8))
+            }
+        }
+        let store = InMemoryCredentialStore()
+        let instance = IntegrationInstance(id: "hive-interactive-test", kind: .hive, displayName: "Hive Interactive Test")
+        let adapter = HiveAdapter(
+            instance: instance,
+            credentialStore: store,
+            httpClient: client,
+            configurationProvider: {
+                HiveLoginConfiguration(poolID: "eu-west-1_synthetic", clientID: "fixture-client", region: "eu-west-1")
+            },
+            dateProvider: Date.init,
+            sleep: { _ in },
+            requestedSmallA: BigUInt("1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef", radix: 16),
+            pollInterval: 120
+        )
+
+        let initial = try await adapter.beginAuthentication(.usernamePassword(username: "Fixture@Example.com", password: "correct fixture password"))
+        guard case .needsOneTimeCode = initial else {
+            Issue.record("Expected SMS continuation, got \(initial)")
+            return
+        }
+        let final = try await adapter.continueAuthentication(.oneTimeCode("123456"))
+        guard case .authenticated = final else {
+            Issue.record("Expected authenticated continuation, got \(final)")
+            return
+        }
+
+        let credentialKey: CredentialKey = .integration(.hive, account: "default", kind: "session")
+        let persisted = try #require(try await store.value(for: credentialKey, as: HiveStoredSession.self))
+        #expect(persisted.username == "fixture@example.com")
+        #expect(persisted.password == "correct fixture password")
+        #expect(persisted.tokens.idToken == "interactive-id")
+        #expect(persisted.deviceCredentials?.deviceGroupKey == "synthetic-group")
+        #expect(persisted.deviceCredentials?.deviceKey == "synthetic-device-key")
+        #expect(persisted.deviceCredentials?.devicePassword.isEmpty == false)
+
+        let recorded = await client.requests()
+        #expect(recorded.count == 5)
+        let sms = try JSONValue.decode(data: try #require(recorded[2].body))
+        #expect(sms["ChallengeName"]?.stringValue == "SMS_MFA")
+        #expect(sms["Session"]?.stringValue == "synthetic-mfa-session")
+        #expect(sms["ChallengeResponses"]?["SMS_MFA_CODE"]?.stringValue == "123456")
+        #expect(sms["ChallengeResponses"]?["USERNAME"]?.stringValue == "synthetic-user-001")
+        #expect(recorded[3].headers["x-amz-target"] == "AWSCognitoIdentityProviderService.ConfirmDevice")
+        #expect(recorded[4].headers["x-amz-target"] == "AWSCognitoIdentityProviderService.UpdateDeviceStatus")
+    }
+
+    @Test func signOutForgetsRememberedDeviceThenDeletesLocalSession() async throws {
+        let server = try HiveFixtureCloud()
+        let cognito = HiveTestRequestCounter()
+        let (adapter, client, store) = try await makeAdapter(server: server) { request in
+            _ = await cognito.next()
+            #expect(request.headers["x-amz-target"] == "AWSCognitoIdentityProviderService.ForgetDevice")
+            return try jsonResponse(.object([:]))
+        }
+
+        try await adapter.signOut()
+        let recorded = await client.requests()
+        #expect(recorded.count == 1)
+        let forgetRequest = try #require(recorded.first)
+        let body = try JSONValue.decode(data: try #require(forgetRequest.body))
+        #expect(body["AccessToken"]?.stringValue == "fixture-access-token")
+        #expect(body["DeviceKey"]?.stringValue == "fixture-device-key")
+        let credentialKey: CredentialKey = .integration(.hive, account: "default", kind: "session")
+        #expect(try await store.value(for: credentialKey, as: HiveStoredSession.self) == nil)
+    }
+
+
+    @Test func refreshEndpointFailureDoesNotFallBackToRememberedDeviceLogin() async throws {
+        let server = try HiveFixtureCloud()
+        let (adapter, client, _) = try await makeAdapter(server: server, tokenCreatedAt: Date(timeIntervalSinceNow: -3300)) { _ in
+            HTTPResponse(statusCode: 500, headers: [:], body: Data("synthetic cognito outage".utf8))
+        }
+
+        do {
+            try await adapter.start()
+            Issue.record("Expected the synthetic Cognito outage to fail startup")
+        } catch let error as HiveError {
+            guard case .api = error else {
+                Issue.record("Expected an API error, got \(error)")
+                return
+            }
+        }
+        let cognitoRequests = await client.requests().filter { $0.headers["x-amz-target"] != nil }
+        #expect(cognitoRequests.count == 1)
+        #expect(cognitoRequests.first?.headers["x-amz-target"] == "AWSCognitoIdentityProviderService.InitiateAuth")
+        #expect(await server.getAllCount == 0)
+    }
+
+    @Test func signOutDeletesLocalSessionEvenWhenForgetDeviceFails() async throws {
+        let server = try HiveFixtureCloud()
+        let (adapter, client, store) = try await makeAdapter(server: server) { _ in
+            HTTPResponse(statusCode: 500, headers: [:], body: Data("synthetic forget failure".utf8))
+        }
+
+        do {
+            try await adapter.signOut()
+            Issue.record("Expected remote sign-out failure to be reported")
+        } catch {
+        }
+        #expect(await client.requests().count == 1)
+        let credentialKey: CredentialKey = .integration(.hive, account: "default", kind: "session")
+        #expect(try await store.value(for: credentialKey, as: HiveStoredSession.self) == nil)
+    }
+
+    @Test func expiredTokenIsRefreshedBeforeApiUseAndMissingRotationPreservesRefreshToken() async throws {
+        let server = try HiveFixtureCloud()
+        let (adapter, client, store) = try await makeAdapter(server: server, tokenCreatedAt: Date(timeIntervalSinceNow: -3300)) { request in
+            guard let data = request.body, let body = try? JSONValue.decode(data: data) else {
+                return HTTPResponse(statusCode: 400, headers: [:], body: Data())
+            }
+            #expect(body["AuthFlow"]?.stringValue == "REFRESH_TOKEN_AUTH")
+            #expect(body["AuthParameters"]?["REFRESH_TOKEN"]?.stringValue == "fixture-refresh-token")
+            #expect(body["AuthParameters"]?["DEVICE_KEY"]?.stringValue == "fixture-device-key")
+            return try jsonResponse(.object([
+                "AuthenticationResult": .object([
+                    "AccessToken": .string("rotated-access-token"),
+                    "IdToken": .string("rotated-id-token"),
+                    "ExpiresIn": .number(3600)
+                ])
+            ]))
+        }
+
+        try await adapter.start()
+        _ = try await adapter.discoverDevices()
+        let credentialKey: CredentialKey = .integration(.hive, account: "default", kind: "session")
+        let persisted = try #require(try await store.value(for: credentialKey, as: HiveStoredSession.self))
+        #expect(persisted.tokens.idToken == "rotated-id-token")
+        #expect(persisted.tokens.refreshToken == "fixture-refresh-token")
+        let apiRequests = await client.requests().filter { $0.url.path == "/1.0/nodes/all" }
+        #expect(apiRequests.allSatisfy { header($0, "authorization") == "rotated-id-token" })
+        await adapter.stop()
+    }
+}
+
+private func jsonResponse(_ value: JSONValue) throws -> HTTPResponse {
+    HTTPResponse(statusCode: 200, headers: ["content-type": "application/json"], body: try value.encodedData())
+}
+
+private func header(_ request: HTTPRequest, _ name: String) -> String? {
+    request.headers.first { $0.key.lowercased() == name.lowercased() }?.value
+}

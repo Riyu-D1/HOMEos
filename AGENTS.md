@@ -8,6 +8,7 @@
   - Once the user accepts the Xcode licence and selects Xcode, plain `swift test` should work in a normal setup.
 - Tests use Swift Testing (`import Testing`), not XCTest, so they can run locally without invoking Xcode's licence-gated XCTest platform lookup. Swift Testing is test-only and does not affect the iOS 15 runtime target.
 - Avoid unnecessary clean builds on the user's Intel Mac; incremental `swift build` / `./scripts/test-local.sh` is normally sufficient.
+- Hive Cognito/SRP tests are slow in unoptimised debug builds because pure-Swift BigInt modular exponentiation is expensive. Several seconds per authentication-path test is expected, not a hang.
 
 ## Dependency constraints
 
