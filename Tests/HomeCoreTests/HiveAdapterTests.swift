@@ -538,6 +538,24 @@ struct HiveAdapterTests {
         await adapter.stop()
     }
 
+    @Test func failedReplacementSignInDoesNotSuspendWorkingHivePolling() async throws {
+        let server = try HiveFixtureCloud()
+        let (adapter, _, _) = try await makeAdapter(server: server, cognitoHandler: { _ in
+            HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"NotAuthorizedException","message":"incorrect username or password"}"#.utf8))
+        })
+        try await adapter.start()
+        #expect(await adapter.isPollingActive)
+
+        let result = try await adapter.beginAuthentication(.usernamePassword(username: Self.username, password: "mistyped-password"))
+        guard case .failed = result else {
+            Issue.record("Expected mistyped replacement password to fail, got \(result)")
+            return
+        }
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        #expect(await adapter.isPollingActive)
+        await adapter.stop()
+    }
+
     @Test func temporaryCognitoOutageDoesNotSuspendHivePolling() async throws {
         final class MutableDate: @unchecked Sendable {
             var date = Date()

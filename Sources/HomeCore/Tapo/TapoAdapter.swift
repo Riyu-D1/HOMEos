@@ -107,6 +107,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
 
     public func discoverDevices() async throws -> [Device] {
         guard let credentials else {
+            suspendPollingForReauthentication()
             publishHealth(AdapterHealth(state: .needsAuthentication, message: "Tapo username and password are required"))
             throw HomeCoreError.notConfigured("Tapo credentials are missing")
         }
@@ -201,6 +202,9 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             publishHealth(AdapterHealth(state: .degraded, message: errors.first.map(redactedErrorMessage)))
         } else if let first = errors.first {
             let state: AdapterHealthState = isAuthenticationError(first) ? .needsAuthentication : .offline
+            if state == .needsAuthentication {
+                suspendPollingForReauthentication()
+            }
             publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(first), retryAt: state == .offline ? Date().addingTimeInterval(30) : nil))
             throw first
         }
@@ -557,7 +561,15 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         if let lastDiscoveryAt, Date().timeIntervalSince(lastDiscoveryAt) < 900 {
             try? await refreshAll()
         } else {
-            _ = try? await discoverDevices()
+            do {
+                _ = try await discoverDevices()
+            } catch {
+                let state: AdapterHealthState = isAuthenticationError(error) ? .needsAuthentication : .offline
+                if state == .needsAuthentication {
+                    suspendPollingForReauthentication()
+                }
+                publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? Date().addingTimeInterval(30) : nil))
+            }
         }
     }
 
@@ -590,11 +602,12 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         try await credentialStore.setValue(credentials, for: credentialKey())
     }
 
+    private func suspendPollingForReauthentication() {
+        pollingTask?.cancel()
+        pollingTask = nil
+    }
+
     private func publishHealth(_ health: AdapterHealth) {
-        if health.state == .needsAuthentication {
-            pollingTask?.cancel()
-            pollingTask = nil
-        }
         healthBroadcaster.publish(health)
     }
 

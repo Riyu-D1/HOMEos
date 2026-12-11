@@ -412,6 +412,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     private func ensureFreshSession() async throws -> HiveStoredSession {
         let epoch = credentialEpoch
         guard let session = storedSession else {
+            suspendPollingForReauthentication()
             publishHealth(AdapterHealth(state: .needsAuthentication, message: "Hive username and password are required"))
             throw HomeCoreError.notConfigured("Hive credentials are missing")
         }
@@ -469,6 +470,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 }
                 throw HiveError.missingAuthenticationResult
             } catch HiveError.invalidUsername, HiveError.invalidPassword, HiveError.invalidDeviceAuthentication, HiveError.reauthenticationRequired {
+                suspendPollingForReauthentication()
                 publishHealth(AdapterHealth(state: .needsAuthentication, message: redactedErrorMessage(HiveError.reauthenticationRequired)))
                 throw HiveError.reauthenticationRequired
             } catch {
@@ -478,6 +480,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         if let lastError {
             throw lastError
         }
+        suspendPollingForReauthentication()
         publishHealth(AdapterHealth(state: .needsAuthentication, message: redactedErrorMessage(HiveError.reauthenticationRequired)))
         throw HiveError.reauthenticationRequired
     }
@@ -759,6 +762,9 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             return true
         } catch {
             let state: AdapterHealthState = isAuthenticationFailure(error) ? .needsAuthentication : .offline
+            if state == .needsAuthentication {
+                suspendPollingForReauthentication()
+            }
             publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? dateProvider().addingTimeInterval(30) : nil))
             return false
         }
@@ -779,11 +785,12 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         try await credentialStore.setValue(session, for: credentialKey())
     }
 
+    private func suspendPollingForReauthentication() {
+        pollingTask?.cancel()
+        pollingTask = nil
+    }
+
     private func publishHealth(_ health: AdapterHealth) {
-        if health.state == .needsAuthentication {
-            pollingTask?.cancel()
-            pollingTask = nil
-        }
         healthBroadcaster.publish(health)
     }
 
