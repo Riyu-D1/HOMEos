@@ -161,6 +161,25 @@ actor TapoKlapSmartFixtureDevice {
             colorTemperature = value
         }
     }
+
+}
+
+
+private actor BlockingDiscoveryGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private(set) var started = false
+
+    func wait() async {
+        started = true
+        await withCheckedContinuation { continuation in
+            self.continuation = continuation
+        }
+    }
+
+    func release() {
+        continuation?.resume()
+        continuation = nil
+    }
 }
 
 struct TapoAdapterTests {
@@ -273,6 +292,50 @@ struct TapoAdapterTests {
         try await adapter.start()
         let devices = try await adapter.discoverDevices()
         #expect(devices.count == 1)
+        await adapter.stop()
+    }
+
+    @Test func signOutDuringAuthenticationPreventsCredentialPersistence() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let client = ScriptedHTTPClient { request in
+            try await server.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        let instance = IntegrationInstance(id: "tapo-test", kind: .tapo, displayName: "Tapo Test")
+        let endpoint = TapoDiscoveredDevice(
+            host: "192.0.2.30",
+            discoveryPort: 20002,
+            deviceType: "SMART.TAPOBULB",
+            deviceModel: "L530",
+            deviceID: "fixture-device-id",
+            encryptionType: .klap,
+            loginVersion: 2,
+            supportsHTTPS: false,
+            httpPort: 80
+        )
+        let gate = BlockingDiscoveryGate()
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+            await gate.wait()
+            return [endpoint]
+        }
+
+        let authentication = Task {
+            try await adapter.beginAuthentication(.usernamePassword(username: credentials.username, password: credentials.password))
+        }
+        for _ in 0..<100 where !(await gate.started) {
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        #expect(await gate.started)
+
+        try await adapter.signOut()
+        await gate.release()
+        let continuation = try await authentication.value
+        if case .authenticated = continuation {
+            Issue.record("stale Tapo authentication unexpectedly completed as authenticated")
+        }
+        let stored = try await store.value(for: .integration(.tapo, account: "default", kind: "cloud-credentials"), as: TapoCredentials.self)
+        #expect(stored == nil)
         await adapter.stop()
     }
 
