@@ -98,7 +98,9 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         do {
             _ = try await discoverDevices()
             _ = publishEventHistoryOutcomeHealth(await refreshEventHistory())
-            startPollingIfNeeded()
+            if healthBroadcaster.health().state != .needsAuthentication {
+                startPollingIfNeeded()
+            }
         } catch {
             started = false
             let state: AdapterHealthState = isAuthenticationFailure(error) ? .needsAuthentication : .offline
