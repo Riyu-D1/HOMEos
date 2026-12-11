@@ -741,7 +741,7 @@ Common behaviour:
 
 ### UDP/local-network abstraction
 
-Tapo discovery uses Network.framework on Apple platforms when available. Tests use scripted UDP datagrams. Discovery failure never blocks manual-IP control.
+Tapo discovery initially uses BSD UDP sockets behind `TapoDiscoveryService`. The upstream protocol needs one unconnected datagram socket that sends broadcast probes and receives unicast replies from multiple device endpoints; `NWConnection` is connected-endpoint oriented and does not model that lifecycle directly. This is an intentional implementation refinement of the earlier Network.framework preference, not a bypass of platform privacy: iPad local-network permission and broadcast behaviour still require real-device validation. Discovery failure never blocks manual-IP control.
 
 ### Foreground lifecycle
 

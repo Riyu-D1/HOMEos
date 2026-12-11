@@ -8,13 +8,20 @@ actor MockAdapter: IntegrationAdapter {
     private let events = AdapterEventBroadcaster()
     private let health = AdapterHealthBroadcaster(initial: AdapterHealth(state: .ready))
     private var device: Device
+    private(set) var startCount = 0
+    private(set) var stopCount = 0
 
     init(device: Device) {
         self.device = device
     }
 
-    func start() async throws {}
-    func stop() async {}
+    func start() async throws {
+        startCount += 1
+    }
+
+    func stop() async {
+        stopCount += 1
+    }
 
     func discoverDevices() async throws -> [Device] {
         [device]
@@ -78,5 +85,25 @@ struct HomeControllerTests {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
         #expect(cached?.state[.power]?.boolValue == true)
+    }
+
+    @Test func foregroundRestartAdaptersBeforeRefresh() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        let device = Device(
+            id: DeviceID(integrationID: "mock", nativeID: "plug"),
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let adapter = MockAdapter(device: device)
+        await controller.registerAdapter(adapter)
+
+        await controller.applicationDidEnterBackground()
+        #expect(await adapter.stopCount == 1)
+        await controller.applicationDidEnterForeground()
+        #expect(await adapter.startCount == 1)
     }
 }
