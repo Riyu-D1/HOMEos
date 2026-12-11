@@ -94,7 +94,7 @@ The repository is still private. CI remains red and current logs are unavailable
 | Tapo KLAP v1/v2 crypto | fixture/reference-vector tested | exact upstream-derived vectors for auth hashes, handshake digests, AES-CBC payloads, sequence/signature validation |
 | Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough; fallback login remains available after transport-failure session reset |
 | Tapo UDP discovery framing | reference-vector tested | XOR algorithm, CRC32, modern discovery header/CRC framing, RSA OAEP-SHA1 round trip |
-| Tapo SMART protocol | scripted fixture tested | single-request envelopes, 5-method batching with fallback to individual requests, terminal UUID/time fields, authentication/non-retryable error mapping |
+| Tapo SMART protocol | scripted fixture tested | single-request envelopes, 5-method batching with fallback to individual requests, upstream-style `start_index`/`sum` list pagination with empty-page protection, terminal UUID/time fields, authentication/non-retryable error mapping |
 | Tapo adapter | scripted end-to-end KLAP fixture tested | discovery-provider initialisation, component negotiation, bulb mapping, power/brightness/HSV/colour-temperature/effect writes plus verified refresh; hub and power-strip child devices are exposed through upstream-compatible `control_child` writes, including child plug/switch power, TRV setpoint/frost-protection control and sensor state; startup falls back to direct refresh of known devices when broadcast rediscovery is empty, rejected-credential/unsupported-only startup is classified as user-action/permanent rather than offline retry, and transport failure resets KLAP session state so recovery can return to ready health |
 | Tapo component/capability mapping | synthetic fixture tested | brightness, HSV, colour-temperature range/degenerate range, light effects, energy milliwatt→watt conversion, stable IDs, parent/child metadata, child availability, TRV/sensor/battery state and Fahrenheit→Celsius conversion |
 | Hive Cognito SRP | deterministic synthetic reference-vector tested | password and remembered-device authentication keys/signatures, Cognito padding, timestamps, HKDF truncation, device salt/verifier encoding |
@@ -193,7 +193,6 @@ The backend implementation therefore reaches the requested code/test/package mil
 - Legacy XOR device control transport. XOR discovery framing/encryption is implemented and tested, but legacy IoT JSON command transport is not yet part of the first SMART plug/bulb adapter milestone.
 - SMART camera HTTPS/SSL AES transport.
 - Tapo hub-child features beyond the evidenced power/TRV/sensor/battery scope, including water-leak/button state semantics, trigger logs, child energy metering and advanced child light effects.
-- List pagination for rarely large SMART list responses.
 
 ## Environment blockers
 

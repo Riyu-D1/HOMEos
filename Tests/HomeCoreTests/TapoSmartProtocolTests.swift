@@ -130,4 +130,90 @@ struct TapoSmartProtocolTests {
         )
         #expect(result == nil)
     }
+    @Test func singleListResponseFetchesRemainingPages() async throws {
+        let transport = ScriptedTapoTransport { plaintext in
+            let request = try JSONValue.decode(string: plaintext)
+            #expect(request["method"]?.stringValue == "get_child_device_list")
+            let startIndex = request["params"]?["start_index"]?.intValue ?? 0
+            return .object([
+                "error_code": .number(0),
+                "result": .object([
+                    "child_device_list": .array([.object(["device_id": .string("child-\(startIndex + 1)")])]),
+                    "start_index": .number(Double(startIndex)),
+                    "sum": .number(3)
+                ])
+            ])
+        }
+        let smartProtocol = TapoSmartProtocol(transport: transport)
+        let result = try await smartProtocol.query(method: "get_child_device_list")
+
+        let ids = result?["child_device_list"]?.arrayValue?.compactMap { $0["device_id"]?.stringValue }
+        #expect(ids == ["child-1", "child-2", "child-3"])
+        let plaintexts = await transport.plaintexts
+        #expect(plaintexts.count == 3)
+        let second = try JSONValue.decode(string: plaintexts[1])
+        let third = try JSONValue.decode(string: plaintexts[2])
+        #expect(second["params"]?["start_index"]?.intValue == 1)
+        #expect(third["params"]?["start_index"]?.intValue == 2)
+    }
+
+    @Test func batchedListResponseFetchesRemainingPagesIndividually() async throws {
+        let transport = ScriptedTapoTransport { plaintext in
+            let request = try JSONValue.decode(string: plaintext)
+            if request["method"]?.stringValue == "multipleRequest" {
+                return .object([
+                    "error_code": .number(0),
+                    "result": .object(["responses": .array([
+                        .object(["method": .string("get_device_info"), "error_code": .number(0), "result": .object(["device_on": .bool(true)])]),
+                        .object(["method": .string("get_child_device_list"), "error_code": .number(0), "result": .object([
+                            "child_device_list": .array([.object(["device_id": .string("child-1")])]),
+                            "start_index": .number(0),
+                            "sum": .number(2)
+                        ])])
+                    ])])
+                ])
+            }
+            #expect(request["method"]?.stringValue == "get_child_device_list")
+            #expect(request["params"]?["start_index"]?.intValue == 1)
+            return .object([
+                "error_code": .number(0),
+                "result": .object([
+                    "child_device_list": .array([.object(["device_id": .string("child-2")])]),
+                    "start_index": .number(1),
+                    "sum": .number(2)
+                ])
+            ])
+        }
+        let smartProtocol = TapoSmartProtocol(transport: transport)
+        let responses = try await smartProtocol.query([
+            "get_device_info": .null,
+            "get_child_device_list": .null
+        ])
+
+        #expect(responses["get_device_info"]??["device_on"]?.boolValue == true)
+        let ids = responses["get_child_device_list"]??["child_device_list"]?.arrayValue?.compactMap { $0["device_id"]?.stringValue }
+        #expect(ids == ["child-1", "child-2"])
+        #expect(await transport.plaintexts.count == 2)
+    }
+
+    @Test func emptyListPageStopsPaginationWithoutLooping() async throws {
+        let transport = ScriptedTapoTransport { plaintext in
+            let request = try JSONValue.decode(string: plaintext)
+            let startIndex = request["params"]?["start_index"]?.intValue ?? 0
+            let entries: [JSONValue] = startIndex == 0 ? [.object(["device_id": .string("child-1")])] : []
+            return .object([
+                "error_code": .number(0),
+                "result": .object([
+                    "child_device_list": .array(entries),
+                    "start_index": .number(Double(startIndex)),
+                    "sum": .number(2)
+                ])
+            ])
+        }
+        let smartProtocol = TapoSmartProtocol(transport: transport)
+        let result = try await smartProtocol.query(method: "get_child_device_list")
+
+        #expect(result?["child_device_list"]?.arrayValue?.count == 1)
+        #expect(await transport.plaintexts.count == 2)
+    }
 }
