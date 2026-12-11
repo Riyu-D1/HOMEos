@@ -336,6 +336,14 @@ struct TapoAdapterTests {
         }
         let stored = try await store.value(for: .integration(.tapo, account: "default", kind: "cloud-credentials"), as: TapoCredentials.self)
         #expect(stored == nil)
+        let deviceID = DeviceID(integrationID: instance.id, nativeID: "fixture-device-id")
+        do {
+            _ = try await adapter.execute(.setPower(false), on: deviceID)
+            Issue.record("stale Tapo authentication left an executable device session behind")
+        } catch HomeCoreError.deviceUnavailable {
+        } catch {
+            Issue.record("stale Tapo authentication probe failed with an unexpected error: \(error)")
+        }
         await adapter.stop()
     }
 

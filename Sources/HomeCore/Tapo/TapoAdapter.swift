@@ -92,6 +92,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             throw HomeCoreError.notConfigured("Tapo credentials are missing")
         }
 
+        let discoveryEpoch = credentialEpoch
         let endpoints = try await discoverEndpoints(credentials: credentials)
         var devices: [Device] = []
         var failures: [String] = []
@@ -100,11 +101,17 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         for endpoint in endpoints {
             do {
                 var context = try await initializeContext(endpoint: endpoint, credentials: credentials)
+                guard credentialEpoch == discoveryEpoch else {
+                    await context.smartProtocol.reset()
+                    throw CancellationError()
+                }
                 if let existingRoomID = contexts[context.device.id]?.device.roomID {
                     context.device.roomID = existingRoomID
                 }
                 contexts[context.device.id] = context
                 devices.append(context.device)
+            } catch let error as CancellationError {
+                throw error
             } catch TapoTransportError.unsupported(let message) {
                 unsupported += 1
                 failures.append(message)
@@ -113,6 +120,9 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             }
         }
 
+        guard credentialEpoch == discoveryEpoch else {
+            throw CancellationError()
+        }
         lastDiscoveryAt = Date()
         if !devices.isEmpty {
             eventBroadcaster.publish(.devicesChanged(devices))
@@ -277,6 +287,9 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         pollingTask?.cancel()
         pollingTask = nil
         started = false
+        for context in contexts.values {
+            await context.smartProtocol.reset()
+        }
         contexts = [:]
         credentials = nil
         let empty: TapoCredentials? = nil
