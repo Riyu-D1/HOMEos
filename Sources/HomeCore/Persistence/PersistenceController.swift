@@ -5,8 +5,22 @@ public actor PersistenceController {
     private let dbQueue: DatabaseQueue
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
+    private let eventRetentionCount: Int
+    private let eventRetentionAge: TimeInterval
+    private let commandRetentionCount: Int
+    private let commandRetentionAge: TimeInterval
 
-    public init(path: String? = nil) throws {
+    public init(
+        path: String? = nil,
+        eventRetentionCount: Int = 1_000,
+        eventRetentionAge: TimeInterval = 7 * 24 * 60 * 60,
+        commandRetentionCount: Int = 500,
+        commandRetentionAge: TimeInterval = 30 * 24 * 60 * 60
+    ) throws {
+        self.eventRetentionCount = eventRetentionCount
+        self.eventRetentionAge = eventRetentionAge
+        self.commandRetentionCount = commandRetentionCount
+        self.commandRetentionAge = commandRetentionAge
         if let path {
             let url = URL(fileURLWithPath: path)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -282,6 +296,7 @@ public actor PersistenceController {
                 INSERT OR REPLACE INTO events (id, kind, integrationID, deviceID, occurredAt, summary, payloadJSON)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 """, arguments: [event.id.uuidString, event.kind.rawValue, event.integrationID?.rawValue, event.deviceID?.rawValue, event.occurredAt.timeIntervalSince1970, event.summary, payloadJSON])
+            try pruneEvents(in: db, keeping: eventRetentionCount, olderThan: Date().addingTimeInterval(-eventRetentionAge))
         }
     }
 
@@ -309,12 +324,19 @@ public actor PersistenceController {
 
     public func pruneEvents(keeping count: Int) throws {
         try dbQueue.write { db in
-            try db.execute(sql: """
-                DELETE FROM events WHERE id NOT IN (
-                    SELECT id FROM events ORDER BY occurredAt DESC LIMIT ?
-                )
-                """, arguments: [count])
+            try pruneEvents(in: db, keeping: count)
         }
+    }
+
+    private func pruneEvents(in db: Database, keeping count: Int, olderThan cutoff: Date? = nil) throws {
+        if let cutoff {
+            try db.execute(sql: "DELETE FROM events WHERE occurredAt < ?", arguments: [cutoff.timeIntervalSince1970])
+        }
+        try db.execute(sql: """
+            DELETE FROM events WHERE id NOT IN (
+                SELECT id FROM events ORDER BY occurredAt DESC LIMIT ?
+            )
+            """, arguments: [max(0, count)])
     }
 
     public func saveCommandResult(_ result: CommandResult) throws {
@@ -324,6 +346,36 @@ public actor PersistenceController {
                 INSERT INTO commands (deviceID, commandJSON, status, refreshPerformed, message, completedAt)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """, arguments: [result.deviceID.rawValue, commandJSON, result.status.rawValue, result.refreshPerformed, result.message, result.completedAt.timeIntervalSince1970])
+            try pruneCommandResults(in: db, keeping: commandRetentionCount, olderThan: Date().addingTimeInterval(-commandRetentionAge))
+        }
+    }
+
+    public func pruneCommandResults(keeping count: Int) throws {
+        try dbQueue.write { db in
+            try pruneCommandResults(in: db, keeping: count)
+        }
+    }
+
+    private func pruneCommandResults(in db: Database, keeping count: Int, olderThan cutoff: Date? = nil) throws {
+        if let cutoff {
+            try db.execute(sql: "DELETE FROM commands WHERE completedAt < ?", arguments: [cutoff.timeIntervalSince1970])
+        }
+        try db.execute(sql: """
+            DELETE FROM commands WHERE id NOT IN (
+                SELECT id FROM commands ORDER BY completedAt DESC LIMIT ?
+            )
+            """, arguments: [max(0, count)])
+    }
+
+    func eventCount() throws -> Int {
+        try dbQueue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM events") ?? 0
+        }
+    }
+
+    func commandResultCount() throws -> Int {
+        try dbQueue.read { db in
+            try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM commands") ?? 0
         }
     }
 

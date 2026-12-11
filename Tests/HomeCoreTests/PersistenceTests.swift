@@ -33,8 +33,9 @@ struct PersistenceTests {
 
     @Test func eventRoundTripAndPrune() async throws {
         let persistence = try PersistenceController()
-        let first = HomeEvent(kind: .diagnostic, occurredAt: Date(timeIntervalSince1970: 1), summary: "first")
-        let second = HomeEvent(kind: .diagnostic, occurredAt: Date(timeIntervalSince1970: 2), summary: "second")
+        let now = Date()
+        let first = HomeEvent(kind: .diagnostic, occurredAt: now.addingTimeInterval(-1), summary: "first")
+        let second = HomeEvent(kind: .diagnostic, occurredAt: now, summary: "second")
         try await persistence.appendEvent(first)
         try await persistence.appendEvent(second)
         var events = try await persistence.recentEvents(limit: 10)
@@ -42,6 +43,31 @@ struct PersistenceTests {
         try await persistence.pruneEvents(keeping: 1)
         events = try await persistence.recentEvents(limit: 10)
         #expect(events.map(\.summary) == ["second"])
+    }
+
+    @Test func automaticRetentionPrunesEventsAndCommandResultsByCountAndAge() async throws {
+        let persistence = try PersistenceController(
+            eventRetentionCount: 2,
+            eventRetentionAge: 60,
+            commandRetentionCount: 2,
+            commandRetentionAge: 60
+        )
+        let now = Date()
+        try await persistence.appendEvent(HomeEvent(kind: .diagnostic, occurredAt: now.addingTimeInterval(-120), summary: "expired"))
+        try await persistence.appendEvent(HomeEvent(kind: .diagnostic, occurredAt: now.addingTimeInterval(-2), summary: "older"))
+        try await persistence.appendEvent(HomeEvent(kind: .diagnostic, occurredAt: now.addingTimeInterval(-1), summary: "newer"))
+        try await persistence.appendEvent(HomeEvent(kind: .diagnostic, occurredAt: now, summary: "newest"))
+
+        let events = try await persistence.recentEvents(limit: 10)
+        #expect(events.map(\.summary) == ["newest", "newer"])
+        #expect(try await persistence.eventCount() == 2)
+
+        let deviceID = DeviceID(integrationID: "mock", nativeID: "plug")
+        try await persistence.saveCommandResult(CommandResult(deviceID: deviceID, command: .setPower(true), status: .completed, completedAt: now.addingTimeInterval(-120)))
+        try await persistence.saveCommandResult(CommandResult(deviceID: deviceID, command: .setPower(false), status: .completed, completedAt: now.addingTimeInterval(-2)))
+        try await persistence.saveCommandResult(CommandResult(deviceID: deviceID, command: .setPower(true), status: .completed, completedAt: now.addingTimeInterval(-1)))
+        try await persistence.saveCommandResult(CommandResult(deviceID: deviceID, command: .setPower(false), status: .completed, completedAt: now))
+        #expect(try await persistence.commandResultCount() == 2)
     }
 
     @Test func settingsRoundTrip() async throws {
