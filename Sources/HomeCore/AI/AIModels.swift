@@ -161,10 +161,10 @@ public enum AICommandParser {
             return .setColorHSV(
                 hue: try requiredInt(value, "hue"),
                 saturation: try requiredInt(value, "saturation"),
-                brightness: value["brightness"]?.intValue
+                brightness: try optionalInt(value, "brightness")
             )
         case "setColorTemperature":
-            return .setColorTemperature(kelvin: try requiredInt(value, "kelvin"), brightness: value["brightness"]?.intValue)
+            return .setColorTemperature(kelvin: try requiredInt(value, "kelvin"), brightness: try optionalInt(value, "brightness"))
         case "setLightEffect":
             return .setLightEffect(effectID: try requiredString(value, "effectID"))
         case "clearLightEffect":
@@ -206,6 +206,12 @@ public enum AICommandParser {
     private static func requiredBool(_ value: JSONValue, _ field: String) throws -> Bool {
         guard let bool = value[field]?.boolValue else { throw AICommandParseError.missingField(field) }
         return bool
+    }
+
+    private static func optionalInt(_ value: JSONValue, _ field: String) throws -> Int? {
+        guard let raw = value[field] else { return nil }
+        guard let int = raw.intValue else { throw AICommandParseError.invalidField(field) }
+        return int
     }
 
     private static func requiredInt(_ value: JSONValue, _ field: String) throws -> Int {

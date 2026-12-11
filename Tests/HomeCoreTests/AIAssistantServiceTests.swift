@@ -84,6 +84,25 @@ struct AIAssistantServiceTests {
         }
     }
 
+
+    @Test func parserRejectsMalformedOptionalBrightnessInsteadOfDroppingIt() async throws {
+        for type in ["setColorHSV", "setColorTemperature"] {
+            var fields: [String: JSONValue] = ["type": .string(type), "brightness": .number(50.5)]
+            if type == "setColorHSV" {
+                fields["hue"] = .number(120)
+                fields["saturation"] = .number(80)
+            } else {
+                fields["kelvin"] = .number(4000)
+            }
+            do {
+                _ = try AICommandParser.parse(.object(fields))
+                Issue.record("Expected malformed brightness rejection for \(type)")
+            } catch let error as AICommandParseError {
+                #expect(error == .invalidField("brightness"))
+            }
+        }
+    }
+
     @Test func sensitiveCommandRequiresApprovalThenExecutesStoredCommand() async throws {
         var state = DeviceState()
         state[.targetTemperatureCelsius] = .double(18)
