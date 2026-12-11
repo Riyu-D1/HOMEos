@@ -4,6 +4,34 @@ Last updated: 2026-12-11
 
 This file is the honest verification log. It distinguishes code that merely exists, behaviour verified against synthetic fixtures/reference vectors, and behaviour verified against real devices or live accounts.
 
+## Cloud session plan
+
+Ordered next steps for this cloud session:
+
+1. Reconcile the handoff with this cloud Mac's verified state and commit the correction (this section).
+2. Implement the native Ring baseline adapter and fixture/unit tests: OAuth/token lifecycle, session creation, device/capability mapping, history/event metadata, honest degraded state for push/live view without the optional bridge.
+3. Implement real `homecore-cli` commands for Tapo, Hive and Ring login/list/control/event inspection through the adapter/capability layer, using Keychain or interactive input only for secrets.
+4. Add `docs/frontend-contract.md` and `docs/licenses.md`, then wire the facade gaps needed by that contract without starting UI work.
+5. Add and verify the unsigned TrollStore `.ipa` packaging script and iOS simulator Keychain/Security-framework tests.
+6. Run the full local verification matrix, push small PRs, fix GitHub Actions, merge only green work, and finish with a definition-of-done audit.
+
+## Cloud orientation revalidation — 2026-12-11
+
+The cloud Mac does **not** reproduce several environment blockers recorded from the previous local Mac:
+
+| Check | Cloud result | Difference from prior handoff |
+|---|---|---|
+| Toolchain | Xcode 26.6 (17F113), Apple Swift 6.3.3, `xcode-select` already points at `/Applications/Xcode.app/Contents/Developer` | Prior handoff said the licence/Xcode selection blocked plain test and iOS builds. |
+| Simulator runtimes | iOS 26.5 and iOS 27.0 runtimes/devices installed; no iOS 15 simulator runtime is available in this Xcode installation | The package deployment target is still iOS 15.0, and current simulators can run an iOS-15-targeted app, but they are not iOS 15 runtime replicas. |
+| `swift build` | **PASS**, exit 0 | Matches prior handoff. |
+| `swift test` | **PASS**, 58 tests in 14 suites | Prior handoff said this failed before running with `no such module 'Testing'` on the user's local Mac. That was machine-specific. |
+| `./scripts/test-local.sh` | **PASS**, 58 tests in 14 suites | Still passes, but its licence workaround is no longer needed on this cloud Mac. |
+| iOS `xcodebuild` check | **PASS**, exit 0, using iPhoneOS 26.5 SDK with `arm64-apple-ios15.0` target | Prior handoff said Xcode licence exit 69 on the user's local Mac. |
+| unsigned `.ipa` script | **ABSENT** | No such script exists on `main`, so there is nothing to run yet. |
+| GitHub Actions on `main` | **FAILING**, one `macos-build-test-ios` job | The job log is unavailable through the integration, so the exact failure is unverified. It cannot yet be honestly attributed to source or billing. |
+| `docs/licenses.md` | **ABSENT** | The user's orientation list expected it, but it was never committed. |
+| `docs/frontend-contract.md` | **ABSENT** | Matches the previous handoff: still to be written. |
+
 ## Verified locally
 
 | Area | Status | Evidence |
