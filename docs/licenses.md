@@ -34,6 +34,7 @@ HOMEos ports protocol behaviour into native Swift. These references inform behav
 | [plugp100](https://github.com/petretiandrea/plugp100) | GPL-3.0-only | Secondary behavioural reference for Tapo protocol details. Not copied or linked. |
 | `tapo-rs` | MIT (as recorded in `docs/research.md`) | Cleaner secondary implementation reference where Tapo behaviour is ambiguous. No wholesale copying. |
 | [pyhive-integration / Pyhiveapi](https://github.com/Pyhass/Pyhiveapi), pinned behaviour `1.0.10` | MIT | Behavioural reference for Hive Beekeeper endpoints, Cognito SRP/device auth, token refresh, polling/cache behaviour, product shapes and commands. |
+| [pyhive-integration 2.0.0b5](https://pypi.org/project/pyhive-integration/2.0b5/) | MIT metadata | Supplemental behavioural reference for weekly schedule validation, nested whole-week writes and post-write verification. No source file is copied. |
 | [ring-doorbell](https://github.com/python-ring-doorbell/python-ring-doorbell), pinned behaviour `0.11.0` | LGPL-3.0-or-later | Behavioural reference for Ring OAuth/session/device/history/media semantics. Not copied or linked. |
 | [ring-client-api](https://github.com/dgreif/ring) | MIT | Implementation-oriented reference for Ring REST/auth/device/media details. Synthetic fixture shapes may be informed by public type definitions. |
 

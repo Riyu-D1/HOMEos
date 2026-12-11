@@ -10,7 +10,7 @@ The backend target is iOS/iPadOS 15.0. HomeCore is Swift concurrency (`async`/`a
 
 ## 1. Startup and lifecycle
 
-Use `HomeController` as the facade. Direct adapter access is allowed only for interactive authentication and explicitly documented adapter-specific media helpers.
+Use `HomeController` as the facade. Direct adapter access is allowed only for interactive authentication and explicitly documented adapter-specific Hive schedule and Ring media helpers.
 
 ```swift
 let controller = try await HomeController.makeDefault()
@@ -416,7 +416,43 @@ Health may include a redacted message, retry time and affected capabilities. Do 
 - Interactive Cognito login may require SMS 2FA and remembered-device registration.
 - Canonical internal temperature is Celsius. Fahrenheit account conversion occurs at the adapter boundary.
 - Current implementation covers mapped heating/TRV control, hot water, active plugs, supported lights, contact sensors and motion sensors.
-- Schedules, Heat on Demand, Sense safety events, alarm/siren panel semantics and Hive actions are not implemented.
+- Weekly heating/TRV and hot-water schedule read/replace is implemented through the adapter-specific helpers below. Heat on Demand, Sense safety events, alarm/siren panel semantics and Hive actions are not implemented.
+
+
+#### Hive weekly schedules
+
+Weekly schedules are adapter-specific value APIs, not generic capabilities and not `DeviceCommand`s. Cast the configured adapter to the public protocol:
+
+```swift
+if let hive = adapter as? any HiveSchedulingAdapter {
+    let heating = try await hive.heatingSchedule(deviceID: device.id)
+    try await hive.replaceHeatingSchedule(deviceID: device.id, with: editedHeating)
+
+    let hotWater = try await hive.hotWaterSchedule(deviceID: device.id)
+    try await hive.replaceHotWaterSchedule(deviceID: device.id, with: editedHotWater)
+}
+```
+
+`HiveWeeklySchedule` contains `kind`, `timeZoneIdentifier` and exactly seven arrays named `monday` through `sunday`. Every day must be non-empty. Each `HiveScheduleSlot` has a local-time `startMinute` in `0..<1440`; duplicate start minutes are invalid. Heating slot values are `.heating(targetCelsius:)`; hot-water values are `.hotWater(isOn:)`. Initialisation/decoding sorts slots and rejects malformed values. Heating writes also enforce the device's thermostat minimum/maximum Celsius range.
+
+Important semantics:
+
+- `timeZoneIdentifier` comes from the Hive account payload when available. Hive minute offsets are local schedule times; HomeCore does not convert them to UTC or perform DST arithmetic.
+- Canonical values are Celsius even for a Fahrenheit-labelled Hive account; conversion happens only at the adapter wire boundary.
+- Replacement is whole-week only. There is no partial day/slot patch API.
+- The adapter sends the nested weekly JSON Hive expects, performs an immediate forced whole-home refresh, and compares the stored normalized week exactly. If Hive accepts the write but does not store it, the call throws instead of claiming success.
+- Require explicit user confirmation before replacing either schedule. These are sensitive household-behaviour changes even though they are outside the generic sensitive-command model.
+- Empty/missing upstream schedule objects are reported as unsupported/malformed rather than inventing a week.
+- A pyhive-style now/next/later derivation is not implemented yet; the frontend currently receives the full week and must not show a derived active-slot presentation as backend-verified.
+
+For file interchange and `homecore-cli schedule hive ... --set-file`, use the JSON emitted by `homecore-cli schedule hive ... --json`. It is the `Codable` form of `HiveWeeklySchedule`; slot values use keys such as:
+
+```json
+{"startMinute":300,"value":{"heating":{"targetCelsius":21.5}}}
+{"startMinute":960,"value":{"hotWater":{"isOn":true}}}
+```
+
+All seven lowercase weekday arrays must be present in that JSON. The CLI requires `--yes` for replacement.
 
 ### Ring
 
@@ -451,6 +487,7 @@ Public errors are typed but still need UI copy. Important categories:
 - `HomeCoreError.unsupported` — unsupported integration/feature;
 - `CommandValidationError.unsupportedCapability` — device does not expose the capability;
 - `CommandValidationError.invalidValue` — value outside capability/ecosystem constraints;
+- `HiveScheduleValidationError` — incomplete/malformed weekly schedule input or a heating/hot-water kind mismatch;
 - `AICommandParseError` — malformed/unsupported provider command JSON;
 - `AIProviderError` — provider HTTP/schema failure;
 - `HomeCoreError.commandRejected` — expired/rejected confirmation, excessive/unknown AI command proposal or empty prompt;
@@ -468,7 +505,6 @@ Do not design UI that depends on these yet:
 - conversational/multi-step AI memory, tool-calling loops and on-device inference;
 - multi-home management;
 - Ring realtime push, WebRTC live view or guaranteed missed-event collection while suspended;
-- heating/hot-water schedule editing;
 - background execution guarantees;
 - live-account/live-device validation results.
 
@@ -479,9 +515,9 @@ These are product gaps, not hidden functionality.
 ## 13. UI implementation rules
 
 1. Use `HomeController` for snapshots, rooms, commands, refresh and lifecycle.
-2. Use adapter objects directly only for interactive authentication and the documented Ring media/history helpers.
+2. Use adapter objects directly only for interactive authentication, the documented Hive schedule helpers and the documented Ring media/history helpers.
 3. Render controls from capabilities, never product-name guesses.
-4. Require explicit confirmation for sensitive direct commands and every AI confirmation; render exact stored AI commands before approval.
+4. Require explicit confirmation for sensitive direct commands, Hive schedule replacement and every AI confirmation; render exact stored AI commands before approval.
 5. Show polling delay/staleness and degraded health honestly.
 6. Never write secrets to UserDefaults, files, SQLite, logs, analytics or the repository.
 7. Keep the UI value-type oriented and small enough for the iPad mini 4/A8/2 GB RAM target; avoid unbounded event/model copies in memory.

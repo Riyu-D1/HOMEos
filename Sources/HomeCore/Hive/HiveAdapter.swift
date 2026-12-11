@@ -8,9 +8,10 @@ struct HiveDeviceContext: Sendable {
     var linkedDeviceID: String?
     var product: JSONValue
     var temperatureUnit: String
+    var accountTimeZoneIdentifier: String
 }
 
-public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, SigningOutAdapter {
+public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, SigningOutAdapter, HiveSchedulingAdapter {
     public typealias Sleep = @Sendable (TimeInterval) async -> Void
 
     public let integrationID: IntegrationID
@@ -144,25 +145,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             return CommandResult(deviceID: deviceID, command: command, status: .rejected, message: "Boost is not active")
         }
         let fields = try commandFields(command, context: context)
-        let epoch = credentialEpoch
-        let session = try await ensureFreshSession()
-        do {
-            _ = try await apiClient().setState(
-                idToken: session.tokens.idToken,
-                nodeType: context.productType,
-                nodeID: context.productID,
-                fields: fields
-            )
-        } catch HiveError.unauthorized {
-            try await retryLogin(expectedEpoch: epoch)
-            let refreshedSession = try await ensureFreshSession()
-            _ = try await apiClient().setState(
-                idToken: refreshedSession.tokens.idToken,
-                nodeType: context.productType,
-                nodeID: context.productID,
-                fields: fields
-            )
-        }
+        try await postState(fields: fields.mapValues { .string($0) }, context: context)
 
         var refreshed = false
         var message: String?
@@ -173,6 +156,22 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             message = "Command accepted but verification refresh failed: \(redactedErrorMessage(error))"
         }
         return CommandResult(deviceID: deviceID, command: command, status: .completed, refreshPerformed: refreshed, message: message)
+    }
+
+    public func heatingSchedule(deviceID: DeviceID) async throws -> HiveWeeklySchedule {
+        try schedule(deviceID: deviceID, kind: .heating, supportedProductTypes: ["heating", "trvcontrol"])
+    }
+
+    public func hotWaterSchedule(deviceID: DeviceID) async throws -> HiveWeeklySchedule {
+        try schedule(deviceID: deviceID, kind: .hotWater, supportedProductTypes: ["hotwater"])
+    }
+
+    public func replaceHeatingSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws {
+        try await replaceSchedule(deviceID: deviceID, schedule: schedule, kind: .heating, supportedProductTypes: ["heating", "trvcontrol"])
+    }
+
+    public func replaceHotWaterSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws {
+        try await replaceSchedule(deviceID: deviceID, schedule: schedule, kind: .hotWater, supportedProductTypes: ["hotwater"])
     }
 
     public func beginAuthentication(_ input: AuthenticationInput) async throws -> AuthenticationContinuation {
@@ -363,6 +362,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             return []
         }
 
+        let accountTimeZoneIdentifier = response["user"]?["timezone"]?.stringValue ?? TimeZone.current.identifier
         var devices: [Device] = []
         var newContexts: [DeviceID: HiveDeviceContext] = [:]
         for item in mapped {
@@ -380,7 +380,8 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 productType: item.productType,
                 linkedDeviceID: item.linkedDeviceID,
                 product: product,
-                temperatureUnit: item.temperatureUnit
+                temperatureUnit: item.temperatureUnit,
+                accountTimeZoneIdentifier: accountTimeZoneIdentifier
             )
             newContexts[device.id] = context
             devices.append(device)
@@ -493,6 +494,82 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             tokens: HiveTokenSet(idToken: idToken, accessToken: accessToken, refreshToken: refreshToken, expiresIn: expiresIn, createdAt: dateProvider()),
             deviceCredentials: deviceCredentials ?? storedSession?.deviceCredentials
         )
+    }
+
+    private func schedule(deviceID: DeviceID, kind: HiveScheduleKind, supportedProductTypes: Set<String>) throws -> HiveWeeklySchedule {
+        guard let context = contexts[deviceID] else {
+            throw HomeCoreError.deviceUnavailable("Unknown Hive device \(deviceID.rawValue)")
+        }
+        guard supportedProductTypes.contains(context.productType) else {
+            throw HomeCoreError.unsupported("Hive device \(deviceID.rawValue) does not expose a \(kind.rawValue) schedule")
+        }
+        return try HiveScheduleCodec.decode(
+            product: context.product,
+            kind: kind,
+            temperatureUnit: context.temperatureUnit,
+            timeZoneIdentifier: context.accountTimeZoneIdentifier
+        )
+    }
+
+    private func replaceSchedule(deviceID: DeviceID, schedule: HiveWeeklySchedule, kind: HiveScheduleKind, supportedProductTypes: Set<String>) async throws {
+        guard let context = contexts[deviceID] else {
+            throw HomeCoreError.deviceUnavailable("Unknown Hive device \(deviceID.rawValue)")
+        }
+        guard supportedProductTypes.contains(context.productType) else {
+            throw HomeCoreError.unsupported("Hive device \(deviceID.rawValue) does not expose a \(kind.rawValue) schedule")
+        }
+        guard context.device.connectivity == .online else {
+            throw HomeCoreError.deviceUnavailable("Hive device \(deviceID.rawValue) is offline")
+        }
+        let normalized = try schedule.validated()
+        guard normalized.kind == kind else {
+            throw HiveScheduleValidationError.wrongScheduleKind(expected: kind, actual: normalized.kind)
+        }
+        if kind == .heating {
+            try validateHeatingScheduleTemperatures(normalized, context: context)
+        }
+        let wireSchedule = try HiveScheduleCodec.wireObject(schedule: normalized, temperatureUnit: context.temperatureUnit)
+        try await postState(fields: ["schedule": wireSchedule], context: context)
+        _ = try await fetchWholeHome(force: true)
+        guard let refreshedContext = contexts[deviceID],
+              let storedWireSchedule = try? HiveScheduleCodec.normalizedWireObject(product: refreshedContext.product, kind: kind),
+              storedWireSchedule == wireSchedule else {
+            throw HiveError.api("Hive accepted the schedule write but verification did not match")
+        }
+    }
+
+    private func validateHeatingScheduleTemperatures(_ schedule: HiveWeeklySchedule, context: HiveDeviceContext) throws {
+        guard case .thermostat(let thermostat)? = context.device.capability(.thermostat) else { return }
+        for day in HiveScheduleDay.allCases {
+            for slot in schedule.days[day] ?? [] {
+                guard case .heating(let targetCelsius) = slot.value else { continue }
+                guard targetCelsius >= thermostat.minimumCelsius && targetCelsius <= thermostat.maximumCelsius else {
+                    throw CommandValidationError.invalidValue("Hive heating schedule target must be \(trimmedNumber(thermostat.minimumCelsius))...\(trimmedNumber(thermostat.maximumCelsius)) °C")
+                }
+            }
+        }
+    }
+
+    private func postState(fields: [String: JSONValue], context: HiveDeviceContext) async throws {
+        let epoch = credentialEpoch
+        let session = try await ensureFreshSession()
+        do {
+            _ = try await apiClient().setStateJSON(
+                idToken: session.tokens.idToken,
+                nodeType: context.productType,
+                nodeID: context.productID,
+                fields: fields
+            )
+        } catch HiveError.unauthorized {
+            try await retryLogin(expectedEpoch: epoch)
+            let refreshedSession = try await ensureFreshSession()
+            _ = try await apiClient().setStateJSON(
+                idToken: refreshedSession.tokens.idToken,
+                nodeType: context.productType,
+                nodeID: context.productID,
+                fields: fields
+            )
+        }
     }
 
     private func commandFields(_ command: DeviceCommand, context: HiveDeviceContext) throws -> [String: String] {

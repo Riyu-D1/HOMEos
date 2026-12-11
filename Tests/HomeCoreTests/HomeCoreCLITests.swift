@@ -45,13 +45,25 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     private(set) var capturedPassword: String?
     private(set) var capturedRefreshToken: String?
     private(set) var capturedOneTimeCode: String?
+    private let heatingScheduleFixture: HiveWeeklySchedule?
+    private let hotWaterScheduleFixture: HiveWeeklySchedule?
+    private(set) var replacedHeatingSchedules: [HiveWeeklySchedule] = []
+    private(set) var replacedHotWaterSchedules: [HiveWeeklySchedule] = []
     var initialContinuation: AuthenticationContinuation
 
-    init(kind: IntegrationKind, devices: [Device], initialContinuation: AuthenticationContinuation = .authenticated) {
+    init(
+        kind: IntegrationKind,
+        devices: [Device],
+        initialContinuation: AuthenticationContinuation = .authenticated,
+        heatingSchedule: HiveWeeklySchedule? = nil,
+        hotWaterSchedule: HiveWeeklySchedule? = nil
+    ) {
         self.kind = kind
         integrationID = IntegrationID(rawValue: "\(kind.rawValue).test")
         self.devices = devices
         self.initialContinuation = initialContinuation
+        heatingScheduleFixture = heatingSchedule
+        hotWaterScheduleFixture = hotWaterSchedule
     }
 
     func start() async throws {
@@ -101,7 +113,27 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     }
 
     func cancelAuthentication() async {}
+
+    func heatingSchedule(deviceID: DeviceID) async throws -> HiveWeeklySchedule {
+        guard let heatingScheduleFixture else { throw HomeCoreError.unsupported("No heating schedule fixture") }
+        return heatingScheduleFixture
+    }
+
+    func hotWaterSchedule(deviceID: DeviceID) async throws -> HiveWeeklySchedule {
+        guard let hotWaterScheduleFixture else { throw HomeCoreError.unsupported("No hot-water schedule fixture") }
+        return hotWaterScheduleFixture
+    }
+
+    func replaceHeatingSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws {
+        replacedHeatingSchedules.append(schedule)
+    }
+
+    func replaceHotWaterSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws {
+        replacedHotWaterSchedules.append(schedule)
+    }
 }
+
+extension FakeCLIAdapter: HiveSchedulingAdapter {}
 
 struct HomeCoreCLITests {
     private func fixtureDevice(capabilities: [Capability] = [.power(PowerCapability())]) -> Device {
@@ -112,6 +144,19 @@ struct HomeCoreCLITests {
             name: "Kitchen Plug",
             capabilities: capabilities,
             connectivity: .online
+        )
+    }
+
+
+    private func weeklyHeatingSchedule(targetCelsius: Double = 20) throws -> HiveWeeklySchedule {
+        let slots = [
+            HiveScheduleSlot(startMinute: 300, value: .heating(targetCelsius: targetCelsius)),
+            HiveScheduleSlot(startMinute: 960, value: .heating(targetCelsius: targetCelsius))
+        ]
+        return try HiveWeeklySchedule(
+            kind: .heating,
+            timeZoneIdentifier: "Europe/London",
+            days: Dictionary(uniqueKeysWithValues: HiveScheduleDay.allCases.map { ($0, slots) })
         )
     }
 
@@ -197,6 +242,40 @@ struct HomeCoreCLITests {
         #expect(await adapter.executedCommands == [.setSiren(true)])
     }
 
+
+
+    @Test func hiveSchedulePrintsCanonicalJSON() async throws {
+        let schedule = try weeklyHeatingSchedule(targetCelsius: 21.5)
+        let device = fixtureDevice(capabilities: [.thermostat(ThermostatCapability(minimumCelsius: 5, maximumCelsius: 32))])
+        let adapter = FakeCLIAdapter(kind: .hive, devices: [device], heatingSchedule: schedule)
+        let recorder = CLIRecorder()
+
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["schedule", "hive", "Kitchen Plug", "--json"])
+
+        #expect(code == 0)
+        let decoded = try JSONDecoder().decode(HiveWeeklySchedule.self, from: Data(recorder.output.utf8))
+        #expect(decoded == schedule)
+    }
+
+    @Test func hiveScheduleWriteReadsJSONFileAndRequiresYes() async throws {
+        let schedule = try weeklyHeatingSchedule(targetCelsius: 21)
+        let device = fixtureDevice(capabilities: [.thermostat(ThermostatCapability(minimumCelsius: 5, maximumCelsius: 32))])
+        let adapter = FakeCLIAdapter(kind: .hive, devices: [device], heatingSchedule: schedule)
+        let recorder = CLIRecorder()
+        let cli = cli(adapter: adapter, recorder: recorder)
+        let fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("homecore-schedule-\(UUID().uuidString).json")
+        try JSONEncoder().encode(schedule).write(to: fileURL)
+        defer { try? FileManager.default.removeItem(at: fileURL) }
+
+        let rejectedCode = await cli.run(arguments: ["schedule", "hive", "Kitchen Plug", "--set-file", fileURL.path])
+        #expect(rejectedCode == 2)
+        #expect(await adapter.replacedHeatingSchedules.isEmpty)
+
+        let acceptedCode = await cli.run(arguments: ["schedule", "hive", "Kitchen Plug", "--set-file", fileURL.path, "--yes"])
+        #expect(acceptedCode == 0)
+        #expect(await adapter.replacedHeatingSchedules == [schedule])
+        #expect(recorder.output.contains("completed"))
+    }
 
     @Test func controlRejectsDuplicateDeviceNamesInsteadOfChoosingOne() async {
         let first = fixtureDevice()
