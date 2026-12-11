@@ -10,7 +10,7 @@ struct HiveDeviceContext: Sendable {
     var temperatureUnit: String
 }
 
-public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
+public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, SigningOutAdapter {
     public typealias Sleep = @Sendable (TimeInterval) async -> Void
 
     public let integrationID: IntegrationID
@@ -91,6 +91,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         started = true
         storedSession = try await loadSession()
         guard let session = storedSession else {
+            started = false
             publishHealth(AdapterHealth(state: .needsAuthentication, message: "Hive username and password are required"))
             return
         }
@@ -211,6 +212,10 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         pendingChallenge = nil
         pendingPassword = nil
         publishHealth(AdapterHealth(state: .needsAuthentication, message: "Hive authentication was cancelled"))
+    }
+
+    public func signOut() async throws {
+        try await signOut(forgetDevice: true)
     }
 
     public func signOut(forgetDevice: Bool = true) async throws {

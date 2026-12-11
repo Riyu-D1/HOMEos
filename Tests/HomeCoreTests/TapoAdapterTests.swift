@@ -244,4 +244,36 @@ struct TapoAdapterTests {
         #expect(methods.contains("set_dynamic_light_effect_rule_enable"))
         await adapter.stop()
     }
+
+    @Test func startCanRetryAfterCredentialsAreAddedLater() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let client = ScriptedHTTPClient { request in
+            try await server.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        let instance = IntegrationInstance(id: "tapo-test", kind: .tapo, displayName: "Tapo Test")
+        let endpoint = TapoDiscoveredDevice(
+            host: "192.0.2.30",
+            discoveryPort: 20002,
+            deviceType: "SMART.TAPOBULB",
+            deviceModel: "L530",
+            deviceID: "fixture-device-id",
+            encryptionType: .klap,
+            loginVersion: 2,
+            supportsHTTPS: false,
+            httpPort: 80
+        )
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+            [endpoint]
+        }
+
+        try await adapter.start()
+        try await store.setValue(credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        #expect(devices.count == 1)
+        await adapter.stop()
+    }
+
 }

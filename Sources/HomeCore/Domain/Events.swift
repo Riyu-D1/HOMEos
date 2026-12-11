@@ -6,6 +6,13 @@ public enum HomeEventKind: String, Codable, Sendable {
     case deviceRemoved
     case deviceStateChanged
     case adapterHealthChanged
+    case integrationAdded
+    case integrationUpdated
+    case integrationRemoved
+    case roomAdded
+    case roomUpdated
+    case roomRemoved
+    case loadingStateChanged
     case commandAccepted
     case commandCompleted
     case commandFailed

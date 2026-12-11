@@ -47,3 +47,7 @@ public protocol InteractiveAuthenticatingAdapter: IntegrationAdapter {
     func continueAuthentication(_ input: AuthenticationInput) async throws -> AuthenticationContinuation
     func cancelAuthentication() async
 }
+
+public protocol SigningOutAdapter: IntegrationAdapter {
+    func signOut() async throws
+}

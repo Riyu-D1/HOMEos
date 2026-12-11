@@ -81,7 +81,20 @@ let adapter = await controller.adapter(id: IntegrationAdapterFactory.canonicalIn
 
 `adapter(id:)` is needed for reauthentication and documented adapter-specific helpers. Do not use it for normal device commands; use `HomeController.execute`.
 
-There is not yet a uniform remove/sign-out API in `HomeController`. Do not build UI that promises integration removal until that backend gap is closed.
+### Sign-out and removal
+
+```swift
+try await controller.signOutIntegration(id: integrationID)
+try await controller.removeIntegration(id: integrationID, signOutFirst: true)
+```
+
+`signOutIntegration(id:)` deletes that integration's persisted credentials through its adapter, marks the integration `notConfigured`, keeps the canonical instance/adapter available for reauthentication, and does not remove the device cache. Exact adapter behaviour:
+
+- Tapo: deletes the stored cloud username/password locally;
+- Hive: best-effort remote `ForgetDevice` for the remembered device, then deletes the local session even if remote forget fails;
+- Ring: deletes the local hardware-ID/token session; there is no remote session revocation helper in the current reverse-engineered baseline.
+
+`removeIntegration(id:signOutFirst:)` is destructive local removal. With the default `signOutFirst: true` it attempts sign-out first, but a remote sign-out failure does not block local removal; the failure is emitted as a redacted `.diagnostic` event. It unregisters the adapter and deletes the integration plus its cached/persisted devices. Require explicit UI confirmation before calling it.
 
 ---
 
@@ -152,11 +165,13 @@ Room operations currently available:
 
 ```swift
 let room = try await controller.createRoom(name: "Kitchen", sortOrder: 0)
+let renamed = try await controller.renameRoom(id: room.id, to: "Utility")
 try await controller.assignDevice(device.id, to: room.id)
 try await controller.assignDevice(device.id, to: nil) // unassign
+try await controller.deleteRoom(id: room.id)
 ```
 
-Room rename/delete and multiple-home management are not implemented.
+Room names are trimmed and cannot be empty. Deleting a room does not delete devices; it atomically unassigns them from that room. Multiple-home management is not implemented.
 
 Device room assignment is local HOMEos state. `HomeController` preserves it when adapters refresh full device state.
 
@@ -183,10 +198,14 @@ Important `HomeEventKind` values for the UI:
 
 | Kind | Meaning |
 |---|---|
-| `.deviceUpdated` | Adapter device metadata/capabilities changed or rediscovered. |
-| `.deviceRemoved` | Reserved for future explicit device/integration removal; not emitted for lossy rediscovery. |
+| `.deviceUpdated` | Adapter device metadata/capabilities changed, rediscovered, or room assignment changed. |
+| `.deviceRemoved` | Device removed because its integration was removed; not emitted for lossy rediscovery. |
 | `.deviceStateChanged` | Device state changed. |
 | `.adapterHealthChanged` | Integration health changed. |
+| `.integrationAdded` / `.integrationUpdated` / `.integrationRemoved` | Canonical integration lifecycle changed. |
+| `.roomAdded` / `.roomUpdated` / `.roomRemoved` | Room lifecycle changed. |
+| `.loadingStateChanged` | Live-only backend refresh/command loading transition. |
+| `.commandAccepted` | Command passed facade validation and started adapter execution. |
 | `.commandCompleted` | Command completed through the facade. |
 | `.commandFailed` | Command failed or was rejected. |
 | `.ringMotion` | Ring motion appeared in cloud history; polling-delayed, not realtime. |
@@ -195,11 +214,37 @@ Important `HomeEventKind` values for the UI:
 
 AI event cases exist in the enum for forward compatibility but are not produced by the implemented backend milestone.
 
+`.loadingStateChanged` is live-only UI feedback and is not durable activity history. The durable activity stream intentionally excludes ephemeral loading transitions.
+
 `AdapterEvent.devicesChanged` is a full adapter snapshot, but discovery can be lossy (especially Tapo UDP). `HomeController` upserts the received devices and preserves missing cached/persisted devices rather than deleting user assignments on transient discovery failure. A missing device is marked stale/unreachable and emits `.deviceStateChanged`; explicit device removal is not implemented yet.
 
 ---
 
-## 6. Devices, capabilities and state
+## 6. Loading state
+
+Read the current backend work snapshot with:
+
+```swift
+let loading = await controller.loadingState()
+```
+
+`LoadingState` contains:
+
+- `refreshingIntegrationIDs: Set<IntegrationID>` — integrations currently inside facade-triggered refresh;
+- `executingDeviceIDs: Set<DeviceID>` — devices currently inside facade command execution;
+- `isBusy: Bool` — true when either set is non-empty.
+
+`.loadingStateChanged` events announce transitions. Payload values are strings/bools because `HomeEvent.payload` uses `StateValue`:
+
+- `isBusy`;
+- comma-separated `refreshingIntegrationIDs`;
+- comma-separated `executingDeviceIDs`.
+
+Use this for spinners/disable states. Authentication and configuration calls are direct `async` calls, so their local button/page loading state belongs to the UI rather than this backend snapshot.
+
+---
+
+## 7. Devices, capabilities and state
 
 A `Device` is a value type with stable identity:
 
@@ -264,7 +309,7 @@ Hive cannot atomically apply colour temperature and brightness in the pinned ups
 
 ---
 
-## 7. Adapter health semantics
+## 8. Adapter health semantics
 
 Read health snapshots with `adapterHealth()` and update from `.adapterHealthChanged` events.
 
@@ -284,7 +329,7 @@ Health may include a redacted message, retry time and affected capabilities. Do 
 
 ---
 
-## 8. Ecosystem-specific behavior the UI must expose honestly
+## 9. Ecosystem-specific behavior the UI must expose honestly
 
 ### Tapo
 
@@ -326,7 +371,7 @@ These are adapter-specific helpers, not generic capabilities. They throw when th
 
 ---
 
-## 9. Errors and user-facing presentation
+## 10. Errors and user-facing presentation
 
 Public errors are typed but still need UI copy. Important categories:
 
@@ -342,14 +387,13 @@ Messages are intended to be redacted, but UI should present concise copy rather 
 
 ---
 
-## 10. Explicitly not available in this backend milestone
+## 11. Explicitly not available in this backend milestone
 
 Do not design UI that depends on these yet:
 
 - SwiftUI/frontend code itself;
 - AI assistant service or AI confirmation pipeline;
-- uniform integration removal/sign-out across all ecosystems;
-- room rename/delete or multi-home management;
+- multi-home management;
 - Ring realtime push, WebRTC live view or guaranteed missed-event collection while suspended;
 - heating/hot-water schedule editing;
 - background execution guarantees;
@@ -359,7 +403,7 @@ These are product gaps, not hidden functionality.
 
 ---
 
-## 11. UI implementation rules
+## 12. UI implementation rules
 
 1. Use `HomeController` for snapshots, rooms, commands, refresh and lifecycle.
 2. Use adapter objects directly only for interactive authentication and the documented Ring media/history helpers.

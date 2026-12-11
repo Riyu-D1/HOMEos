@@ -1,6 +1,6 @@
 import Foundation
 
-public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
+public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, SigningOutAdapter {
     public typealias Sleep = @Sendable (TimeInterval) async -> Void
 
     public let integrationID: IntegrationID

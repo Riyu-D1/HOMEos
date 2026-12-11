@@ -12,7 +12,7 @@ struct TapoDeviceContext: Sendable {
     var identityMismatch: Bool = false
 }
 
-public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
+public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, SigningOutAdapter {
     public typealias DiscoveryProvider = @Sendable () async throws -> [TapoDiscoveredDevice]
 
     public let integrationID: IntegrationID
@@ -59,6 +59,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         started = true
         credentials = try await loadCredentials()
         guard credentials != nil else {
+            started = false
             publishHealth(AdapterHealth(state: .needsAuthentication, message: "Tapo username and password are required"))
             return
         }
@@ -68,6 +69,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
             publishHealth(AdapterHealth(state: .ready, message: nil))
             startPollingIfNeeded()
         } catch {
+            started = false
             let state: AdapterHealthState = isAuthenticationError(error) ? .needsAuthentication : .offline
             publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? Date().addingTimeInterval(30) : nil))
             throw error
@@ -259,6 +261,17 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
 
     public func cancelAuthentication() async {
         publishHealth(AdapterHealth(state: .needsAuthentication, message: "Tapo authentication was cancelled"))
+    }
+
+    public func signOut() async throws {
+        pollingTask?.cancel()
+        pollingTask = nil
+        started = false
+        contexts = [:]
+        credentials = nil
+        let empty: TapoCredentials? = nil
+        try await credentialStore.setValue(empty, for: credentialKey())
+        publishHealth(.notConfigured)
     }
 
     private func initializeContext(endpoint: TapoDiscoveredDevice, credentials: TapoCredentials) async throws -> TapoDeviceContext {

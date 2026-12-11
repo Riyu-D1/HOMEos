@@ -133,6 +133,13 @@ public actor PersistenceController {
         }
     }
 
+    public func deleteRoomAndUnassignDevices(id: RoomID) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE devices SET roomID = NULL WHERE roomID = ?", arguments: [id.rawValue])
+            try db.execute(sql: "DELETE FROM rooms WHERE id = ?", arguments: [id.rawValue])
+        }
+    }
+
     public func saveIntegration(_ integration: IntegrationInstance) throws {
         let configJSON = String(data: try encoder.encode(integration.config), encoding: .utf8) ?? "{}"
         let healthJSON = String(data: try encoder.encode(integration.health), encoding: .utf8) ?? "{}"
@@ -166,6 +173,13 @@ public actor PersistenceController {
                     updatedAt: Date(timeIntervalSince1970: row["updatedAt"])
                 )
             }
+        }
+    }
+
+    public func deleteIntegrationAndDevices(id: IntegrationID) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "DELETE FROM integration_instances WHERE id = ?", arguments: [id.rawValue])
+            try db.execute(sql: "DELETE FROM devices WHERE integrationID = ?", arguments: [id.rawValue])
         }
     }
 
