@@ -37,7 +37,7 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | Area | Status | Evidence |
 |---|---|---|
 | HomeCore foundation | macOS `swift build` passes | domain model, adapter protocol, persistence, credential-store abstraction, event bus, `HomeController` facade |
-| Complete HomeCore test suite | **94 tests in 17 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac after the frontend-contract milestone |
+| Complete HomeCore test suite | **94 tests in 17 suites pass on macOS** | plain `swift test` and `scripts/test-local.sh` on the cloud Mac at the unsigned-IPA milestone |
 | Tapo KLAP v1/v2 crypto | fixture/reference-vector tested | exact upstream-derived vectors for auth hashes, handshake digests, AES-CBC payloads, sequence/signature validation |
 | Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough |
 | Tapo UDP discovery framing | reference-vector tested | XOR algorithm, CRC32, modern discovery header/CRC framing, RSA OAEP-SHA1 round trip |
@@ -62,10 +62,27 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 | Frontend integration lifecycle facade | unit tested with in-memory persistence/fake adapters | canonical integration factory, configure/restore/lookup, persistent production database path, adapter-health persistence |
 | Lossy rediscovery safety | unit tested | `.devicesChanged` refreshes preserve missing cached/persisted devices and room assignments while marking them stale/unreachable |
 | Frontend contract/licensing documentation | documentation complete, not runtime evidence | `docs/frontend-contract.md` and `docs/licenses.md` now exist and describe implemented APIs/gaps/provenance |
-| Unsigned TrollStore IPA script | built and structurally validated locally | `scripts/build-unsigned-ipa.sh` produced `build/unsigned-ipa/HOMEos-unsigned.ipa`; arm64 executable reports minimum iOS 15.0; ad-hoc signature embeds TrollStore keychain entitlements |
+| Unsigned TrollStore IPA script | built and structurally validated locally | `scripts/build-unsigned-ipa.sh` produced `build/unsigned-ipa/HOMEos-unsigned.ipa`; arm64 executable reports minimum iOS 15.0; ad-hoc signature embeds TrollStore keychain/multicast entitlements |
 | iOS simulator smoke test | passed on an available modern iPad simulator | `scripts/test-ios-simulator.sh` installed/launched the smoke shell and observed `HOMEOS_SIMULATOR_TEST: PASS` for HomeCore startup, Keychain CRUD and Security RSA key generation |
 | Keychain/Security unit tests | pass on macOS | two focused Swift Testing tests cover Keychain CRUD/update/delete and Security RSA key generation |
 | Foreground resume | unit tested | adapters are restarted before refresh after backgrounding |
+
+## Backend definition-of-done audit — 2026-12-11
+
+| Requirement | Honest status | Evidence/gap |
+|---|---|---|
+| Tapo, Hive and Ring adapters work through the capability model and `HomeController` | **Implemented and fixture/unit verified; not live verified** | 94/94 macOS tests pass, including adapter command/capability routing tests with fake transports/responses. No real account or device has been contacted. |
+| `homecore-cli` can log in, list devices and control each ecosystem | **Implemented; not live verified** | Fake-adapter tests cover login continuation, list output, command parsing, matching, validation and sensitive-command gates for all three integrations. Production executable smoke tests run without credentials. |
+| `swift test` green | **Yes locally; no CI result** | 94 tests in 17 suites pass with both `swift test` and `./scripts/test-local.sh` on the cloud Mac. |
+| iOS 15 xcodebuild passes | **Yes locally as a compile/package check; not an iOS 15 runtime test** | Generic iOS Release build succeeds inside `scripts/build-unsigned-ipa.sh`; linked executable is arm64 with minimum iOS 15.0. The cloud image has no iPadOS 15 simulator runtime. |
+| Simulator Keychain/Security tests pass | **Yes as an app smoke test on a modern simulator; not the full Swift test suite and not iOS 15** | `scripts/test-ios-simulator.sh` observes `HOMEOS_SIMULATOR_TEST: PASS` for `HomeController` startup, Keychain CRUD/update/delete and Security RSA generation on an available iPadOS 26.5 iPad simulator. SwiftPM's simulator XCTest host could not receive the required Keychain entitlement, so the unit suite itself is macOS-only. |
+| Unsigned `.ipa` builds | **Yes locally; physical install unverified** | `scripts/build-unsigned-ipa.sh` produces `build/unsigned-ipa/HOMEos-unsigned.ipa` with no Apple identity, an ad-hoc/fake signature, TrollStore keychain/multicast entitlements and validated ZIP/plist/Mach-O structure. It has not been installed through TrollStore on the iPad mini 4. |
+| CI green on main | **No** | All stacked PR checks currently fail before usable logs (`BlobNotFound`). The repository is still private at the time of this audit; private-repo Actions billing is the leading hypothesis. Nothing has merged to `main`, so there is no green-main result. |
+| `docs/frontend-contract.md` fully describes the UI-phase API | **Yes, with gaps explicitly stated** | The contract covers startup/lifecycle, canonical integrations, restoration, interactive auth, snapshots/events, room assignment, capability/state/command mapping, sensitive commands, adapter health, ecosystem caveats, Ring helper APIs, credential rules and unavailable features. |
+| `docs/progress.md` and `docs/HANDOFF.md` honest/current | **Yes after this audit** | Remaining gaps are listed here and in `docs/HANDOFF.md`. |
+| PRs merged into main | **No** | Stack #8 is open: PRs #6, #7, #9, #10 and #11 are mergeable but unmerged because checks are failing and the repository visibility/billing blocker is unresolved. Current `main` remains `94ad0c26d035fc37b7231ba543ae11185fc7f3d9`. |
+
+The backend implementation therefore reaches the requested code/test/package milestone locally, but it does **not** yet meet the full definition of done because CI/main merging and physical/live validation are unresolved.
 
 ## Implemented but not yet proven against real devices or live accounts
 
@@ -113,7 +130,7 @@ The cloud Mac does **not** reproduce several environment blockers recorded from 
 ## Environment blockers
 
 - Local plain `swift test` fails before running tests with `no such module 'Testing'` because `xcode-select` points at Command Line Tools and the Xcode licence is not accepted. Use `./scripts/test-local.sh` locally; the final run passed 58 tests in 14 suites.
-- Local `xcodebuild`/iOS validation exits 69 until the Xcode licence is accepted with administrator privileges (`sudo xcodebuild -license`). `.github/workflows/ci.yml` has been added and does trigger on push/PR, but the first macOS jobs failed before any step because GitHub reports failed account payments/spending-limit restrictions; no CI build/test result is available yet.
+- Local `xcodebuild`/iOS validation exits 69 until the Xcode licence is accepted with administrator privileges (`sudo xcodebuild -license`). `.github/workflows/ci.yml` exists and triggers on push/PR, but every macOS job so far has failed before usable logs became available. Log fetches return `BlobNotFound`; private-repository Actions billing/spending-limit state is the leading hypothesis, not a verified fact. No CI build/test result is available yet.
 - The Mac's system disk was nearly full during earlier implementation. HOMEos build artifacts were cleaned once with `swift package clean`; no user data was removed. Disk space is sufficient at the time of this update, but the broader disk issue still needs attention.
 
 ## Security and credential handling notes
