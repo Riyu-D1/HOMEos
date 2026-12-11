@@ -15,12 +15,20 @@ actor TapoKlapSmartFixtureDevice {
     private(set) var effectEnabled = false
     private(set) var activeEffectID = "L1"
     private(set) var plaintextMethods: [String] = []
+    private var networkFailureEnabled = false
 
     init(credentials: TapoCredentials) {
         self.credentials = credentials
     }
 
+    func setNetworkFailureEnabled(_ enabled: Bool) {
+        networkFailureEnabled = enabled
+    }
+
     func handle(_ request: HTTPRequest) throws -> HTTPResponse {
+        if networkFailureEnabled {
+            throw TapoTransportError.transport("fixture network unavailable")
+        }
         switch request.url.path {
         case "/app/handshake1":
             guard let localSeed = request.body, localSeed.count == 16 else {
@@ -342,6 +350,29 @@ struct TapoAdapterTests {
         let methods = await server.plaintextMethods
         #expect(methods.contains("set_device_info"))
         #expect(methods.contains("set_dynamic_light_effect_rule_enable"))
+        await adapter.stop()
+    }
+
+    @Test func refreshFailureMarksTapoOfflineAndRecoveryRestoresReadyHealth() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        #expect(await adapter.healthSnapshot.state == .ready)
+
+        await server.setNetworkFailureEnabled(true)
+        do {
+            try await adapter.refreshAll()
+            Issue.record("Tapo refresh unexpectedly succeeded while the fixture network was unavailable")
+        } catch TapoTransportError.transport {
+        }
+        let offlineHealth = await adapter.healthSnapshot
+        #expect(offlineHealth.state == .offline)
+        #expect(offlineHealth.retryAt != nil)
+
+        await server.setNetworkFailureEnabled(false)
+        try await adapter.refreshAll()
+        #expect(await adapter.healthSnapshot.state == .ready)
         await adapter.stop()
     }
 

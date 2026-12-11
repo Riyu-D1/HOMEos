@@ -63,6 +63,7 @@ actor TapoSmartProtocol {
                 await transport.reset()
                 throw TapoTransportError.unsupported(message)
             } catch TapoTransportError.transport(let message) {
+                await transport.reset()
                 guard attempt < retryCount else { throw TapoTransportError.transport(message) }
                 attempt += 1
             }

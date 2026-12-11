@@ -107,6 +107,7 @@ Verified in [`kasa/transports/klaptransport.py`](https://github.com/python-kasa/
   - a 28-byte signature prefix from `sha256("ldk" + local_seed + remote_seed + user_hash)[:28]`.
 - Each encrypted command uses AES-CBC/PKCS7 with the sequence encoded into the IV. The message is prefixed by a SHA-256 signature over signature prefix + sequence + ciphertext. The sequence increments per request.
 - iOS implementation therefore needs SHA-1, SHA-256, MD5, AES-CBC/PKCS7 and secure random bytes. These are available through CryptoKit/CommonCrypto/Security, though MD5 may require CommonCrypto or a small implementation depending on SDK visibility.
+- Fixture failure-injection exposed one implementation-specific recovery rule: because the client increments the KLAP sequence before the encrypted request can reach the device, a transport failure desynchronises the session even when the device never saw the request. Transport failures must reset the KLAP session before retrying/returning the failure, or recovery is blocked by later signature mismatches.
 
 ### Legacy `securePassthrough`
 
