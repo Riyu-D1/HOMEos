@@ -720,7 +720,7 @@ flowchart TB
 
 ### Provider abstraction
 
-Providers are HTTPS clients only. No on-device model. Implemented shapes:
+Providers are HTTPS-only clients. No on-device model or plaintext custom endpoint is permitted. Implemented shapes:
 
 - `OpenAICompatibleAIProvider` for OpenAI-compatible chat completions with JSON-object responses;
 - `AnthropicAIProvider` for Anthropic messages text responses;
