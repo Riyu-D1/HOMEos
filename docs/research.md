@@ -317,6 +317,12 @@ The pinned pyhive 1.0.10 anonymised fixture (`src/data/data.json`) has:
 
 The MIT licence makes this fixture much safer to use as a reference than the Tapo GPL corpus. If copied/adapted, include attribution and the MIT licence text.
 
+## 2.7 Live negative-authentication evidence — 2026-12-11
+
+A deliberately invalid `example.com` Hive login was attempted once through `homecore-cli` with sanitized HTTP capture enabled. Live behaviour matched the ported shape through the rejection boundary: the SSO page exposed the expected Cognito pool/client script values, password SRP began with `USER_SRP_AUTH`, Cognito returned `PASSWORD_VERIFIER`, and the verifier challenge was rejected with `400 NotAuthorizedException` / `Incorrect username or password.` HOMEos mapped that to `Hive password was rejected` and CLI exit 2. The capture contained no raw fake username, password, SRP secret or account identifier markers after sanitiser correction.
+
+This validates live SSO scraping and the SRP wire path only up to wrong-password rejection. It does **not** validate a successful login, SMS 2FA, remembered-device registration, token refresh, Beekeeper acceptance or any real Hive device.
+
 ---
 
 # 3. Ring
@@ -491,11 +497,13 @@ The first native Ring baseline now exists in `Sources/HomeCore/Ring/` and is fix
 
 Important limits verified by design rather than live devices:
 
-- no live Ring account or camera has been contacted;
+- no valid live Ring account or camera has been contacted;
 - realtime motion/ding push is not implemented because the reference implementation depends on Android FCM push-receiver semantics;
 - live view/WebRTC is not implemented because robust native WebRTC playback is a poor fit for the iPad mini 4/A8 target and the user forbids a server/bridge;
 - event freshness is therefore normally up to the one-minute poll interval plus Ring cloud/history latency;
 - exact subscription, Ring Edge/end-to-end-encryption and per-model light/siren behaviour still need real-account validation if the user later chooses to provide a test account interactively.
+
+Live negative-login evidence on 2026-12-11 is inconclusive rather than a wire-shape proof: a deliberately invalid `example.com` login through HOMEos received HTTP 406 `text/plain` from Cloudflare at `oauth.ring.com`. A direct curl probe from the same VM using `ring-client-api`'s JSON/no-Basic shape also received 406, so the current evidence does not isolate account rejection, cloud-edge/TLS blocking, or wire-shape drift. This must be retested from the user's network and then with a valid interactively supplied account before changing the pinned wire format.
 
 
 ---
