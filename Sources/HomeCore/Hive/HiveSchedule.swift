@@ -189,7 +189,7 @@ enum HiveScheduleCodec {
                     guard let target = value["target"]?.doubleValue else {
                         throw HiveError.invalidResponse("Hive heating schedule slot is missing target")
                     }
-                    return HiveScheduleSlot(startMinute: start, value: .heating(targetCelsius: roundTemperature(temperatureToCelsius(target, unit: temperatureUnit))))
+                    return HiveScheduleSlot(startMinute: start, value: .heating(targetCelsius: temperatureToCelsius(target, unit: temperatureUnit)))
                 case .hotWater:
                     guard let status = value["status"]?.stringValue else {
                         throw HiveError.invalidResponse("Hive hot-water schedule slot is missing status")
@@ -278,10 +278,6 @@ enum HiveScheduleCodec {
 
     private static func temperatureToCelsius(_ value: Double, unit: String) -> Double {
         unit.uppercased() == "F" ? (value - 32) * 5 / 9 : value
-    }
-
-    private static func roundTemperature(_ value: Double) -> Double {
-        (value * 10).rounded() / 10
     }
 
     private static func roundWireTemperature(_ value: Double) -> Double {

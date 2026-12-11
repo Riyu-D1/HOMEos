@@ -332,20 +332,20 @@ struct HiveAdapterTests {
     @Test func fahrenheitHeatingSchedulesConvertOnlyAtTheWireBoundary() async throws {
         let server = try HiveFixtureCloud()
         await server.setUserTemperatureUnit("F")
-        await server.setProductStateValue(productID: "heating-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["target": .number(68)])))
+        await server.setProductStateValue(productID: "heating-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["target": .number(69)])))
         let (adapter, client, _) = try await makeAdapter(server: server)
         try await adapter.start()
         let devices = try await adapter.discoverDevices()
         let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
 
         let schedule = try await adapter.heatingSchedule(deviceID: heating.id)
-        #expect(schedule.days[.monday]?.first?.value == .heating(targetCelsius: 20))
-        try await adapter.replaceHeatingSchedule(deviceID: heating.id, with: heatingSchedule(targetCelsius: 20))
+        #expect(schedule.days[.monday]?.first?.value == .heating(targetCelsius: (69 - 32) * 5 / 9))
+        try await adapter.replaceHeatingSchedule(deviceID: heating.id, with: schedule)
 
         let requests = await client.requests()
         let write = try #require(requests.last { $0.method == .post && $0.url.path == "/1.0/nodes/heating/heating-synthetic-1" })
         let body = try JSONValue.decode(data: try #require(write.body))
-        #expect(body["schedule"]?["monday"]?.arrayValue?.first?["value"]?["target"]?.doubleValue == 68)
+        #expect(body["schedule"]?["monday"]?.arrayValue?.first?["value"]?["target"]?.doubleValue == 69)
         await adapter.stop()
     }
 
