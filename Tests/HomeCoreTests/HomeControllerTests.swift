@@ -24,6 +24,10 @@ actor MockAdapter: IntegrationAdapter {
         stopCount += 1
     }
 
+    func publishHealth(_ adapterHealth: AdapterHealth) {
+        health.publish(adapterHealth)
+    }
+
     func removeDevice() {
         includeDevice = false
     }
@@ -192,6 +196,33 @@ struct HomeControllerTests {
         try await Task.sleep(nanoseconds: 50_000_000)
         #expect(await controller.device(id: deviceID) != nil)
         #expect(try await persistence.device(id: deviceID) != nil)
+    }
+
+
+    @Test func replacingAdapterCancelsDeviceAndHealthObservers() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        let deviceID = DeviceID(integrationID: "mock", nativeID: "plug")
+        let device = Device(
+            id: deviceID,
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let first = MockAdapter(device: device)
+        let second = MockAdapter(device: device)
+        await controller.registerAdapter(first)
+        await controller.registerAdapter(second)
+
+        for _ in 0..<20 {
+            if await controller.adapterHealth()["mock"]?.state == .ready { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        await first.publishHealth(AdapterHealth(state: .offline, message: "stale adapter"))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        #expect(await controller.adapterHealth()["mock"]?.state == .ready)
     }
 
     @Test func foregroundRestartAdaptersBeforeRefresh() async throws {

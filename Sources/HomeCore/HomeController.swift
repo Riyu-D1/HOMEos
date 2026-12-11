@@ -5,7 +5,7 @@ public actor HomeController {
     private let credentialStore: any CredentialStore
     private let eventBus: HomeEventBus
     private var adapters: [IntegrationID: any IntegrationAdapter] = [:]
-    private var adapterTasks: [IntegrationID: Task<Void, Never>] = [:]
+    private var adapterTasks: [IntegrationID: [Task<Void, Never>]] = [:]
     private var integrationCache: [IntegrationID: IntegrationInstance] = [:]
     private var deviceCache: [DeviceID: Device] = [:]
     private var healthCache: [IntegrationID: AdapterHealth] = [:]
@@ -68,8 +68,10 @@ public actor HomeController {
         for adapter in adapters.values {
             await adapter.stop()
         }
-        for task in adapterTasks.values {
-            task.cancel()
+        for tasks in adapterTasks.values {
+            for task in tasks {
+                task.cancel()
+            }
         }
         adapterTasks.removeAll()
     }
@@ -82,27 +84,35 @@ public actor HomeController {
     }
 
     public func unregisterAdapter(_ integrationID: IntegrationID) async {
-        adapterTasks[integrationID]?.cancel()
-        adapterTasks.removeValue(forKey: integrationID)
+        if let tasks = adapterTasks.removeValue(forKey: integrationID) {
+            for task in tasks {
+                task.cancel()
+            }
+        }
         if let adapter = adapters.removeValue(forKey: integrationID) {
             await adapter.stop()
         }
     }
 
     private func observeAdapter(_ adapter: any IntegrationAdapter) {
-        adapterTasks[adapter.integrationID]?.cancel()
-        adapterTasks[adapter.integrationID] = Task { [weak self] in
+        if let tasks = adapterTasks.removeValue(forKey: adapter.integrationID) {
+            for task in tasks {
+                task.cancel()
+            }
+        }
+        let eventTask = Task { [weak self] in
             guard let self else { return }
             for await event in adapter.eventStream() {
                 await self.handleAdapterEvent(event, integrationID: adapter.integrationID)
             }
         }
-        Task { [weak self] in
+        let healthTask = Task { [weak self] in
             guard let self else { return }
             for await health in adapter.healthStream() {
                 await self.handleAdapterHealth(health, integrationID: adapter.integrationID)
             }
         }
+        adapterTasks[adapter.integrationID] = [eventTask, healthTask]
     }
 
     private func handleAdapterEvent(_ event: AdapterEvent, integrationID: IntegrationID) async {
