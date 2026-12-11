@@ -414,7 +414,7 @@ public struct HomeCoreCLI: Sendable {
             guard words.count == 2 else { throw CLIError.usage("thermostat-setpoint requires celsius") }
             return .setThermostatSetpoint(celsius: try doubleArgument(1, "celsius"))
         case "thermostat-mode":
-            guard words.count == 2, let mode = ThermostatMode(rawValue: words[1].lowercased()) else { throw CLIError.usage("thermostat-mode requires schedule, manual or off") }
+            guard words.count == 2, let mode = ThermostatMode(rawValue: words[1].lowercased()) else { throw CLIError.usage("thermostat-mode requires schedule, manual, heat or off") }
             return .setThermostatMode(mode)
         case "heating-boost":
             guard words.count == 3 else { throw CLIError.usage("heating-boost requires minutes target-celsius") }
@@ -460,7 +460,7 @@ public struct HomeCoreCLI: Sendable {
       color-hsv HUE SATURATION [BRIGHTNESS]
       color-temperature KELVIN [BRIGHTNESS]
       light-effect EFFECT_ID | clear-light-effect
-      thermostat-setpoint CELSIUS | thermostat-mode schedule|manual|off
+      thermostat-setpoint CELSIUS | thermostat-mode schedule|manual|heat|off
       heating-boost MINUTES TARGET_CELSIUS | stop-heating-boost | heat-on-demand on|off
       hot-water-mode schedule|manual|off | hot-water-boost MINUTES | stop-hot-water-boost
       camera-light on|off

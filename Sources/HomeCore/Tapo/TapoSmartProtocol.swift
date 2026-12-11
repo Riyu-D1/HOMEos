@@ -35,6 +35,67 @@ actor TapoSmartProtocol {
         }
     }
 
+    func queryChild(deviceID: String, method: String, params: JSONValue? = nil) async throws -> JSONValue? {
+        let responses = try await queryChild(deviceID: deviceID, requests: [method: params ?? .null])
+        return responses[method] ?? nil
+    }
+
+    func queryChild(deviceID: String, requests: [String: JSONValue]) async throws -> [String: JSONValue?] {
+        let method: String
+        let params: JSONValue
+        if requests.count == 1, let singleMethod = requests.keys.first {
+            method = singleMethod
+            params = requests[singleMethod] ?? .null
+        } else {
+            method = "multipleRequest"
+            let requestObjects: [JSONValue] = requests.keys.sorted().map { childMethod in
+                var object: [String: JSONValue] = ["method": .string(childMethod)]
+                if let childParams = requests[childMethod], childParams != .null {
+                    object["params"] = childParams
+                }
+                return .object(object)
+            }
+            params = .object(["requests": .array(requestObjects)])
+        }
+
+        let response = try await query([
+            "control_child": .object([
+                "device_id": .string(deviceID),
+                "requestData": .object([
+                    "method": .string(method),
+                    "params": params
+                ])
+            ])
+        ])
+        guard let controlResult = response["control_child"] ?? nil else {
+            throw TapoTransportError.invalidResponse("control_child response did not return control_child")
+        }
+        guard let responseData = controlResult["responseData"] else {
+            throw TapoTransportError.invalidResponse("control_child response did not return responseData")
+        }
+        try TapoTransportErrorMapper.validateResponse(responseData, context: "control_child")
+
+        guard let result = responseData["result"] else {
+            return [method: nil]
+        }
+        guard method == "multipleRequest" else {
+            return [method: result]
+        }
+        guard let childResponses = result["responses"]?.arrayValue else {
+            throw TapoTransportError.invalidResponse("control_child multipleRequest response did not contain responses")
+        }
+        var output: [String: JSONValue?] = [:]
+        for item in childResponses {
+            guard let childMethod = item["method"]?.stringValue else { continue }
+            if let errorCode = item["error_code"]?.intValue, errorCode != TapoSmartErrorCode.success {
+                output[childMethod] = nil
+            } else {
+                output[childMethod] = item["result"]
+            }
+        }
+        return output
+    }
+
     private func performQueryWithRetries(_ requests: [String: JSONValue], retryCount: Int = 3) async throws -> [String: JSONValue?] {
         var attempt = 0
         while true {

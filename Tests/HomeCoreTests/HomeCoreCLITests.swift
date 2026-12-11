@@ -191,6 +191,7 @@ struct HomeCoreCLITests {
         #expect(try HomeCoreCLI.command(from: ["clear-light-effect"]) == .clearLightEffect)
         #expect(try HomeCoreCLI.command(from: ["thermostat-setpoint", "21.5"]) == .setThermostatSetpoint(celsius: 21.5))
         #expect(try HomeCoreCLI.command(from: ["thermostat-mode", "manual"]) == .setThermostatMode(.manual))
+        #expect(try HomeCoreCLI.command(from: ["thermostat-mode", "heat"]) == .setThermostatMode(.heat))
         #expect(try HomeCoreCLI.command(from: ["heating-boost", "30", "22"]) == .startHeatingBoost(minutes: 30, targetCelsius: 22))
         #expect(try HomeCoreCLI.command(from: ["stop-heating-boost"]) == .stopHeatingBoost)
         #expect(try HomeCoreCLI.command(from: ["heat-on-demand", "on"]) == .setHeatOnDemand(true))

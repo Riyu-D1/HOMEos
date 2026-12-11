@@ -282,9 +282,11 @@ Always drive available controls from `capabilities`, never from device name/mode
 | `.hotWater` | `.setHotWaterMode(_:)`, `.startHotWaterBoost(minutes:)`, `.stopHotWaterBoost` | `.hotWaterMode`, `.boostRemainingMinutes` |
 | `.camera` | no generic stream/snapshot command yet | capability metadata only |
 | `.motionSensor` | read-only | `.motionDetected` |
+| `.temperatureSensor` | read-only | `.temperatureCelsius` |
+| `.humiditySensor` | read-only | `.humidityPercent` |
 | `.motionEvents` | read-only/event capability | event stream/history, not necessarily current state |
 | `.dingEvents` | read-only/event capability | event stream/history |
-| `.battery` | read-only | `.batteryPercent` |
+| `.battery` | read-only | `.batteryPercent`, `.batteryLow` |
 | `.connectivity` | read-only | `.online`, `.signalStrength` |
 | `.energyMetering` | read-only | `.energyWatts`, `.todayEnergyKWh`, `.monthEnergyKWh` |
 | `.contactSensor` | read-only | `.contactOpen` |
@@ -417,7 +419,10 @@ Health may include a redacted message, retry time and affected capabilities. Do 
 - Direct local LAN control; no cloud service is used by the adapter.
 - UDP discovery and local-network permission are required on iOS.
 - Login validates the TP-Link/Tapo account against discovered local devices. A login attempt on a LAN with no compatible discovered device can fail even if the account credentials are correct.
-- Implemented first scope is SMART plugs/bulbs/switches: power plus evidenced brightness/HSV/colour-temperature/light-effect/energy capabilities. While a dynamic light effect is active, brightness state comes from that effect's first `color_status_list` entry; brightness writes edit the active rule with `edit_dynamic_light_effect_rule`. Activating an effect first copies the current brightness into the target rule, then enables it.
+- Implemented first scope is SMART plugs/bulbs/switches plus evidenced hub/power-strip children: power for child plugs/switches, temperature/humidity/contact/motion sensor state, battery state, and TRV target-temperature control. Parent hubs and power-strip parents do **not** expose aggregate power unless their own `device_on` field is present. Child writes are wrapped in upstream-compatible `control_child` envelopes; child connectivity comes from the parent-reported `status` field and offline children reject writes before network I/O.
+- While a dynamic light effect is active, brightness state comes from that effect's first `color_status_list` entry; brightness writes edit the active rule with `edit_dynamic_light_effect_rule`. Activating an effect first copies the current brightness into the target rule, then enables it.
+- Tapo TRVs expose `.heat`/`.off` thermostat modes, matching the heat/off HVAC mode mapping used by Home Assistant for the upstream frost-protection switch: `.off` writes `frost_protection_on=true`, `.heat` writes it false, and setpoint writes also clear frost protection. `.heatingAction` remains the separate operating-state projection (`heating`, `idle`, `off` or `unknown`). No schedule mode is exposed because the periodic child state does not identify whether a smart-control schedule is active. Temperature-unit conversion occurs at the adapter boundary; canonical state is Celsius.
+- Tapo sensor state is foreground poll-derived state, not realtime trigger history. Water-leak/button and other unmodelled child categories may appear only with evidenced connectivity/battery state until accurate capabilities exist. Child energy metering and advanced child light effects are not currently exposed.
 - Polling is foreground-only. If broadcast rediscovery finds no endpoints, startup falls back to direct refresh of already known devices before reporting offline. Rejected credentials surface as `.needsAuthentication`; unsupported-only discovery surfaces as `.unsupported`, not a transient retry. IP changes/device churn need live validation.
 
 ### Hive

@@ -12,6 +12,8 @@ public enum CapabilityKind: String, Codable, Sendable, CaseIterable {
     case hotWater
     case camera
     case motionSensor
+    case temperatureSensor
+    case humiditySensor
     case motionEvents
     case dingEvents
     case battery
@@ -25,6 +27,7 @@ public enum CapabilityKind: String, Codable, Sendable, CaseIterable {
 public enum ThermostatMode: String, Codable, Sendable, CaseIterable {
     case schedule
     case manual
+    case heat
     case off
 }
 
@@ -132,6 +135,14 @@ public struct MotionSensorCapability: Hashable, Codable, Sendable {
     public init() {}
 }
 
+public struct TemperatureSensorCapability: Hashable, Codable, Sendable {
+    public init() {}
+}
+
+public struct HumiditySensorCapability: Hashable, Codable, Sendable {
+    public init() {}
+}
+
 public struct EventCapability: Hashable, Codable, Sendable {
     public var expiresAfterSeconds: Int?
     public init(expiresAfterSeconds: Int? = nil) { self.expiresAfterSeconds = expiresAfterSeconds }
@@ -174,6 +185,8 @@ public enum Capability: Hashable, Codable, Sendable {
     case hotWater(HotWaterCapability)
     case camera(CameraCapability)
     case motionSensor(MotionSensorCapability)
+    case temperatureSensor(TemperatureSensorCapability)
+    case humiditySensor(HumiditySensorCapability)
     case motionEvents(EventCapability)
     case dingEvents(EventCapability)
     case battery(BatteryCapability)
@@ -196,6 +209,8 @@ public enum Capability: Hashable, Codable, Sendable {
         case .hotWater: return .hotWater
         case .camera: return .camera
         case .motionSensor: return .motionSensor
+        case .temperatureSensor: return .temperatureSensor
+        case .humiditySensor: return .humiditySensor
         case .motionEvents: return .motionEvents
         case .dingEvents: return .dingEvents
         case .battery: return .battery
