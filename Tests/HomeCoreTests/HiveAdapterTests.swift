@@ -240,6 +240,51 @@ struct HiveAdapterTests {
         #expect(earlySunday.next.startsAt == isoDate("2025-01-12T05:00:00Z"))
     }
 
+    @Test func scheduleNowNextLaterPrefersRealSlotWhenSpringForwardCollapsesMinutes() throws {
+        let collisionSlots = [
+            HiveScheduleSlot(startMinute: 60, value: .heating(targetCelsius: 18)),
+            HiveScheduleSlot(startMinute: 120, value: .heating(targetCelsius: 21))
+        ]
+        let schedule = try HiveWeeklySchedule(
+            kind: .heating,
+            timeZoneIdentifier: "Europe/London",
+            days: Dictionary(uniqueKeysWithValues: HiveScheduleDay.allCases.map { ($0, collisionSlots) })
+        )
+        let query = isoDate("2025-03-30T01:30:00Z")
+
+        let progression = try #require(schedule.nowNextLater(at: query))
+
+        #expect(progression.now.day == .sunday)
+        #expect(progression.now.slot.startMinute == 120)
+        #expect(progression.now.startsAt == isoDate("2025-03-30T01:00:00Z"))
+        #expect(progression.now.endsAt == isoDate("2025-03-31T00:00:00Z"))
+        #expect(progression.next.slot.startMinute == 60)
+        #expect(progression.next.startsAt == isoDate("2025-03-31T00:00:00Z"))
+        #expect(progression.now.endsAt > progression.now.startsAt)
+    }
+
+    @Test func scheduleNowNextLaterStaysChronologicalAcrossClockChanges() throws {
+        let schedule = try heatingSchedule(targetCelsius: 20, starts: [60, 120, 180, 960])
+        let queries = [
+            "2025-03-29T12:00:00Z",
+            "2025-03-30T00:30:00Z",
+            "2025-03-30T01:30:00Z",
+            "2025-10-25T12:00:00Z",
+            "2025-10-26T00:30:00Z",
+            "2025-10-26T01:30:00Z"
+        ]
+
+        for queryString in queries {
+            let query = isoDate(queryString)
+            let progression = try #require(schedule.nowNextLater(at: query))
+            #expect(progression.now.startsAt <= query)
+            #expect(progression.now.startsAt < progression.next.startsAt)
+            #expect(progression.next.startsAt < progression.later.startsAt)
+            #expect(progression.now.endsAt == progression.next.startsAt)
+            #expect(progression.next.endsAt == progression.later.startsAt)
+        }
+    }
+
     @Test func heatingScheduleReadsCanonicalCelsiusAndAccountTimezone() async throws {
         let server = try HiveFixtureCloud()
         await server.setProductStateValue(productID: "heating-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["target": .number(20)])))

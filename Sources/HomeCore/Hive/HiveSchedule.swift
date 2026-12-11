@@ -155,10 +155,11 @@ public struct HiveWeeklySchedule: Hashable, Codable, Sendable {
         let orderedDays = HiveScheduleDay.allCases
         let todayIndex = (calendar.component(.weekday, from: date) + 5) % 7
         let startOfToday = calendar.startOfDay(for: date)
-        var futureSlots: [(day: HiveScheduleDay, slot: HiveScheduleSlot, startsAt: Date)] = []
+        var occurrences: [(day: HiveScheduleDay, slot: HiveScheduleSlot, startsAt: Date, exactLocalTime: Bool)] = []
 
-        for dayOffset in 0..<7 {
-            let day = orderedDays[(todayIndex + dayOffset) % 7]
+        // Materialize nearby wall-clock occurrences directly; adding whole weeks can reorder instants across clock changes.
+        for dayOffset in -8...8 {
+            let day = orderedDays[((todayIndex + dayOffset) % 7 + 7) % 7]
             guard let slots = days[day],
                   let dayStart = calendar.date(byAdding: .day, value: dayOffset, to: startOfToday) else { continue }
             for slot in slots {
@@ -166,28 +167,40 @@ public struct HiveWeeklySchedule: Hashable, Codable, Sendable {
                 components.hour = slot.startMinute / 60
                 components.minute = slot.startMinute % 60
                 components.second = 0
-                guard var startsAt = calendar.date(from: components) else { continue }
-                if startsAt <= date {
-                    guard let nextWeek = calendar.date(byAdding: .day, value: 7, to: startsAt) else { continue }
-                    startsAt = nextWeek
-                }
-                futureSlots.append((day, slot, startsAt))
+                guard let startsAt = calendar.date(from: components) else { continue }
+                let resolved = calendar.dateComponents([.hour, .minute], from: startsAt)
+                let exactLocalTime = resolved.hour == slot.startMinute / 60 && resolved.minute == slot.startMinute % 60
+                occurrences.append((day, slot, startsAt, exactLocalTime))
             }
         }
 
-        let sorted = futureSlots.sorted { $0.startsAt < $1.startsAt }
-        guard sorted.count >= 3,
-              let latestFuture = sorted.last,
-              let nowStart = calendar.date(byAdding: .day, value: -7, to: latestFuture.startsAt) else {
+        occurrences.sort { lhs, rhs in
+            if lhs.startsAt != rhs.startsAt { return lhs.startsAt < rhs.startsAt }
+            if lhs.exactLocalTime != rhs.exactLocalTime { return !lhs.exactLocalTime && rhs.exactLocalTime }
+            return lhs.slot.startMinute < rhs.slot.startMinute
+        }
+        // A nonexistent spring-forward minute can resolve onto a real slot; keep the exact slot rather than a zero-length duplicate.
+        var uniqueOccurrences: [(day: HiveScheduleDay, slot: HiveScheduleSlot, startsAt: Date, exactLocalTime: Bool)] = []
+        for occurrence in occurrences {
+            if let last = uniqueOccurrences.last, last.startsAt == occurrence.startsAt {
+                uniqueOccurrences[uniqueOccurrences.count - 1] = occurrence
+            } else {
+                uniqueOccurrences.append(occurrence)
+            }
+        }
+
+        guard let nowIndex = uniqueOccurrences.lastIndex(where: { $0.startsAt <= date }),
+              nowIndex + 3 < uniqueOccurrences.count else {
             return nil
         }
-        let next = sorted[0]
-        let later = sorted[1]
-        let laterEnd = sorted[2]
+        let now = uniqueOccurrences[nowIndex]
+        let next = uniqueOccurrences[nowIndex + 1]
+        let later = uniqueOccurrences[nowIndex + 2]
+        let laterEnd = uniqueOccurrences[nowIndex + 3].startsAt
         return HiveScheduleNowNextLater(
-            now: HiveScheduleOccurrence(day: latestFuture.day, slot: latestFuture.slot, startsAt: nowStart, endsAt: next.startsAt),
+            now: HiveScheduleOccurrence(day: now.day, slot: now.slot, startsAt: now.startsAt, endsAt: next.startsAt),
             next: HiveScheduleOccurrence(day: next.day, slot: next.slot, startsAt: next.startsAt, endsAt: later.startsAt),
-            later: HiveScheduleOccurrence(day: later.day, slot: later.slot, startsAt: later.startsAt, endsAt: laterEnd.startsAt)
+            later: HiveScheduleOccurrence(day: later.day, slot: later.slot, startsAt: later.startsAt, endsAt: laterEnd)
         )
     }
 
