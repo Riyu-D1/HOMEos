@@ -199,17 +199,17 @@ private actor BlockingDiscoveryGate {
 }
 
 struct TapoAdapterTests {
-    private func makeAdapter(server: TapoKlapSmartFixtureDevice) async throws -> (TapoAdapter, ScriptedHTTPClient) {
+    private func makeAdapter(server: TapoKlapSmartFixtureDevice, storedCredentials: TapoCredentials? = nil, deviceType: String = "SMART.TAPOBULB") async throws -> (TapoAdapter, ScriptedHTTPClient) {
         let client = ScriptedHTTPClient { request in
             try await server.handle(request)
         }
         let store = InMemoryCredentialStore()
-        try await store.setValue(server.credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        try await store.setValue(storedCredentials ?? server.credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
         let instance = IntegrationInstance(id: "tapo-test", kind: .tapo, displayName: "Tapo Test")
         let endpoint = TapoDiscoveredDevice(
             host: "192.0.2.30",
             discoveryPort: 20002,
-            deviceType: "SMART.TAPOBULB",
+            deviceType: deviceType,
             deviceModel: "L530",
             deviceID: "fixture-device-id",
             encryptionType: .klap,
@@ -278,6 +278,33 @@ struct TapoAdapterTests {
         _ = try await adapter.execute(.setPower(false), on: deviceID)
         #expect(await server.deviceOn == false)
         await adapter.stop()
+    }
+
+    @Test func rejectedTapoCredentialsPublishNeedsAuthenticationInsteadOfOfflineRetry() async throws {
+        let serverCredentials = TapoCredentials(username: "fixture@example.com", password: "correct-password")
+        let storedCredentials = TapoCredentials(username: "fixture@example.com", password: "wrong-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: serverCredentials)
+        let (adapter, _) = try await makeAdapter(server: server, storedCredentials: storedCredentials)
+
+        do {
+            try await adapter.start()
+            Issue.record("Tapo start unexpectedly succeeded with rejected credentials")
+        } catch {}
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        #expect(await adapter.isStarted == false)
+    }
+
+    @Test func unsupportedOnlyTapoDiscoveryPublishesUnsupportedInsteadOfOfflineRetry() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server, deviceType: "SMART.TAPOCAMERA")
+
+        do {
+            try await adapter.start()
+            Issue.record("Tapo start unexpectedly succeeded with only unsupported devices")
+        } catch {}
+        #expect(await adapter.healthSnapshot.state == .unsupported)
+        #expect(await adapter.isStarted == false)
     }
 
     @Test func adapterExecutesPowerBrightnessColorAndEffectCommands() async throws {
