@@ -26,6 +26,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     private var sessionCreatedAt: Date?
     private var credentialEpoch = 0
     private var started = false
+    private var nextPollNotBefore: Date?
     private var seenEventIDs: [DeviceID: Set<String>] = [:]
     private var seenEventOrder: [DeviceID: [String]] = [:]
     private var establishedEventDeviceIDs: Set<DeviceID> = []
@@ -106,6 +107,9 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
 
     public func refreshAll() async throws {
         publishEventHistoryOutcomeHealth(try await refreshAllWithEventOutcome())
+        if started {
+            startPollingIfNeeded()
+        }
     }
 
     @discardableResult
@@ -481,8 +485,9 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     private func startPollingIfNeeded() {
         pollingTask?.cancel()
         let interval = pollInterval
+        let initialDelay = nextPollNotBefore.map { max(0.1, $0.timeIntervalSinceNow) } ?? interval
         pollingTask = Task { [weak self] in
-            var delay = interval
+            var delay = initialDelay
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard let self, !Task.isCancelled else { return }
@@ -496,43 +501,46 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         do {
             let outcome = try await refreshAllWithEventOutcome()
             publishEventHistoryOutcomeHealth(outcome)
-            return outcome.failures.isEmpty ? pollInterval : retryDelay(for: outcome.failures[0])
+            return outcome.failures.isEmpty ? pollInterval : retryDelay(for: outcome.failures)
         } catch {
-            let retryDelay = retryDelay(for: error)
+            let retryDelay = retryDelay(for: [error])
             let state: AdapterHealthState = isAuthenticationFailure(error) ? .needsAuthentication : .offline
-            publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? Date().addingTimeInterval(retryDelay) : nil))
+            nextPollNotBefore = Date().addingTimeInterval(retryDelay)
+            publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? nextPollNotBefore : nil))
             return retryDelay
         }
     }
 
     private func publishEventHistoryOutcomeHealth(_ outcome: (eligibleCount: Int, failures: [Error])) {
         if outcome.failures.isEmpty {
+            nextPollNotBefore = nil
             publishNativeDegradedHealth()
         } else {
             publishEventHistoryFailureHealth(outcome)
         }
     }
 
-    @discardableResult
-    private func publishEventHistoryFailureHealth(_ outcome: (eligibleCount: Int, failures: [Error])) -> TimeInterval {
-        let retryDelay = retryDelay(for: outcome.failures[0])
+    private func publishEventHistoryFailureHealth(_ outcome: (eligibleCount: Int, failures: [Error])) {
+        let retryDelay = retryDelay(for: outcome.failures)
         let authenticationFailure = outcome.failures.contains(where: isAuthenticationFailure)
         let state: AdapterHealthState = authenticationFailure ? .needsAuthentication : .degraded
         let scope = outcome.failures.count == outcome.eligibleCount ? "Ring event history is unavailable" : "Some Ring event history failed"
+        nextPollNotBefore = Date().addingTimeInterval(retryDelay)
         publishHealth(AdapterHealth(
             state: state,
             message: "\(scope); device state remains available, but realtime push and live view are unavailable in the native baseline",
             retryAt: state == .degraded ? Date().addingTimeInterval(retryDelay) : nil,
             affectedCapabilities: [.motionEvents, .dingEvents]
         ))
-        return retryDelay
     }
 
-    private func retryDelay(for error: Error) -> TimeInterval {
-        if case RingError.rateLimited(let retryAfterSeconds) = error, let retryAfterSeconds {
-            return max(1, TimeInterval(retryAfterSeconds))
-        }
-        return 30
+    private func retryDelay(for errors: [Error]) -> TimeInterval {
+        errors.map { error in
+            if case RingError.rateLimited(let retryAfterSeconds) = error, let retryAfterSeconds {
+                return max(1, TimeInterval(retryAfterSeconds))
+            }
+            return 30.0
+        }.max() ?? 30
     }
 
     private func publishNativeDegradedHealth() {
