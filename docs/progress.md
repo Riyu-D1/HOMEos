@@ -65,7 +65,7 @@ The repository is still private. CI remains red and logs remain unavailable, so 
 | HomeCore foundation | macOS `swift build` passes | domain model, adapter protocol, persistence, credential-store abstraction, event bus, `HomeController` facade |
 | No-server/no-bridge cleanup | **94/94 tests pass on macOS after cleanup** | `IntegrationKind` is limited to Tapo/Hive/Ring; bridge configuration/auth/event/error cases and Node-bridge ignore rules are removed; architecture/contract no longer describe a HOMEos bridge or Home Assistant-server adapter |
 | HomeController lifecycle refinement | **103/103 tests pass on macOS at its reviewed head** | uniform adapter sign-out, integration removal, room rename/delete with device unassignment, persisted lifecycle/command events, live loading state, replacement-adapter shutdown, and Tapo/Hive start retry after missing credentials are fixed |
-| Complete HomeCore test suite | **111 tests in 18 suites pass on macOS** | plain `swift test` on the cloud Mac after the AI assistant implementation |
+| Complete HomeCore test suite | **118 tests in 18 suites pass on macOS** | plain `swift test` on the cloud Mac after the AI assistant implementation |
 | Tapo KLAP v1/v2 crypto | fixture/reference-vector tested | exact upstream-derived vectors for auth hashes, handshake digests, AES-CBC payloads, sequence/signature validation |
 | Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough |
 | Tapo UDP discovery framing | reference-vector tested | XOR algorithm, CRC32, modern discovery header/CRC framing, RSA OAEP-SHA1 round trip |
