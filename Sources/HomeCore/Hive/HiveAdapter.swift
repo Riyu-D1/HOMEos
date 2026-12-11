@@ -481,7 +481,10 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
                 "saturation": String(saturation),
                 "value": String(brightness ?? 100)
             ]
-        case .setColorTemperature(let kelvin, _):
+        case .setColorTemperature(let kelvin, let brightness):
+            guard brightness == nil else {
+                throw CommandValidationError.invalidValue("Hive colour-temperature commands cannot set brightness atomically; send a separate brightness command")
+            }
             if context.productType == "colourtuneablelight" {
                 return ["colourMode": "WHITE", "colourTemperature": String(kelvin)]
             }
