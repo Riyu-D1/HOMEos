@@ -24,8 +24,13 @@ for command_name in xcodebuild xcrun zip plutil lipo python3 codesign; do
     fi
 done
 
-rm -rf "$BUILD_ROOT/Payload" "$IPA_PATH"
-mkdir -p "$APP_ROOT" "$DERIVED_DATA"
+if [[ -d "$IPA_PATH" ]]; then
+    echo "error: IPA output path is an existing directory: $IPA_PATH" >&2
+    exit 1
+fi
+rm -rf "$BUILD_ROOT/Payload"
+rm -f "$IPA_PATH"
+mkdir -p "$APP_ROOT" "$DERIVED_DATA" "$(dirname "$IPA_PATH")"
 
 xcodebuild \
     -scheme HOMEos-Package \
