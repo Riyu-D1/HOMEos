@@ -10,6 +10,8 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
     private var device: Device
     private var includeDevice = true
     private let refreshDelayNanos: UInt64
+    private var rejectedCommands: Set<DeviceCommand> = []
+    private(set) var executedCommands: [DeviceCommand] = []
     private(set) var startCount = 0
     private(set) var stopCount = 0
     private(set) var signOutCount = 0
@@ -41,6 +43,10 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
         includeDevice = false
     }
 
+    func reject(_ command: DeviceCommand) {
+        rejectedCommands.insert(command)
+    }
+
     func discoverDevices() async throws -> [Device] {
         includeDevice ? [device] : []
     }
@@ -55,6 +61,10 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
     func refresh(deviceID: DeviceID) async throws {}
 
     func execute(_ command: DeviceCommand, on deviceID: DeviceID) async throws -> CommandResult {
+        executedCommands.append(command)
+        if rejectedCommands.contains(command) {
+            return CommandResult(deviceID: deviceID, command: command, status: .rejected, message: "Command rejected by mock")
+        }
         if case .setPower(let on) = command {
             device.state[.power] = .bool(on)
             events.publish(.deviceStateChanged(device))

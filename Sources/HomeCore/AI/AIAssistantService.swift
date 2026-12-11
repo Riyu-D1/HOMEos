@@ -124,7 +124,11 @@ public actor AIAssistantService {
     private func execute(_ actions: [AIAction]) async throws -> [CommandResult] {
         var results: [CommandResult] = []
         for action in actions {
-            results.append(try await controller.execute(action.command, on: action.deviceID))
+            let result = try await controller.execute(action.command, on: action.deviceID)
+            results.append(result)
+            if result.status == .rejected {
+                throw HomeCoreError.commandRejected(result.message ?? "AI command was rejected")
+            }
         }
         return results
     }
