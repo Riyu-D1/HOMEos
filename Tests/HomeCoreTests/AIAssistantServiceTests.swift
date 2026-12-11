@@ -225,6 +225,47 @@ struct AIAssistantServiceTests {
         #expect(final.status == .approved || final.status == .rejected)
     }
 
+
+    @Test func approvedBatchStopsWhenAdapterRejectsACommand() async throws {
+        var state = DeviceState()
+        state[.power] = .bool(true)
+        let device = Device(
+            id: DeviceID(integrationID: "mock", nativeID: "combo"),
+            integrationID: "mock",
+            nativeID: "combo",
+            name: "Combo device",
+            capabilities: [.power(PowerCapability()), .heatingBoost(HeatingBoostCapability())],
+            state: state
+        )
+        let (controller, persistence, adapter) = try await makeController(device: device)
+        await adapter.reject(.stopHeatingBoost)
+        let service = AIAssistantService(
+            controller: controller,
+            persistence: persistence,
+            provider: ScriptedAIProvider { _, snapshot in
+                let reference = try #require(snapshot.devices.first?.reference)
+                return AIProviderProposal(summary: "Stop boost and toggle power", commands: [
+                    AIProviderCommand(device: reference, command: .object(["type": .string("stopHeatingBoost")])),
+                    AIProviderCommand(device: reference, command: .object(["type": .string("setPower"), "value": .bool(false)]))
+                ])
+            }
+        )
+
+        let outcome = try await service.propose(prompt: "stop boost and turn it off")
+        guard case .confirmationRequired(let confirmation) = outcome else {
+            Issue.record("Expected confirmation, got \(outcome)")
+            return
+        }
+        do {
+            _ = try await service.approve(id: confirmation.id)
+            Issue.record("Expected adapter rejection to stop the approved batch")
+        } catch {
+            #expect(String(describing: error).contains("Command rejected by mock"))
+        }
+        #expect(await adapter.executedCommands == [.stopHeatingBoost])
+        #expect(try await persistence.aiConfirmation(id: confirmation.id)?.status == .approved)
+    }
+
     @Test func expiredConfirmationIsMarkedAndRejectedForApproval() async throws {
         final class MutableDate: @unchecked Sendable {
             var date = Date(timeIntervalSince1970: 1_000)
