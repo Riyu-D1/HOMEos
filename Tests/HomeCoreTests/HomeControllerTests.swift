@@ -18,8 +18,11 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
     private var executionCount = 0
     private var rejectedCommands: Set<DeviceCommand> = []
     private var refreshError: Error?
+    private var startError: Error?
+    private var startErrorHealthState: AdapterHealthState = .offline
     private(set) var executedCommands: [DeviceCommand] = []
     var isStarted: Bool { started }
+    var healthSnapshot: AdapterHealth { health.health() }
     private(set) var startCount = 0
     private(set) var stopCount = 0
     private(set) var signOutCount = 0
@@ -42,8 +45,12 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
 
     func start() async throws {
         guard !started else { return }
-        started = true
         startCount += 1
+        if let startError {
+            health.publish(AdapterHealth(state: startErrorHealthState, retryAt: startErrorHealthState == .offline ? Date().addingTimeInterval(30) : nil))
+            throw startError
+        }
+        started = true
     }
 
     func stop() async {
@@ -70,6 +77,11 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
 
     func setRefreshError(_ error: Error?) {
         refreshError = error
+    }
+
+    func setStartError(_ error: Error?, healthState: AdapterHealthState = .offline) {
+        startError = error
+        startErrorHealthState = healthState
     }
 
     func discoverDevices() async throws -> [Device] {
@@ -388,6 +400,88 @@ struct HomeControllerTests {
         await controller.applicationDidEnterForeground()
         #expect(await adapter.startCount == 1)
         #expect(await adapter.refreshCallCount() == 1)
+    }
+
+    @Test func foregroundRetriesFailedAdapterStartUntilItSucceeds() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(
+            persistence: persistence,
+            credentialStore: InMemoryCredentialStore(),
+            adapterStartRetryInterval: 0.05
+        )
+        try await controller.start()
+        let device = Device(
+            id: DeviceID(integrationID: "mock", nativeID: "plug"),
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let adapter = MockAdapter(device: device)
+        await adapter.setStartError(HomeCoreError.deviceUnavailable("network offline"))
+        await controller.registerAdapter(adapter)
+
+        await controller.applicationDidEnterForeground()
+        #expect(await adapter.startCount == 1)
+        #expect(await adapter.refreshCallCount() == 0)
+
+        await adapter.setStartError(nil)
+        for _ in 0..<20 {
+            if await adapter.startCount >= 2 { break }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(await adapter.startCount >= 2)
+        #expect(await adapter.isStarted)
+        await controller.applicationDidEnterBackground()
+    }
+
+    @Test func foregroundDoesNotRetryAuthenticationFailure() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(
+            persistence: persistence,
+            credentialStore: InMemoryCredentialStore(),
+            adapterStartRetryInterval: 0.02
+        )
+        try await controller.start()
+        let device = Device(
+            id: DeviceID(integrationID: "mock", nativeID: "plug"),
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let adapter = MockAdapter(device: device)
+        await adapter.setStartError(HomeCoreError.authenticationFailed("expired token"), healthState: .needsAuthentication)
+        await controller.registerAdapter(adapter)
+
+        await controller.applicationDidEnterForeground()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        #expect(await adapter.startCount == 1)
+    }
+
+    @Test func backgroundCancelsPendingAdapterStartRetry() async throws {
+        let persistence = try PersistenceController()
+        let controller = HomeController(
+            persistence: persistence,
+            credentialStore: InMemoryCredentialStore(),
+            adapterStartRetryInterval: 0.02
+        )
+        try await controller.start()
+        let device = Device(
+            id: DeviceID(integrationID: "mock", nativeID: "plug"),
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())]
+        )
+        let adapter = MockAdapter(device: device)
+        await adapter.setStartError(HomeCoreError.deviceUnavailable("network offline"))
+        await controller.registerAdapter(adapter)
+
+        await controller.applicationDidEnterForeground()
+        await controller.applicationDidEnterBackground()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        #expect(await adapter.startCount == 1)
     }
 
     @Test func signOutAndRemoveIntegrationClearFacadeAndPersistence() async throws {

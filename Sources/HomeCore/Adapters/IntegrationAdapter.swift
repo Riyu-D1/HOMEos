@@ -32,6 +32,7 @@ public protocol IntegrationAdapter: Sendable {
     var integrationID: IntegrationID { get }
     var kind: IntegrationKind { get }
     var isStarted: Bool { get async }
+    var healthSnapshot: AdapterHealth { get async }
 
     /// Starts polling and performs the adapter's initial sync when transitioning from stopped to started.
     func start() async throws
