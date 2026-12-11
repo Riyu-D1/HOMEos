@@ -176,7 +176,7 @@ Verified locally on the cloud Mac: the IPA script completed and produced `build/
 - a plain device list with canonical state summaries;
 - safe one-touch controls for power/camera-light switches plus small brightness/thermostat/boost/hot-water actions where capabilities exist;
 - a capped local event log;
-- uptime, resident memory, battery and thermal-state lines for foreground stability validation;
+- uptime, current/peak resident memory, start/current/lowest battery, current/worst thermal state and command counters for foreground stability validation;
 - startup Keychain/Security checks and the existing `--self-test-and-exit` simulator smoke path.
 
 The diagnostics shell was compiled and launched on the available iPadOS 26.5 simulator; its startup smoke output still passes. Exact physical installation instructions are in `docs/trollstore-debug-install.md`. It has not yet been installed on the physical iPad mini 4, and no real account/device validation has been performed from it.

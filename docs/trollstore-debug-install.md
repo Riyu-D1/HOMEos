@@ -41,7 +41,7 @@ For a long run:
 1. Keep the app in the foreground.
 2. Set **Settings → Display & Brightness → Auto-Lock → Never** for the test.
 3. For battery/heat measurement, keep the iPad unplugged and note starting battery; for a pure soak test it may be plugged in, but that is not a battery-drain measurement.
-4. Record the uptime, resident memory, battery and thermal lines at the top at the start, after 30 minutes, hourly when practical, and at the end.
+4. Record the uptime, current/peak resident memory, battery start/current/lowest percentages, thermal current/worst states, and command failure counts at the top at the start, after 30 minutes, hourly when practical, and at the end.
 5. Toggle Wi-Fi off for a minute and back on. Confirm adapter health/events recover without restarting the app.
 6. Force-quit and relaunch the app. Confirm stored sessions return without entering credentials again.
 
