@@ -41,25 +41,74 @@ struct SanitizedRecordingHTTPClientTests {
         """
         let sanitized = try #require(HTTPCaptureSanitizer.sanitizedBody(Data(json.utf8), contentType: "application/json"))
 
-        #expect(!sanitized.contains("real.user@example.com"))
-        #expect(!sanitized.contains("secret-password"))
-        #expect(!sanitized.contains("raw-access-token"))
-        #expect(!sanitized.contains("123456789"))
-        #expect(!sanitized.contains("987654321"))
-        #expect(!sanitized.contains("51.501"))
-        #expect(!sanitized.contains("123456"))
-        #expect(!sanitized.contains("4321"))
-        #expect(!sanitized.contains("+447700900123"))
-        #expect(!sanitized.contains("hive-parent-raw-id"))
-        #expect(!sanitized.contains("f205e4d4-5061-7087-8465-13a120c2661a"))
-        #expect(!sanitized.contains("beed944527a9eb7fec3432e45253ef0b"))
-        #expect(sanitized.contains("false"))
-        #expect(!sanitized.contains("real-serial"))
-        #expect(!sanitized.contains("raw-signature"))
-        #expect(!sanitized.contains("raw-credential"))
-        #expect(sanitized.contains("visible"))
-        #expect(sanitized.contains("true"))
-        #expect(sanitized.contains("id-"))
+        // Stable-ID pseudonyms contain random hex, which can coincidentally include
+        // short numeric secrets. Inspect the exact JSON fields for those values
+        // instead of scanning the whole document for them.
+        let sanitizedObject = try #require(
+            try JSONSerialization.jsonObject(with: Data(sanitized.utf8)) as? [String: Any]
+        )
+        for key in [
+            "username",
+            "password",
+            "access_token",
+            "latitude",
+            "SMS_MFA_CODE",
+            "pin",
+            "mobile"
+        ] {
+            #expect(sanitizedObject[key] as? String == "<redacted>")
+        }
+        #expect(sanitizedObject["is_sidewalk_gateway"] as? Bool == false)
+
+        func isStablePseudonym(_ value: String) -> Bool {
+            value.range(of: #"^id-[0-9a-f]{12}$"#, options: .regularExpression) != nil
+        }
+
+        let deviceID = try #require(sanitizedObject["deviceID"] as? String)
+        let dingID = try #require(sanitizedObject["dingID"] as? String)
+        let parentID = try #require(sanitizedObject["parent"] as? String)
+        let srpUserID = try #require(sanitizedObject["USER_ID_FOR_SRP"] as? String)
+        for (pseudonym, original) in [
+            (deviceID, "123456789"),
+            (dingID, "987654321"),
+            (parentID, "hive-parent-raw-id"),
+            (srpUserID, "f205e4d4-5061-7087-8465-13a120c2661a")
+        ] {
+            #expect(isStablePseudonym(pseudonym))
+            #expect(pseudonym != original)
+        }
+
+        let nested = try #require(sanitizedObject["nested"] as? [String: Any])
+        #expect(nested["serialNumber"] as? String == "<redacted>")
+        #expect(nested["safeValue"] as? String == "visible")
+        #expect(nested["valid"] as? Bool == true)
+
+        let nestedURLString = try #require(nested["url"] as? String)
+        let nestedURL = try #require(URLComponents(string: nestedURLString))
+        for queryItemName in ["X-Amz-Signature", "X-Amz-Credential"] {
+            #expect(nestedURL.queryItems?.first(where: { $0.name == queryItemName })?.value == "<redacted>")
+        }
+        let nestedRecordingID = try #require(nestedURL.path.split(separator: "/").last.map { String($0) })
+        #expect(isStablePseudonym(nestedRecordingID))
+        #expect(nestedRecordingID == deviceID)
+
+        // These values either exceed the fixed pseudonym length or contain
+        // non-hexadecimal characters, so they cannot occur in a valid pseudonym.
+        // Keep whole-document checks that catch accidental duplication elsewhere.
+        for sensitiveValue in [
+            "real.user@example.com",
+            "secret-password",
+            "raw-access-token",
+            "+447700900123",
+            "hive-parent-raw-id",
+            "f205e4d4-5061-7087-8465-13a120c2661a",
+            "beed944527a9eb7fec3432e45253ef0b",
+            "real-serial",
+            "raw-signature",
+            "raw-credential"
+        ] {
+            #expect(!sanitized.contains(sensitiveValue))
+        }
 
         let headers = HTTPCaptureSanitizer.sanitizedHeaders([
             "Authorization": "Bearer raw-token",
@@ -73,22 +122,29 @@ struct SanitizedRecordingHTTPClientTests {
         #expect(headers["Authorization"] == "<redacted>")
         #expect(headers["hardware_id"] == "<redacted>")
         #expect(headers["Cookie"] == "<redacted>")
-        #expect(headers["x-amzn-requestid"]?.hasPrefix("id-") == true)
-        #expect(headers["x-amzn-requestid"]?.contains("262082ea") == false)
-        #expect(headers["cf-ray"]?.hasPrefix("id-") == true)
-        #expect(headers["cf-ray"]?.contains("PDX") == false)
+        let requestID = try #require(headers["x-amzn-requestid"])
+        #expect(isStablePseudonym(requestID))
+        #expect(requestID != "262082ea-9459-4a14-8009-8ddf86c8dfc5")
+        let cfRay = try #require(headers["cf-ray"])
+        #expect(isStablePseudonym(cfRay))
+        #expect(cfRay != "a68512cc2dd8b84b-PDX")
         #expect(headers["x-amz-cf-pop"] == "<redacted>")
         #expect(headers["Accept"] == "application/json")
 
         let url = try #require(URL(string: "http://user:password@192.168.1.20/app/devices/123456789/history?token=raw-token&limit=10#fragment-token"))
         let sanitizedURL = HTTPCaptureSanitizer.sanitizedURL(url)
-        #expect(!sanitizedURL.contains("192.168.1.20"))
-        #expect(!sanitizedURL.contains("raw-token"))
-        #expect(!sanitizedURL.contains("user:password"))
-        #expect(!sanitizedURL.contains("fragment-token"))
-        #expect(!sanitizedURL.contains("123456789"))
-        #expect(sanitizedURL.contains("redacted-ip"))
-        #expect(sanitizedURL.contains("limit=10"))
+        let sanitizedURLComponents = try #require(URLComponents(string: sanitizedURL))
+        #expect(sanitizedURLComponents.host == "redacted-ip")
+        #expect(sanitizedURLComponents.user == nil)
+        #expect(sanitizedURLComponents.password == nil)
+        #expect(sanitizedURLComponents.fragment == "<redacted-fragment>")
+        #expect(sanitizedURLComponents.queryItems?.first(where: { $0.name == "token" })?.value == "<redacted>")
+        #expect(sanitizedURLComponents.queryItems?.first(where: { $0.name == "limit" })?.value == "10")
+        let pathSegments = sanitizedURLComponents.path.split(separator: "/").map { String($0) }
+        let pathDeviceID = try #require(pathSegments.dropFirst(2).first)
+        #expect(pathSegments == ["app", "devices", pathDeviceID, "history"])
+        #expect(isStablePseudonym(pathDeviceID))
+        #expect(pathDeviceID == deviceID)
 
         let binary = HTTPCaptureSanitizer.sanitizedBody(Data([0xFF, 0xD8, 0xFF]), contentType: "image/jpeg")
         #expect(binary == "<binary 3 bytes omitted>")
