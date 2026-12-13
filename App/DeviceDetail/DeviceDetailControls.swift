@@ -1,0 +1,466 @@
+import SwiftUI
+import HomeCore
+
+/// Detail-specific adjunct endpoint symbols. `flame` is already catalogued and
+/// iPadOS-15-safe; `snowflake` is an SF Symbols 1-era monochrome glyph used as
+/// the cool endpoint because iPadOS 15 has no purpose-built colour-temperature
+/// endpoint pair. Physical iPadOS 15.8 symbol validation remains an explicit
+/// design-system gate.
+enum DeviceDetailEndpointSymbols {
+    static let warm = "flame"
+    static let cool = "snowflake"
+    static let decrease = "minus"
+    static let increase = "plus"
+}
+
+struct PendingCommandLabel: View {
+    let copy: String
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private var ringColor: SRGBColor {
+        Theme.Colors.textSecondary.resolve(
+            for: ThemeAppearance(colorScheme: colorScheme),
+            increaseContrast: DeviceDetailAccessibility.isIncreasedContrast(colorSchemeContrast)
+        )
+    }
+
+    var body: some View {
+        HStack(spacing: Theme.PendingIndicator.ringToLabelSpacing) {
+            // The design system deliberately uses a static full ring rather
+            // than a spinning ProgressView: command progress is unknown, so a
+            // continuous spinner would be decorative motion rather than state.
+            TilePendingRing(foreground: ringColor)
+                .accessibilityHidden(true)
+            Text(copy)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue("Not yet confirmed")
+    }
+}
+
+struct CommandFailureCopy: View {
+    let copy: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Theme.Spacing.headerToContent) {
+            Image(systemName: SymbolCatalog.status.warningDegraded.activeName)
+                .foregroundColor(Theme.StateColors.warning.color)
+            Text(copy)
+                .font(.body)
+                .foregroundColor(Theme.Colors.textSecondary.color)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Section-scoped pending feedback. Controls remain visible but disabled while
+/// execution is in flight; this adjacent static ring plus progressive copy is
+/// the single unconfirmed cue for the affected capability.
+struct DeviceDetailPendingFeedback: View {
+    let capabilityKind: CapabilityKind
+    let executionState: DeviceDetailExecutionState
+
+    var body: some View {
+        if let copy = executionState.pendingCopy(for: capabilityKind) {
+            PendingCommandLabel(copy: copy)
+                .font(.callout)
+                .foregroundColor(Theme.Colors.textSecondary.color)
+        }
+    }
+}
+
+// MARK: - Power
+
+struct PowerControl: View {
+    let device: Device
+    let capability: PowerCapability
+    let executionState: DeviceDetailExecutionState
+    let now: Date
+    let onPropose: (DeviceCommandProposal) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var currentPower: Bool? {
+        DeviceStateReader.bool(device, .power)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
+            HStack(spacing: Theme.Spacing.headerToContent) {
+                Image(systemName: SymbolCatalog.spec(for: .power).activeName)
+                    .foregroundColor(powerAccentColor.color)
+                Text(statusCopy)
+                    .font(.callout)
+                    .foregroundColor(Theme.Colors.textPrimary.color)
+            }
+
+            if !capability.isWritable {
+                Label("Power control is read-only on this device.", systemImage: SymbolCatalog.status.information.activeName)
+                    .font(.body)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+            } else if let currentPower {
+                powerButton(targetOn: !currentPower, primary: true)
+            } else {
+                Text("State unknown. Choose the power action you want to propose.")
+                    .font(.footnote)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+                powerButton(targetOn: true, primary: true)
+                powerButton(targetOn: false, primary: false)
+            }
+
+            Text(DeviceDetailPresentation.updatedContext(device: device, now: now))
+                .font(.footnote)
+                .foregroundColor(Theme.Colors.textSecondary.color)
+        }
+        .disabled(executionState.isExecuting)
+    }
+
+    private var statusCopy: String {
+        let state = DeviceDetailPresentation.powerStateText(device: device)
+        let availability = DeviceDetailPresentation.availability(device: device, now: now)
+        if state == "State unknown" { return state }
+        switch availability.level {
+        case .offline, .stale, .unknown, .degraded:
+            return "Last known \(state.lowercased())"
+        case .online:
+            return "Currently \(state.lowercased())"
+        }
+    }
+
+    private var powerAccentColor: SRGBColor {
+        ThemeAppearance(colorScheme: colorScheme) == .dark
+            ? Theme.Accents.plugs.onDarkSurface
+            : Theme.Accents.plugs.onLightSurface
+    }
+
+    private func powerButton(targetOn: Bool, primary: Bool) -> some View {
+        Button {
+            onPropose(DeviceCommandProposalFactory.make(device: device, command: DeviceDetailCommandMapper.power(targetOn: targetOn)))
+        } label: {
+            DeviceDetailButtonLabel(targetOn ? "Turn on" : "Turn off", systemName: SymbolCatalog.spec(for: .power).activeName)
+        }
+        .buttonStyle(.homeosDetail(primary ? .primary : .normal))
+        .accessibilityLabel("\(device.name), \(targetOn ? "turn on" : "turn off")")
+        .disabled(executionState.isExecuting)
+    }
+}
+
+// MARK: - Brightness
+
+struct BrightnessControl: View {
+    let device: Device
+    let capability: BrightnessCapability
+    let executionState: DeviceDetailExecutionState
+    let formatters: DeviceDetailFormatters
+    let onPropose: (DeviceCommandProposal) -> Void
+
+    private var currentPercent: Int {
+        DeviceStateReader.int(device, .brightnessPercent) ?? capability.minimumPercent
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
+            if DeviceStateReader.int(device, .brightnessPercent) == nil {
+                Text("State unknown. The indicator starts at the capability minimum until the device reports brightness.")
+                    .font(.footnote)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+            }
+            PillSlider(
+                minimumValue: Double(capability.minimumPercent),
+                maximumValue: Double(capability.maximumPercent),
+                step: 1,
+                value: Double(currentPercent),
+                accessibilityLabel: "\(device.name) brightness",
+                formatValue: { formatters.percent(Int($0.rounded())) },
+                leadingSymbolName: SymbolCatalog.brightnessLowEndpoint,
+                trailingSymbolName: SymbolCatalog.brightnessHighEndpoint,
+                leadingAccessibilityLabel: "Decrease brightness",
+                trailingAccessibilityLabel: "Increase brightness",
+                accent: Theme.Accents.lights,
+                usesAccentFill: DeviceStateReader.int(device, .brightnessPercent) != nil,
+                isDisabled: executionState.isExecuting
+            ) { committed in
+                onPropose(DeviceCommandProposalFactory.make(
+                    device: device,
+                    command: DeviceDetailCommandMapper.brightness(percent: Int(committed.rounded())),
+                    formatters: formatters
+                ))
+            }
+        }
+    }
+}
+
+// MARK: - Colour temperature
+
+struct ColorTemperatureControl: View {
+    let device: Device
+    let capability: ColorTemperatureCapability
+    let executionState: DeviceDetailExecutionState
+    let formatters: DeviceDetailFormatters
+    let onPropose: (DeviceCommandProposal) -> Void
+
+    private var currentKelvin: Int {
+        DeviceStateReader.int(device, .colorTemperatureKelvin)
+            ?? (capability.minimumKelvin + capability.maximumKelvin) / 2
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
+            if DeviceStateReader.int(device, .colorTemperatureKelvin) == nil {
+                Text("State unknown. The indicator starts in the middle of the supported range until the device reports colour temperature.")
+                    .font(.footnote)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+            }
+            PillSlider(
+                minimumValue: Double(capability.minimumKelvin),
+                maximumValue: Double(capability.maximumKelvin),
+                step: 100,
+                value: Double(currentKelvin),
+                accessibilityLabel: "\(device.name) colour temperature",
+                formatValue: { formatters.kelvin(Int($0.rounded())) },
+                leadingSymbolName: DeviceDetailEndpointSymbols.warm,
+                trailingSymbolName: DeviceDetailEndpointSymbols.cool,
+                leadingAccessibilityLabel: "Warmer",
+                trailingAccessibilityLabel: "Cooler",
+                accent: Theme.Accents.lights,
+                usesAccentFill: DeviceStateReader.int(device, .colorTemperatureKelvin) != nil,
+                isDisabled: executionState.isExecuting
+            ) { committed in
+                // The backend contract requires brightness to remain separate.
+                // In particular, Hive rejects atomic colour-temperature-plus-
+                // brightness writes, so this proposal never fills the optional
+                // brightness field.
+                onPropose(DeviceCommandProposalFactory.make(
+                    device: device,
+                    command: DeviceDetailCommandMapper.colorTemperature(kelvin: Int(committed.rounded())),
+                    formatters: formatters
+                ))
+            }
+            Text("Brightness stays controlled separately; it is never combined into this colour-temperature command.")
+                .font(.footnote)
+                .foregroundColor(Theme.Colors.textSecondary.color)
+        }
+    }
+}
+
+// MARK: - HSV colour
+
+struct ColorHSVControl: View {
+    let device: Device
+    let capability: ColorHSVCapability
+    let executionState: DeviceDetailExecutionState
+    let formatters: DeviceDetailFormatters
+    let onPropose: (DeviceCommandProposal) -> Void
+
+    private let initialHSV: HSVColorValue
+    @State private var hsv: HSVColorValue
+    @State private var pickerColor: Color
+
+    init(
+        device: Device,
+        capability: ColorHSVCapability,
+        executionState: DeviceDetailExecutionState,
+        formatters: DeviceDetailFormatters,
+        onPropose: @escaping (DeviceCommandProposal) -> Void
+    ) {
+        self.device = device
+        self.capability = capability
+        self.executionState = executionState
+        self.formatters = formatters
+        self.onPropose = onPropose
+        let reported = DeviceDetailPresentation.reportedHSVState(device: device)
+        let initial = HSVColorValue.fromBackend(
+            hueDegrees: reported?.hueDegrees ?? 0,
+            saturationPercent: reported?.saturationPercent ?? 0,
+            brightnessPercent: DeviceStateReader.int(device, .brightnessPercent) ?? 100
+        )
+        self.initialHSV = initial
+        _hsv = State(initialValue: initial)
+        _pickerColor = State(initialValue: initial.swiftUIColor)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
+            if DeviceDetailPresentation.reportedHSVState(device: device) == nil {
+                Text("Colour state unknown. The picker starts at white until the device reports hue and saturation.")
+                    .font(.footnote)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+            }
+            ColorPicker("Colour", selection: $pickerColor, supportsOpacity: false)
+                .font(.body)
+                .disabled(executionState.isExecuting)
+                .onChange(of: pickerColor) { newColor in
+                    // iPadOS 15's native ColorPicker exposes continuous binding
+                    // changes but no reliable "editing ended" transition. The
+                    // conversion is therefore isolated here, local-only, and the
+                    // explicit Set colour button below is the sole commit point.
+                    if let converted = HSVColorValue(uiColor: UIColor(newColor)) {
+                        hsv = converted
+                    }
+                }
+                .onChange(of: initialHSV) { newValue in
+                    hsv = newValue
+                    pickerColor = newValue.swiftUIColor
+                }
+
+            Text("Hue \(formatters.degrees(hsv.backendHue(maximumHueDegrees: capability.maximumHueDegrees))) · Saturation \(formatters.percent(hsv.backendSaturationPercent()))")
+                .font(.callout)
+                .foregroundColor(Theme.Colors.textPrimary.color)
+
+            Button {
+                onPropose(DeviceCommandProposalFactory.make(
+                    device: device,
+                    command: DeviceDetailCommandMapper.colorHSV(hsv: hsv, capability: capability),
+                    formatters: formatters
+                ))
+            } label: {
+                DeviceDetailButtonLabel("Set colour", systemName: SymbolCatalog.spec(for: .colorHSV).activeName)
+            }
+            .buttonStyle(.homeosDetail(.normal))
+            .disabled(executionState.isExecuting)
+            .accessibilityLabel("Set \(device.name) colour")
+
+            Text("Continuous picker movement is not sent. Brightness stays controlled separately.")
+                .font(.footnote)
+                .foregroundColor(Theme.Colors.textSecondary.color)
+        }
+    }
+}
+
+// MARK: - Light effect
+
+struct LightEffectControl: View {
+    let device: Device
+    let capability: LightEffectCapability
+    let executionState: DeviceDetailExecutionState
+    let onPropose: (DeviceCommandProposal) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    private var increaseContrast: Bool {
+        DeviceDetailAccessibility.isIncreasedContrast(colorSchemeContrast)
+    }
+
+    private var activeEffectID: String? {
+        DeviceStateReader.string(device, .lightEffectID)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
+            if capability.effectIDs.isEmpty {
+                Label("No light effects were reported for this device.", systemImage: SymbolCatalog.status.information.activeName)
+                    .font(.body)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+            } else {
+                Text(activeEffectID.map { "Active effect: \($0)" } ?? "No effect is currently reported.")
+                    .font(.callout)
+                    .foregroundColor(Theme.Colors.textPrimary.color)
+
+                Menu {
+                    ForEach(capability.effectIDs, id: \.self) { effectID in
+                        Button(effectID) {
+                            onPropose(DeviceCommandProposalFactory.make(
+                                device: device,
+                                command: .setLightEffect(effectID: effectID)
+                            ))
+                        }
+                    }
+                    Button("No effect") {
+                        onPropose(DeviceCommandProposalFactory.make(device: device, command: .clearLightEffect))
+                    }
+                } label: {
+                    HStack(spacing: Theme.Spacing.controlRow) {
+                        Image(systemName: SymbolCatalog.spec(for: .lightEffect).activeName)
+                        Text("Choose light effect")
+                            .font(.headline)
+                        Spacer(minLength: 0)
+                        Image(systemName: SymbolCatalog.status.moreMenu.activeName)
+                    }
+                    .foregroundColor(Theme.Colors.textPrimary.color)
+                    .padding(.horizontal, Theme.Spacing.controlRow)
+                    .frame(maxWidth: .infinity, minHeight: Theme.HitTarget.minimum)
+                    .background(
+                        ZStack {
+                            RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                                .fill(Theme.Colors.tileOffFallback.color)
+                            RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                                .strokeBorder(
+                                    increaseContrast
+                                        ? Theme.Colors.tileOffBorderFullStrength.resolve(for: ThemeAppearance(colorScheme: colorScheme), increaseContrast: true).color
+                                        : Theme.Colors.separator.color,
+                                    lineWidth: increaseContrast ? Theme.Border.increaseContrastWidth : Theme.Border.hairlineWidth
+                                )
+                        }
+                    )
+                }
+                .accessibilityLabel("Choose light effect for \(device.name)")
+                .disabled(executionState.isExecuting)
+            }
+        }
+    }
+}
+
+// MARK: - Binary writable capabilities
+
+/// Compact writable on/off control used for camera light and other binary
+/// capability families. Sensitive users pass consequence copy so the control
+/// never presents itself as an already-executing toggle.
+struct BinaryCapabilityControl: View {
+    let device: Device
+    let capabilityKind: CapabilityKind
+    let currentValue: Bool?
+    let stateUnknownCopy: String
+    let onTitle: String
+    let offTitle: String
+    let activeStateCopy: String
+    let inactiveStateCopy: String
+    let sensitiveHelpCopy: String?
+    let destructiveWhenTurningOn: Bool
+    let executionState: DeviceDetailExecutionState
+    let makeCommand: (Bool) -> DeviceCommand
+    let onPropose: (DeviceCommandProposal) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
+            Text(stateCopy)
+                .font(.callout)
+                .foregroundColor(Theme.Colors.textPrimary.color)
+
+            if let currentValue {
+                actionButton(targetValue: !currentValue)
+            } else {
+                Text(stateUnknownCopy)
+                    .font(.footnote)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+                actionButton(targetValue: true)
+                actionButton(targetValue: false)
+            }
+
+            if let sensitiveHelpCopy {
+                Text(sensitiveHelpCopy)
+                    .font(.footnote)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+            }
+        }
+    }
+
+    private var stateCopy: String {
+        guard let currentValue else { return "State unknown" }
+        return currentValue ? activeStateCopy : inactiveStateCopy
+    }
+
+    private func actionButton(targetValue: Bool) -> some View {
+        let title = targetValue ? onTitle : offTitle
+        let role: DeviceDetailButtonRole = targetValue && destructiveWhenTurningOn ? .destructive : .normal
+        return Button {
+            onPropose(DeviceCommandProposalFactory.make(device: device, command: makeCommand(targetValue)))
+        } label: {
+            DeviceDetailButtonLabel(title, systemName: SymbolCatalog.spec(for: capabilityKind).name(isActive: targetValue))
+        }
+        .buttonStyle(.homeosDetail(role))
+        .disabled(executionState.isExecuting)
+        .accessibilityLabel("\(title), \(device.name)")
+    }
+}

@@ -1,0 +1,164 @@
+import CoreGraphics
+import Foundation
+
+/// Where a pill-slider value commit originated.
+///
+/// Direct manipulation never emits commits while the finger/pointer is moving:
+/// it only updates the local displayed value. A commit is produced once when
+/// the direct manipulation ends. Increment and decrement are explicit control
+/// actions and therefore commit immediately.
+enum PillSliderCommitSource: String, Equatable, Sendable {
+    case dragRelease
+    case increment
+    case decrement
+}
+
+struct PillSliderCommit: Equatable, Sendable {
+    var value: Double
+    var previousValue: Double
+    var source: PillSliderCommitSource
+}
+
+/// Pure pill-slider stepping, clamping, direct-manipulation and commit
+/// semantics. The SwiftUI control is a thin rendering shell over this model so
+/// the owner-required "update locally while dragging, commit once on release"
+/// behavior is exactly unit-testable.
+struct PillSliderModel: Equatable, Sendable {
+    var minimumValue: Double
+    var maximumValue: Double
+    var step: Double
+    private(set) var committedValue: Double
+    private(set) var displayedValue: Double
+    private(set) var isDirectlyManipulating = false
+
+    init(minimumValue: Double, maximumValue: Double, step: Double, initialValue: Double) {
+        precondition(minimumValue.isFinite && maximumValue.isFinite && step.isFinite, "Pill-slider values must be finite")
+        precondition(maximumValue > minimumValue, "Pill-slider maximum must exceed minimum")
+        precondition(step > 0, "Pill-slider step must be positive")
+        self.minimumValue = minimumValue
+        self.maximumValue = maximumValue
+        self.step = step
+        let initial = Self.quantizedClamped(initialValue, minimum: minimumValue, maximum: maximumValue, step: step)
+        self.committedValue = initial
+        self.displayedValue = initial
+    }
+
+    /// Begins a direct finger/pointer manipulation. The first displayed value
+    /// is the last committed value; movement is local-only until release.
+    mutating func beginDirectManipulation() {
+        guard !isDirectlyManipulating else { return }
+        isDirectlyManipulating = true
+        displayedValue = committedValue
+    }
+
+    /// Updates the local indicator from a normalized drag position. This
+    /// deliberately returns nothing and invokes no callback: it must never be
+    /// used as a network-command streaming hook.
+    mutating func updateDirectManipulation(fraction: Double) {
+        if !isDirectlyManipulating {
+            beginDirectManipulation()
+        }
+        let clampedFraction = min(max(fraction.isFinite ? fraction : 0, 0), 1)
+        let rawValue = minimumValue + (maximumValue - minimumValue) * clampedFraction
+        displayedValue = Self.quantizedClamped(rawValue, minimum: minimumValue, maximum: maximumValue, step: step)
+    }
+
+    /// Ends direct manipulation and returns the single release commit when it
+    /// changed the value. Dragging away and back to the original value produces
+    /// no redundant commit.
+    mutating func endDirectManipulation() -> PillSliderCommit? {
+        guard isDirectlyManipulating else { return nil }
+        isDirectlyManipulating = false
+        return commitDisplayedValueIfNeeded(source: .dragRelease)
+    }
+
+    /// Cancels an interrupted manipulation without committing, restoring the
+    /// confirmed/committed value as the local display value.
+    mutating func cancelDirectManipulation() {
+        isDirectlyManipulating = false
+        displayedValue = committedValue
+    }
+
+    /// Accessibility increment and keyboard/pointer endpoint-button increment.
+    /// This is an explicit action, so it commits once immediately.
+    mutating func increment() -> PillSliderCommit? {
+        setAndCommit(committedValue + step, source: .increment)
+    }
+
+    /// Accessibility decrement and keyboard/pointer endpoint-button decrement.
+    /// This is an explicit action, so it commits once immediately.
+    mutating func decrement() -> PillSliderCommit? {
+        setAndCommit(committedValue - step, source: .decrement)
+    }
+
+    /// Synchronizes externally confirmed state into the control. External
+    /// updates never interrupt an active direct manipulation.
+    mutating func synchronizeExternalValue(_ value: Double) {
+        guard !isDirectlyManipulating else { return }
+        let synchronized = Self.quantizedClamped(value, minimum: minimumValue, maximum: maximumValue, step: step)
+        committedValue = synchronized
+        displayedValue = synchronized
+    }
+
+    /// The normalized displayed position, useful for rendering the fill.
+    var displayedFraction: Double {
+        Self.fraction(forValue: displayedValue, minimum: minimumValue, maximum: maximumValue)
+    }
+
+    static func fraction(forValue value: Double, minimum: Double, maximum: Double) -> Double {
+        guard maximum > minimum else { return 0 }
+        return min(max((value - minimum) / (maximum - minimum), 0), 1)
+    }
+
+    /// Converts a drag x-position inside the pill track into a normalized
+    /// fraction using the owner-mandated horizontal inset. Right-to-left input
+    /// is mirrored so lower values remain at the logical leading endpoint.
+    static func dragFraction(
+        locationX: CGFloat,
+        width: CGFloat,
+        horizontalInset: CGFloat,
+        isRightToLeft: Bool = false
+    ) -> Double {
+        let usableWidth = width - horizontalInset * 2
+        guard usableWidth > 0 else { return 0 }
+        let raw = Double((locationX - horizontalInset) / usableWidth)
+        let clamped = min(max(raw.isFinite ? raw : 0, 0), 1)
+        return isRightToLeft ? 1 - clamped : clamped
+    }
+
+    /// Quantizes to the nearest step after clamping to the inclusive range.
+    static func quantizedClamped(_ value: Double, minimum: Double, maximum: Double, step: Double) -> Double {
+        precondition(step > 0, "Pill-slider step must be positive")
+        let clamped = min(max(value, minimum), maximum)
+        let steps = ((clamped - minimum) / step).rounded()
+        let quantized = minimum + steps * step
+        let result = min(max(quantized, minimum), maximum)
+        // Avoid presenting floating-point residue such as 20.499999999999996
+        // for values that are exactly representable at the configured step.
+        let nearestInteger = result.rounded()
+        if abs(result - nearestInteger) < 0.000_000_001 {
+            return nearestInteger
+        }
+        return result
+    }
+
+    private mutating func commitDisplayedValueIfNeeded(source: PillSliderCommitSource) -> PillSliderCommit? {
+        guard displayedValue != committedValue else { return nil }
+        let previous = committedValue
+        committedValue = displayedValue
+        return PillSliderCommit(value: committedValue, previousValue: previous, source: source)
+    }
+
+    private mutating func setAndCommit(_ value: Double, source: PillSliderCommitSource) -> PillSliderCommit? {
+        let newValue = Self.quantizedClamped(value, minimum: minimumValue, maximum: maximumValue, step: step)
+        guard newValue != committedValue else {
+            displayedValue = committedValue
+            return nil
+        }
+        let previous = committedValue
+        committedValue = newValue
+        displayedValue = newValue
+        isDirectlyManipulating = false
+        return PillSliderCommit(value: newValue, previousValue: previous, source: source)
+    }
+}
