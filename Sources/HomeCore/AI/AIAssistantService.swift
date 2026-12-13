@@ -295,8 +295,7 @@ public actor AIAssistantService {
             return AICapabilityDescriptor(kind: capability.kind.rawValue, constraints: [
                 "supportsSnapshot": .bool(camera.supportsSnapshot),
                 "supportsLiveStream": .bool(camera.supportsLiveStream),
-                "supportsRecordingHistory": .bool(camera.supportsRecordingHistory),
-                "streamKinds": .array(camera.streamKinds.map { .string($0.rawValue) })
+                "supportsRecordingHistory": .bool(camera.supportsRecordingHistory)
             ])
         case .energyMetering(let metering):
             return AICapabilityDescriptor(kind: capability.kind.rawValue, constraints: ["measurementKeys": .array(metering.measurementKeys.map { .string($0) })])

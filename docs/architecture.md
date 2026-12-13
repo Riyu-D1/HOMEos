@@ -209,7 +209,7 @@ Planned cases and payload constraints:
 | `thermostat` | min/max °C, supported modes, current/target keys | half-degree validation where Hive evidence requires it |
 | `heatingBoost` | optional max duration plus min/max target | positive minutes, target in range; no invented Hive duration ceiling |
 | `hotWater` | supported modes/boost | mode-specific payload shape |
-| `camera` | snapshot/live-stream/recording support flags and stream kinds | RTSP/HLS URL exposed as metadata; no decoding in HomeCore |
+| `camera` | snapshot/live-stream/recording support flags | capability metadata only; no decoding in HomeCore |
 | `motionSensor` | read-only occupancy/motion state | poll-derived state is not represented as realtime |
 | `motionEvents`/`dingEvents` | event retention/expiry semantics | no fake realtime guarantee |
 | `battery` | percent/state keys | read-only |
@@ -658,7 +658,7 @@ flowchart LR
 
 Core event kinds:
 
-- device added/updated/removed;
+- device updated/removed;
 - device state changed;
 - adapter health changed;
 - integration added/updated/removed;
@@ -666,7 +666,6 @@ Core event kinds:
 - live-only loading state changed;
 - command accepted/completed/failed;
 - Ring motion/ding event;
-- camera snapshot/stream availability changed;
 - AI confirmation requested/approved/rejected/expired;
 - diagnostic error (redacted).
 

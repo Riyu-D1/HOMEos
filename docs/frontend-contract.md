@@ -207,7 +207,7 @@ Important `HomeEventKind` values for the UI:
 
 | Kind | Meaning |
 |---|---|
-| `.deviceUpdated` | Live-only invalidation: adapter device metadata/capabilities changed, the device rediscovered, or room assignment changed. Re-read the device snapshot. |
+| `.deviceUpdated` | Live-only invalidation: the adapter device first appeared or was rediscovered, or its metadata/capabilities/room assignment changed. Re-read the device snapshot. |
 | `.deviceRemoved` | Device removed because its integration was removed; not emitted for lossy rediscovery. |
 | `.deviceStateChanged` | Live-only invalidation: device state changed. Re-read the device snapshot. |
 | `.adapterHealthChanged` | Integration health changed. |
@@ -280,7 +280,7 @@ Always drive available controls from `capabilities`, never from device name/mode
 | `.heatingBoost` | `.startHeatingBoost(minutes:targetCelsius:)`, `.stopHeatingBoost` | `.boostRemainingMinutes` |
 | `.heatOnDemand` | `.setHeatOnDemand(Bool)` | `.heatOnDemandEnabled` |
 | `.hotWater` | `.setHotWaterMode(_:)`, `.startHotWaterBoost(minutes:)`, `.stopHotWaterBoost` | `.hotWaterMode`, `.boostRemainingMinutes` |
-| `.camera` | no generic stream/snapshot command yet | capability metadata only |
+| `.camera` | no generic stream/snapshot command yet | none; snapshot/live-stream/recording capability flags only |
 | `.motionSensor` | read-only | `.motionDetected` |
 | `.temperatureSensor` | read-only | `.temperatureCelsius` |
 | `.humiditySensor` | read-only | `.humidityPercent` |

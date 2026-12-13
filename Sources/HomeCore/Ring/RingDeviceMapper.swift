@@ -50,8 +50,7 @@ enum RingDeviceMapper {
             .camera(CameraCapability(
                 supportsSnapshot: true,
                 supportsLiveStream: false,
-                supportsRecordingHistory: recordingEnabled,
-                streamKinds: []
+                supportsRecordingHistory: recordingEnabled
             )),
             .connectivity(ConnectivityCapability())
         ]

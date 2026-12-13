@@ -25,7 +25,6 @@ struct RingAdapterTests {
             #expect(camera.supportsSnapshot)
             #expect(!camera.supportsLiveStream)
             #expect(camera.supportsRecordingHistory)
-            #expect(camera.streamKinds.isEmpty)
         } else {
             Issue.record("Expected camera capability")
         }
