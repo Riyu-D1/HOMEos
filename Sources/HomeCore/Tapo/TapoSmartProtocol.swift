@@ -138,11 +138,41 @@ actor TapoSmartProtocol {
         return try await executeMultiple(requests)
     }
 
-    private func executeSingle(method: String, params: JSONValue?) async throws -> [String: JSONValue?] {
+    private func executeSingle(method: String, params: JSONValue?, iterateListPages: Bool = true) async throws -> [String: JSONValue?] {
         let request = smartRequest(method: method, params: params)
         let response = try await transport.send(request)
         try TapoTransportErrorMapper.validateResponse(response, context: method)
-        return [method: response["result"]]
+        var result = response["result"]
+        if iterateListPages {
+            result = try await expandingListPages(result, method: method)
+        }
+        return [method: result]
+    }
+
+    private func expandingListPages(_ result: JSONValue?, method: String) async throws -> JSONValue? {
+        guard var object = result?.objectValue,
+              object["start_index"]?.intValue != nil,
+              let totalCount = object["sum"]?.intValue,
+              let listKey = object.first(where: { $0.value.arrayValue != nil })?.key,
+              var list = object[listKey]?.arrayValue else {
+            return result
+        }
+
+        while list.count < totalCount {
+            let pageResponses = try await executeSingle(
+                method: method,
+                params: .object(["start_index": .number(Double(list.count))]),
+                iterateListPages: false
+            )
+            guard let pageObject = pageResponses[method]??.objectValue,
+                  let nextPage = pageObject[listKey]?.arrayValue else {
+                throw TapoTransportError.invalidResponse("Paginated \(method) response did not contain \(listKey)")
+            }
+            if nextPage.isEmpty { break }
+            list.append(contentsOf: nextPage)
+            object[listKey] = .array(list)
+        }
+        return .object(object)
     }
 
     private func executeMultiple(_ requests: [String: JSONValue]) async throws -> [String: JSONValue?] {
@@ -201,7 +231,7 @@ actor TapoSmartProtocol {
                     }
                     result[method] = nil
                 } else {
-                    result[method] = item["result"]
+                    result[method] = try await expandingListPages(item["result"], method: method)
                 }
             }
         }
