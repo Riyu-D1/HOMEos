@@ -422,7 +422,7 @@ enum DeviceDetailPresentation {
         case .energyMetering(let metering):
             return energyRows(device: device, capability: metering, formatters: formatters)
         case .camera(let camera):
-            return cameraRows(device: device, capability: camera)
+            return cameraRows(device: device, capability: camera, integrationKind: integrationKind)
         case .motionEvents(let eventCapability):
             return eventRows(
                 kind: .motion,
@@ -618,8 +618,12 @@ enum DeviceDetailPresentation {
 
     // MARK: Camera and event honesty
 
-    static func cameraRows(device: Device, capability: CameraCapability) -> [ReadOnlyValueRow] {
-        let isRing = device.integrationID.rawValue.hasPrefix("ring")
+    static func cameraRows(
+        device: Device,
+        capability: CameraCapability,
+        integrationKind: IntegrationKind? = nil
+    ) -> [ReadOnlyValueRow] {
+        let isRing = resolvedIntegrationKind(device: device, explicit: integrationKind) == .ring
         let liveDetail: String
         if capability.supportsLiveStream {
             liveDetail = "The integration reports live-stream capability, but no live-view surface is attached here."

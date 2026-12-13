@@ -297,6 +297,13 @@ struct DeviceDetailPresentationTests {
         #expect(rows[0].detail == "The integration reports live-stream capability, but no live-view surface is attached here.")
     }
 
+    @Test func explicitRingIntegrationKindControlsCameraCopyWhenInstanceIDIsOpaque() {
+        let capability = CameraCapability(supportsSnapshot: false, supportsLiveStream: false, supportsRecordingHistory: false)
+        let device = makeDeviceDetailFixture(capabilities: [.camera(capability)], integrationID: "opaque.instance")
+        let rows = DeviceDetailPresentation.cameraRows(device: device, capability: capability, integrationKind: .ring)
+        #expect(rows[0].detail == "Ring live view isn’t available in HOMEos.")
+    }
+
     @Test func unsupportedSnapshotAndRecordingAreExplicit() {
         let capability = CameraCapability(supportsSnapshot: false, supportsLiveStream: false, supportsRecordingHistory: false)
         let device = makeDeviceDetailFixture(capabilities: [.camera(capability)])

@@ -78,6 +78,11 @@ struct DeviceDetailView: View {
             .padding(Theme.Detail.outerPadding)
         }
         .deviceDetailSurface()
+        // Local draft state (colour/boost/hot-water adjustments) belongs to
+        // this device identity. If a future shell reuses the same detail view
+        // structural position for another device, SwiftUI must recreate those
+        // drafts rather than carry a previous device's uncommitted values.
+        .id(device.id)
         .accessibilityElement(children: .contain)
     }
 
