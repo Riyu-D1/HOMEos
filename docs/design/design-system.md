@@ -1,6 +1,6 @@
 # HOMEos design system groundwork
 
-Status: **first implementation-ready draft, documentation only**. This file does not create `Theme.swift`, app components or assets; the app target is being built in a parallel branch. Values here are scoped to native SwiftUI on iPadOS 15.0–15.8.x and the iPad mini 4 (A8, 2 GB RAM, 1024×768-point landscape / 768×1024-point portrait logical display).
+Status: **first implementation-ready draft; initial foundations implemented**. This file remains the normative groundwork: it does not itself contain `Theme.swift`, app components or assets, but the design-system foundations serialized from it now exist in the app target under `App/DesignSystem/` (theme tokens, tile fill policy, background treatment, symbol catalog, grid math and contrast verification). Product dashboard, navigation and detail screens are still to be built on those foundations. Values here are scoped to native SwiftUI on iPadOS 15.0–15.8.x and the iPad mini 4 (A8, 2 GB RAM, 1024×768-point landscape / 768×1024-point portrait logical display).
 
 ## 1. Design intent
 

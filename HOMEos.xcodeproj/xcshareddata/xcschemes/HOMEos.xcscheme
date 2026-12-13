@@ -45,6 +45,17 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
+               BlueprintIdentifier = "E77BBACBBEFF40B10E515FEF"
+               BuildableName = "HOMEosTests.xctest"
+               BlueprintName = "HOMEosTests"
+               ReferencedContainer = "container:HOMEos.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
                BlueprintIdentifier = "B9EE17C2BFA9C2DE0791BB0D"
                BuildableName = "HOMEosUITests.xctest"
                BlueprintName = "HOMEosUITests"

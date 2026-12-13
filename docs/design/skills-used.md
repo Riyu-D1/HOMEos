@@ -175,4 +175,4 @@ Deliberately ignored:
 
 ## Material deliberately omitted
 
-No generative design system, visual theme, `Theme.swift`, SwiftUI component or app-target implementation was created in this branch. Post-iOS-15 visual systems and APIs are noted only as exclusions. Reference images remain local-only and are documented in `docs/design/reference/README.md` rather than committed.
+The research branch behind this document deliberately created no generative design system, visual theme, `Theme.swift`, SwiftUI component or app-target implementation — the omission described the research scope, not a permanent state. The initial design-system foundations serialized from the groundwork now exist under `App/DesignSystem/` in the app target. Post-iOS-15 visual systems and APIs are noted only as exclusions. Reference images remain local-only and are documented in `docs/design/reference/README.md` rather than committed.
