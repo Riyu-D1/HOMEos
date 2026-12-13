@@ -63,6 +63,8 @@ public actor HomeController {
         roomCache = Dictionary(uniqueKeysWithValues: try await persistence.rooms().map { ($0.id, $0) })
         let integrations = try await persistence.integrations()
         integrationCache = Dictionary(uniqueKeysWithValues: integrations.map { ($0.id, $0) })
+        let cachedDevices = try await persistence.devices()
+        deviceCache = Dictionary(uniqueKeysWithValues: cachedDevices.map { ($0.id, $0) })
         for integration in integrations where integration.isEnabled {
             guard adapters[integration.id] == nil else { continue }
             do {
@@ -72,8 +74,6 @@ public actor HomeController {
                 await publish(HomeEvent(kind: .diagnostic, integrationID: integration.id, summary: "Integration could not be restored", payload: ["error": .string(SensitiveTextSanitizer.sanitize(String(describing: error)))]))
             }
         }
-        let cachedDevices = try await persistence.devices()
-        deviceCache = Dictionary(uniqueKeysWithValues: cachedDevices.map { ($0.id, $0) })
     }
 
     public func stop() async {

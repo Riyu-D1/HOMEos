@@ -931,8 +931,7 @@ struct HomeControllerTests {
         }
         #expect(try await persistence.device(id: deviceID)?.state.updatedAt == baseDate)
         #expect(recorder.count(containing: "INSERT INTO devices") == 1)
-        try await Task.sleep(nanoseconds: 100_000_000)
-        let initialEventCount = try await persistence.eventCount()
+        let initialEventCount = try await initialActivityCount(in: persistence)
         recorder.reset()
 
         for step in 1...3 {
@@ -982,8 +981,7 @@ struct HomeControllerTests {
         }
         #expect(initialEvent?.kind == .deviceUpdated)
         #expect(recorder.count(containing: "INSERT INTO devices") == 1)
-        try await Task.sleep(nanoseconds: 100_000_000)
-        let initialEventCount = try await persistence.eventCount()
+        let initialEventCount = try await initialActivityCount(in: persistence)
         recorder.reset()
 
         var changed = device
@@ -1004,6 +1002,15 @@ struct HomeControllerTests {
         #expect(try await persistence.device(id: deviceID)?.state[.power]?.boolValue == false)
         #expect(try await persistence.device(id: deviceID)?.state.updatedAt == changed.state.updatedAt)
         #expect(try await persistence.eventCount() == initialEventCount)
+    }
+
+    private func initialActivityCount(in persistence: PersistenceController) async throws -> Int {
+        for _ in 0..<50 {
+            let count = try await persistence.eventCount()
+            if count > 0 { return count }
+            try await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return try await persistence.eventCount()
     }
 
     private func makeRecordedPersistence() throws -> (PersistenceController, SQLStatementRecorder) {
