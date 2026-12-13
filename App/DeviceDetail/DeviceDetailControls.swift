@@ -47,7 +47,7 @@ struct CommandFailureCopy: View {
             Image(systemName: SymbolCatalog.status.warningDegraded.activeName)
                 .foregroundColor(Theme.StateColors.warning.color)
             Text(copy)
-                .font(.footnote)
+                .font(.body)
                 .foregroundColor(Theme.Colors.textSecondary.color)
         }
         .accessibilityElement(children: .combine)
@@ -64,7 +64,7 @@ struct DeviceDetailPendingFeedback: View {
     var body: some View {
         if let copy = executionState.pendingCopy(for: capabilityKind) {
             PendingCommandLabel(copy: copy)
-                .font(.footnote)
+                .font(.callout)
                 .foregroundColor(Theme.Colors.textSecondary.color)
         }
     }
