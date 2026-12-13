@@ -81,13 +81,13 @@ Additional first-draft constants:
 
 ### Tile columns
 
-Use a flexible grid rather than hard-coded device frames. At standard Dynamic Type, use a minimum tile width of **168 pt** and let the widest fitting column count win. The owner’s typical full-screen targets are **four columns in landscape** and **three columns in portrait**:
+Use a flexible grid rather than hard-coded device frames. At standard Dynamic Type, use a minimum tile width of **168 pt**. The owner’s typical full-screen targets are **four columns in landscape** and **three columns in portrait**; treat those as the preferred column counts on the iPad mini 4 rather than accidentally adding a fourth narrow portrait column merely because the arithmetic minimum fits:
 
 | Context | Columns | Approximate tile width |
 | --- | ---: | ---: |
 | Full-screen landscape dashboard detail, with compact sidebar | 4 | about 172–190 pt depending on exact sidebar width |
 | Full-screen portrait, 768 pt wide | 3 | 234.7 pt |
-| Intermediate/split widths | widest count preserving at least 168 pt per tile | adaptive |
+| Intermediate/split widths | reduce below the preferred count while preserving at least 168 pt per tile | adaptive |
 
 Calculation examples include 20 pt horizontal margins and 12 pt gaps. Portrait `(768 − 40 − 24) / 3 ≈ 234.7`. Landscape must be measured after the sidebar and separator: four columns require at least `4×168 + 3×12 + 2×20 = 748 pt` of detail width. The compact sidebar exists partly to preserve that width.
 
