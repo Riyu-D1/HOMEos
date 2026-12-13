@@ -10,6 +10,7 @@ case "$BUILD_ROOT" in
 esac
 DERIVED_DATA="$BUILD_ROOT/DerivedData"
 PRODUCTS="$DERIVED_DATA/Build/Products/$CONFIGURATION-iphoneos"
+APP_PRODUCT="$PRODUCTS/HOMEos.app"
 APP_ROOT="$BUILD_ROOT/Payload/HOMEos.app"
 IPA_PATH="${IPA_PATH:-$BUILD_ROOT/HOMEos-unsigned.ipa}"
 case "$IPA_PATH" in
@@ -17,7 +18,7 @@ case "$IPA_PATH" in
     *) IPA_PATH="$BUILD_ROOT/$IPA_PATH" ;;
 esac
 
-for command_name in xcodebuild xcrun zip plutil lipo python3 codesign; do
+for command_name in xcodebuild xcrun zip plutil lipo otool python3 codesign; do
     if ! command -v "$command_name" >/dev/null 2>&1; then
         echo "error: required command not found: $command_name" >&2
         exit 1
@@ -28,12 +29,19 @@ if [[ -d "$IPA_PATH" ]]; then
     echo "error: IPA output path is an existing directory: $IPA_PATH" >&2
     exit 1
 fi
+case "$BUILD_ROOT" in
+    ""|"/"|"$HOME"|"$ROOT")
+        echo "error: refusing unsafe BUILD_ROOT: $BUILD_ROOT" >&2
+        exit 1
+        ;;
+esac
 rm -rf "$BUILD_ROOT/Payload"
 rm -f "$IPA_PATH"
-mkdir -p "$APP_ROOT" "$DERIVED_DATA" "$(dirname "$IPA_PATH")"
+mkdir -p "$BUILD_ROOT/Payload" "$DERIVED_DATA" "$(dirname "$IPA_PATH")"
 
 xcodebuild \
-    -scheme HOMEos-Package \
+    -project "$ROOT/HOMEos.xcodeproj" \
+    -scheme HOMEos \
     -configuration "$CONFIGURATION" \
     -destination 'generic/platform=iOS' \
     -derivedDataPath "$DERIVED_DATA" \
@@ -42,41 +50,11 @@ xcodebuild \
     ENABLE_CODE_COVERAGE=NO \
     SWIFT_ENABLE_COVERAGE=NO
 
-HOME_CORE_OBJECT="$PRODUCTS/HomeCore.o"
-GRDB_OBJECT="$PRODUCTS/GRDB.o"
-BIGINT_OBJECT="$PRODUCTS/BigInt.o"
-GRDB_MODULEMAP="$DERIVED_DATA/SourcePackages/checkouts/GRDB.swift/Sources/GRDBSQLite/module.modulemap"
-for required_file in "$HOME_CORE_OBJECT" "$GRDB_OBJECT" "$BIGINT_OBJECT" "$GRDB_MODULEMAP"; do
-    if [[ ! -f "$required_file" ]]; then
-        echo "error: expected build product is missing: $required_file" >&2
-        exit 1
-    fi
-done
-
-SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-xcrun --sdk iphoneos swiftc \
-    -O \
-    -swift-version 5 \
-    -target arm64-apple-ios15.0 \
-    -sdk "$SDK_PATH" \
-    -I "$PRODUCTS" \
-    -Xcc -fmodule-map-file="$GRDB_MODULEMAP" \
-    "$ROOT/AppShell/main.swift" \
-    "$HOME_CORE_OBJECT" \
-    "$GRDB_OBJECT" \
-    "$BIGINT_OBJECT" \
-    -lsqlite3 \
-    -framework UIKit \
-    -framework Foundation \
-    -framework Security \
-    -framework Network \
-    -framework CryptoKit \
-    -o "$APP_ROOT/HOMEos"
-
-cp "$ROOT/AppShell/Info.plist" "$APP_ROOT/Info.plist"
-if [[ -d "$PRODUCTS/GRDB_GRDB.bundle" ]]; then
-    cp -R "$PRODUCTS/GRDB_GRDB.bundle" "$APP_ROOT/GRDB_GRDB.bundle"
+if [[ ! -d "$APP_PRODUCT" ]]; then
+    echo "error: expected iOS app product is missing: $APP_PRODUCT" >&2
+    exit 1
 fi
+cp -R "$APP_PRODUCT" "$APP_ROOT"
 
 plutil -lint "$APP_ROOT/Info.plist" >/dev/null
 if [[ "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP_ROOT/Info.plist")" != "15.0" ]]; then
@@ -96,7 +74,7 @@ fi
 codesign \
     --force \
     --sign - \
-    --entitlements "$ROOT/AppShell/TrollStoreEntitlements.plist" \
+    --entitlements "$ROOT/App/Resources/TrollStoreEntitlements.plist" \
     --timestamp=none \
     "$APP_ROOT"
 SIGNATURE_INFO="$(codesign -dv "$APP_ROOT" 2>&1)"

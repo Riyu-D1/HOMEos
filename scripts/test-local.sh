@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# This machine's xcode-select points at Command Line Tools and the Xcode licence
-# has not been accepted. SwiftPM can still use the installed Xcode toolchain if
-# the SDK and XCTest search paths are supplied explicitly. Once the user accepts
-# the Xcode licence, plain `swift test` should work in a normal Xcode setup.
+# Compatibility fallback for machines where xcode-select points at Command Line
+# Tools or the local Xcode licence state breaks plain SwiftPM testing. SwiftPM
+# can still use the installed Xcode toolchain when the SDK and XCTest search
+# paths are supplied explicitly. Plain `swift test` works in a normal Xcode setup.
 
 XCODE_DEVELOPER="${XCODE_DEVELOPER:-/Applications/Xcode.app/Contents/Developer}"
 MACOS_SDK="$XCODE_DEVELOPER/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"

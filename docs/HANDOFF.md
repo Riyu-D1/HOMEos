@@ -167,13 +167,14 @@ Facade behaviour is unit-tested with in-memory persistence/fake adapters. No pro
 
 ### Unsigned IPA and simulator smoke milestone
 
-Implemented a minimal native `AppShell/` packaging smoke container. It is deliberately not the product UI: it starts `HomeController`, performs a Keychain round trip, performs Security.framework RSA key generation, and reports the result on one diagnostic label/stdout line.
+Implemented a native iPad-only `App/` diagnostics host. It is deliberately not the product UI: a SwiftUI lifecycle shell starts `HomeController`, performs a Keychain round trip, performs Security.framework RSA key generation, and hosts the plain UIKit diagnostics controller used for backend validation.
 
-Implemented scripts:
+Implemented project/scripts:
 
-- `scripts/build-unsigned-ipa.sh` builds HomeCore/HomeCoreCLI for generic iOS, links the arm64 iOS 15 smoke-shell executable without an Apple signing identity, embeds minimal TrollStore keychain and multicast entitlementss, ad-hoc/fake signs the bundle with `codesign --sign -`, validates the Mach-O/deployment target/plist/ZIP members, and writes `build/unsigned-ipa/HOMEos-unsigned.ipa`.
-- `scripts/test-ios-simulator.sh` builds a simulator variant, embeds a simulator-only application-identifier entitlement section, installs it on an available iPad simulator, launches it with `--self-test-and-exit`, and requires `HOMEOS_SIMULATOR_TEST: PASS`.
-- `.github/workflows/ci.yml` now runs the IPA build and simulator smoke test after `swift build`/`swift test`.
+- `HOMEos.xcodeproj` is generated from `project.yml` with XcodeGen, committed for ordinary builds/CI, and uses the local `HomeCore` package with an iPadOS 15.0 deployment target.
+- `scripts/build-unsigned-ipa.sh` builds the app for generic iOS without an Apple signing identity, ad-hoc/fake signs it with minimal TrollStore keychain and multicast entitlements, validates the Mach-O/deployment target/plist/ZIP members, and writes `build/unsigned-ipa/HOMEos-unsigned.ipa`.
+- `scripts/test-ios-simulator.sh` builds a simulator variant, verifies the linker-embedded application-identifier entitlement section, installs it on an available iPad simulator, launches it with `--self-test-and-exit`, and requires `HOMEOS_SIMULATOR_TEST: PASS`.
+- `.github/workflows/ci.yml` now checks generated-project drift, runs the HOMEos UI test, builds the IPA and runs the simulator smoke test after `swift build`/`swift test`.
 
 “Unsigned IPA” means no Apple signing identity/provisioning profile, not a completely signatureless binary. This matches the documented TrollStore requirement to preserve keychain entitlements; TrollStore may re-sign the app during installation.
 
@@ -181,7 +182,7 @@ Verified locally on the cloud Mac: the IPA script completed and produced `build/
 
 ### Diagnostics shell milestone
 
-`AppShell/main.swift` is now a minimal backend diagnostics shell rather than only a packaging smoke label. It remains deliberately separate from the future product UI. It provides:
+`App/Diagnostics/DiagnosticsViewController.swift` is now a minimal backend diagnostics controller hosted by the SwiftUI lifecycle shell rather than only a packaging smoke label. It remains deliberately separate from the future product UI. It provides:
 
 - Tapo/Hive/Ring sign-in prompts, including one-time-code continuation;
 - integration health, manual refresh and sign-out buttons;
@@ -191,7 +192,7 @@ Verified locally on the cloud Mac: the IPA script completed and produced `build/
 - uptime, current/peak resident memory, start/current/lowest battery, current/worst thermal state and command counters for foreground stability validation;
 - startup Keychain/Security checks and the existing `--self-test-and-exit` simulator smoke path.
 
-The diagnostics shell was compiled and launched on the available iPadOS 26.5 simulator; its startup smoke output still passes. Exact physical installation instructions are in `docs/trollstore-debug-install.md`. It has not yet been installed on the physical iPad mini 4, and no real account/device validation has been performed from it.
+The diagnostics app was built and launched on an available modern iPad simulator; its startup smoke output and UI launch test pass. Exact physical installation instructions are in `docs/trollstore-debug-install.md`. It has not yet been installed on the physical iPad mini 4, and no real account/device validation has been performed from it.
 
 ## 3. In-progress work and next concrete steps
 

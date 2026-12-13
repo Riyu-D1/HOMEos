@@ -1,0 +1,74 @@
+name: HOMEos
+
+options:
+  bundleIdPrefix: com.riyud1
+  createIntermediateGroups: true
+  postGenCommand: scripts/fix-local-package-backlinks.py
+  deploymentTarget:
+    iOS: "15.0"
+
+packages:
+  HomeCore:
+    path: .
+
+targets:
+  HOMEos:
+    type: application
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: App
+        excludes:
+          - Info.plist
+          - Resources/SimulatedEntitlements.xcent
+          - Resources/TrollStoreEntitlements.plist
+    dependencies:
+      - package: HomeCore
+        product: HomeCore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.riyud1.homeos
+        INFOPLIST_FILE: App/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        TARGETED_DEVICE_FAMILY: "2"
+        # Keep simulator code in the main executable so the legacy
+        # linker-embedded entitlements section is visible to the simulator.
+        ENABLE_DEBUG_DYLIB: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Manual
+        DEVELOPMENT_TEAM: ""
+        PROVISIONING_PROFILE_SPECIFIER: ""
+        DEAD_CODE_STRIPPING: YES
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*]": App/Resources/TrollStoreEntitlements.plist
+        "OTHER_LDFLAGS[sdk=iphonesimulator*]": "$(inherited) -Wl,-sectcreate,__TEXT,__entitlements,$(SRCROOT)/App/Resources/SimulatedEntitlements.xcent"
+      configs:
+        Release:
+          SWIFT_OPTIMIZATION_LEVEL: -O
+          SWIFT_COMPILATION_MODE: wholemodule
+    scheme:
+      testTargets:
+        - HOMEosUITests
+
+  HOMEosUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: HOMEosUITests
+    dependencies:
+      - target: HOMEos
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.riyud1.homeos.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        TARGETED_DEVICE_FAMILY: "2"
+        CODE_SIGN_STYLE: Manual
+        DEVELOPMENT_TEAM: ""
+        PROVISIONING_PROFILE_SPECIFIER: ""
+        DEAD_CODE_STRIPPING: YES
+        TEST_TARGET_NAME: HOMEos

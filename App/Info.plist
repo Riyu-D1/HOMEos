@@ -24,6 +24,11 @@
     <true/>
     <key>UIRequiresFullScreen</key>
     <true/>
+    <key>UILaunchScreen</key>
+    <dict>
+        <key>UIColorName</key>
+        <string>LaunchBackground</string>
+    </dict>
     <key>UIDeviceFamily</key>
     <array>
         <integer>2</integer>

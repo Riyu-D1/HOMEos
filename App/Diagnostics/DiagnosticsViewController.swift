@@ -1,6 +1,5 @@
 import UIKit
 import HomeCore
-import Security
 import Darwin
 
 private enum DiagnosticsSwitchCommand {
@@ -55,19 +54,15 @@ final class DiagnosticsViewController: UIViewController {
         view.backgroundColor = .systemBackground
         UIDevice.current.isBatteryMonitoringEnabled = true
         buildLayout()
-        NotificationCenter.default.addObserver(self, selector: #selector(applicationDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(applicationDidEnterForeground), name: UIApplication.didBecomeActiveNotification, object: nil)
         Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task {
                 await self?.refreshSnapshot()
             }
         }
-        startBackend()
     }
 
     deinit {
         eventTask?.cancel()
-        NotificationCenter.default.removeObserver(self)
     }
 
     private func buildLayout() {
@@ -136,68 +131,45 @@ final class DiagnosticsViewController: UIViewController {
         return label
     }
 
-    private func startBackend() {
-        Task {
-            do {
-                let controller = try await HomeController.makeDefault()
-                self.controller = controller
-                try await controller.start()
-                await controller.applicationDidEnterForeground()
-                startEventStream(controller: controller)
-                let smokeMessage = try await runSecuritySmokeChecks()
-                appendEventLine("startup \(smokeMessage)")
-                if CommandLine.arguments.contains("--self-test-and-exit") {
-                    writeSelfTestResult("HOMEOS_SIMULATOR_TEST: PASS")
-                    print("HOMEOS_SIMULATOR_TEST: PASS")
-                    fflush(stdout)
-                    exit(0)
-                }
+    private var attachedController: HomeController?
+    private var lastStartupMessage: String?
+    private var lastStartupError: String?
+    private var lastIsActive: Bool?
+
+    func updateBackendState(controller: HomeController?, startupMessage: String?, startupError: String?, isActive: Bool) {
+        let becameActive = isActive && lastIsActive == false
+        lastIsActive = isActive
+        if let startupError, startupError != lastStartupError {
+            lastStartupError = startupError
+            statusLabel.text = "HOMEos backend diagnostics\nStartup failed: \(startupError)"
+            appendEventLine("startup failed: \(startupError)")
+        }
+        if let startupMessage, startupMessage != lastStartupMessage {
+            lastStartupMessage = startupMessage
+            appendEventLine(startupMessage)
+        }
+        guard let controller else {
+            if startupError == nil {
+                statusLabel.text = "HOMEos backend diagnostics\nStarting HomeCore…"
+            }
+            return
+        }
+        attachIfNeeded(controller)
+        if becameActive {
+            Task {
                 await refreshSnapshot()
-            } catch {
-                if CommandLine.arguments.contains("--self-test-and-exit") {
-                    let result = "HOMEOS_SIMULATOR_TEST: FAIL \(String(reflecting: error))"
-                    writeSelfTestResult(result)
-                    print(result)
-                    fflush(stdout)
-                    exit(1)
-                }
-                statusLabel.text = "HOMEos backend diagnostics\nStartup failed: \(error.localizedDescription)"
-                appendEventLine("startup failed: \(error.localizedDescription)")
             }
         }
     }
 
-    private func writeSelfTestResult(_ result: String) {
-        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        try? result.write(to: documents.appendingPathComponent("self-test-result.txt"), atomically: true, encoding: .utf8)
-    }
-
-    private func runSecuritySmokeChecks() async throws -> String {
-        guard let controller else { throw HomeCoreError.persistence("HomeController is unavailable") }
-        let homeCount = await controller.homes().count
-        let credentialKey = CredentialKey(rawValue: "diagnostics.\(UUID().uuidString)")
-        let credentials = KeychainCredentialStore(service: "ai.homeos.diagnostics")
-        try await credentials.setSecret(Data("first".utf8), for: credentialKey)
-        let first = try await credentials.secret(for: credentialKey)
-        try await credentials.setSecret(Data("second".utf8), for: credentialKey)
-        let second = try await credentials.secret(for: credentialKey)
-        try await credentials.setSecret(nil, for: credentialKey)
-        let deleted = try await credentials.secret(for: credentialKey)
-        guard first == Data("first".utf8), second == Data("second".utf8), deleted == nil else {
-            throw HomeCoreError.persistence("Keychain round trip failed")
+    private func attachIfNeeded(_ controller: HomeController) {
+        if attachedController === controller { return }
+        attachedController = controller
+        self.controller = controller
+        startEventStream(controller: controller)
+        Task {
+            await refreshSnapshot()
         }
-
-        var keyError: Unmanaged<CFError>?
-        let attributes: [String: Any] = [
-            kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
-            kSecAttrKeySizeInBits as String: 1024,
-            kSecAttrIsPermanent as String: false
-        ]
-        guard let privateKey = SecKeyCreateRandomKey(attributes as CFDictionary, &keyError),
-              SecKeyCopyPublicKey(privateKey) != nil else {
-            throw keyError?.takeRetainedValue() ?? HomeCoreError.persistence("Security RSA key generation failed")
-        }
-        return "HomeCore started with \(homeCount) home; Keychain and Security checks passed"
     }
 
     private func startEventStream(controller: HomeController) {
@@ -715,19 +687,6 @@ final class DiagnosticsViewController: UIViewController {
         present(alert, animated: true)
     }
 
-    @objc private func applicationDidEnterBackground() {
-        Task {
-            await controller?.applicationDidEnterBackground()
-        }
-    }
-
-    @objc private func applicationDidEnterForeground() {
-        Task {
-            await controller?.applicationDidEnterForeground()
-            await refreshSnapshot()
-        }
-    }
-
     private func thermalStateDescription(_ state: ProcessInfo.ThermalState) -> String {
         switch state {
         case .nominal: return "nominal"
@@ -760,17 +719,3 @@ final class DiagnosticsViewController: UIViewController {
         return UInt64(info.resident_size)
     }
 }
-
-final class AppDelegate: UIResponder, UIApplicationDelegate {
-    var window: UIWindow?
-
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = UINavigationController(rootViewController: DiagnosticsViewController())
-        window.makeKeyAndVisible()
-        self.window = window
-        return true
-    }
-}
-
-UIApplicationMain(CommandLine.argc, CommandLine.unsafeArgv, nil, NSStringFromClass(AppDelegate.self))

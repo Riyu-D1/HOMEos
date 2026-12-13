@@ -1,0 +1,138 @@
+import SwiftUI
+import HomeCore
+import Security
+import Darwin
+
+@main
+struct HOMEosApp: App {
+    @StateObject private var model = HOMEosAppModel()
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some Scene {
+        WindowGroup {
+            ZStack {
+                Color("LaunchBackground")
+                    .ignoresSafeArea()
+                DiagnosticsView(
+                    controller: model.controller,
+                    startupMessage: model.startupMessage,
+                    startupError: model.startupError,
+                    isActive: scenePhase == .active
+                )
+            }
+            .onChange(of: scenePhase) { newPhase in
+                switch newPhase {
+                case .active:
+                    model.applicationDidEnterForeground()
+                case .background:
+                    model.applicationDidEnterBackground()
+                case .inactive:
+                    break
+                @unknown default:
+                    break
+                }
+            }
+        }
+    }
+}
+
+@MainActor
+final class HOMEosAppModel: ObservableObject {
+    @Published private(set) var controller: HomeController?
+    @Published private(set) var startupMessage: String?
+    @Published private(set) var startupError: String?
+
+    private var startupTask: Task<Void, Never>?
+    private var lifecycleTask: Task<Void, Never>?
+    private var isInForeground = true
+
+    init() {
+        startupTask = Task { [weak self] in
+            guard let self else { return }
+            await self.startBackend()
+        }
+    }
+
+    func applicationDidEnterForeground() {
+        isInForeground = true
+        enqueueLifecycleTransition(foreground: true)
+    }
+
+    func applicationDidEnterBackground() {
+        isInForeground = false
+        enqueueLifecycleTransition(foreground: false)
+    }
+
+    private func enqueueLifecycleTransition(foreground: Bool) {
+        let previous = lifecycleTask
+        lifecycleTask = Task { [weak self] in
+            await previous?.value
+            guard let self, let controller = self.controller else { return }
+            if foreground {
+                await controller.applicationDidEnterForeground()
+            } else {
+                await controller.applicationDidEnterBackground()
+            }
+        }
+    }
+
+    private func startBackend() async {
+        do {
+            let controller = try await HomeController.makeDefault()
+            try await controller.start()
+            self.controller = controller
+            enqueueLifecycleTransition(foreground: isInForeground)
+            let initialLifecycleTask = lifecycleTask
+            await initialLifecycleTask?.value
+            let smokeMessage = try await runSecuritySmokeChecks(controller: controller)
+            startupMessage = "startup \(smokeMessage)"
+            if CommandLine.arguments.contains("--self-test-and-exit") {
+                writeSelfTestResult("HOMEOS_SIMULATOR_TEST: PASS")
+                print("HOMEOS_SIMULATOR_TEST: PASS")
+                fflush(stdout)
+                exit(0)
+            }
+        } catch {
+            startupError = error.localizedDescription
+            if CommandLine.arguments.contains("--self-test-and-exit") {
+                let result = "HOMEOS_SIMULATOR_TEST: FAIL \(String(reflecting: error))"
+                writeSelfTestResult(result)
+                print(result)
+                fflush(stdout)
+                exit(1)
+            }
+        }
+    }
+
+    private func writeSelfTestResult(_ result: String) {
+        guard let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        try? result.write(to: documents.appendingPathComponent("self-test-result.txt"), atomically: true, encoding: .utf8)
+    }
+
+    private func runSecuritySmokeChecks(controller: HomeController) async throws -> String {
+        let homeCount = await controller.homes().count
+        let credentialKey = CredentialKey(rawValue: "diagnostics.\(UUID().uuidString)")
+        let credentials = KeychainCredentialStore(service: "ai.homeos.diagnostics")
+        try await credentials.setSecret(Data("first".utf8), for: credentialKey)
+        let first = try await credentials.secret(for: credentialKey)
+        try await credentials.setSecret(Data("second".utf8), for: credentialKey)
+        let second = try await credentials.secret(for: credentialKey)
+        try await credentials.setSecret(nil, for: credentialKey)
+        let deleted = try await credentials.secret(for: credentialKey)
+        guard first == Data("first".utf8), second == Data("second".utf8), deleted == nil else {
+            throw HomeCoreError.persistence("Keychain round trip failed")
+        }
+
+        var keyError: Unmanaged<CFError>?
+        let attributes: [String: Any] = [
+            kSecAttrKeyType as String: kSecAttrKeyTypeRSA,
+            kSecAttrKeySizeInBits as String: 1024,
+            kSecAttrIsPermanent as String: false
+        ]
+        guard let privateKey = SecKeyCreateRandomKey(attributes as CFDictionary, &keyError),
+              SecKeyCopyPublicKey(privateKey) != nil else {
+            throw keyError?.takeRetainedValue() ?? HomeCoreError.persistence("Security RSA key generation failed")
+        }
+        return "HomeCore started with \(homeCount) home; Keychain and Security checks passed"
+    }
+}

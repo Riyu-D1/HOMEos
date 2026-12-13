@@ -1,13 +1,16 @@
 # Install the HOMEos diagnostics IPA with TrollStore
 
-This is the validation path for the minimal backend diagnostics shell. It is not the product UI.
+This is the validation path for the backend diagnostics app. It is not the product UI; the SwiftUI shell owns the app lifecycle and hosts the plain diagnostics controller.
 
 ## 1. Build on a Mac with Xcode
 
 ```sh
 git checkout <the commit or branch being validated>
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 ./scripts/build-unsigned-ipa.sh
 ```
+
+The committed `HOMEos.xcodeproj` is used directly; XcodeGen is not required for this build. The script runs a Release `iphoneos` xcodebuild with Apple signing disabled, copies the resulting `HOMEos.app` into a Payload directory, ad-hoc signs it with `App/Resources/TrollStoreEntitlements.plist`, and validates the architecture, minimum iOS version, signature, entitlements and zip contents.
 
 The output is:
 
@@ -44,6 +47,7 @@ For a long run:
 4. Record the uptime, current/peak resident memory, battery start/current/lowest percentages, thermal current/worst states, and command failure counts at the top at the start, after 30 minutes, hourly when practical, and at the end.
 5. Toggle Wi-Fi off for a minute and back on. Confirm adapter health/events recover without restarting the app.
 6. Force-quit and relaunch the app. Confirm stored sessions return without entering credentials again.
+7. Move the app to the background and return it to the foreground. The SwiftUI shell maps those scene transitions to HomeCore, and adapter refresh/event flow should recover without a restart.
 
 ## 5. Removing the validation build
 
@@ -51,6 +55,6 @@ Delete HOMEos from the Home Screen like a normal app, or remove it through Troll
 
 ## Known validation limits
 
-- This shell is intentionally UIKit/plain controls so the backend can be tested without starting the product UI.
+- The diagnostics interface deliberately remains plain UIKit controls inside the SwiftUI app shell so the backend can be tested without starting the product UI.
 - Ring realtime push and live view are unavailable in the native no-server baseline; polled history/snapshots are the validation target.
-- iPadOS normally suspends apps in the background. The diagnostics shell validates foreground operation and foreground/background recovery; it does not claim reliable background execution.
+- iPadOS normally suspends apps in the background. The diagnostics app validates foreground operation and foreground/background recovery; it does not claim reliable background execution.
