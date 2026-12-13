@@ -76,6 +76,113 @@ struct ThemeColorTests {
         #expect(Theme.Colors.tileOffPressedFallback.resolve(for: .dark) == SRGBColor.verified(hex: "#2B2C31"))
     }
 
+    // MARK: Increased-contrast variants (design-system.md section 5)
+
+    @Test func increasedContrastVariantsResolveIndependently() {
+        let token = Theme.Colors.textSecondary
+        // Normal resolution preserves the exact owner-mandated values…
+        #expect(token.resolve(for: .light) == SRGBColor.verified(hex: "#5C5A55"))
+        #expect(token.resolve(for: .dark) == SRGBColor.verified(hex: "#B8B7AF"))
+        // …while the increased-contrast environment genuinely resolves the
+        // strengthened light variant rather than being silently ignored.
+        #expect(token.resolve(for: .light, increaseContrast: true) == SRGBColor.verified(hex: "#4A4844"))
+        // Dark already measures 7.60:1 and deliberately serializes unchanged.
+        #expect(token.resolve(for: .dark, increaseContrast: true) == SRGBColor.verified(hex: "#B8B7AF"))
+    }
+
+    @Test func offlineStaleSharesStrengthenedLightVariant() {
+        let token = Theme.StateColors.offlineStale
+        #expect(token.resolve(for: .light) == SRGBColor.verified(hex: "#5C5A55"))
+        #expect(token.resolve(for: .light, increaseContrast: true) == SRGBColor.verified(hex: "#4A4844"))
+        #expect(token.resolve(for: .dark, increaseContrast: true) == SRGBColor.verified(hex: "#B8B7AF"))
+    }
+
+    @Test func strengthenedVariantDerivesFromDocumentedHue() {
+        // The light increased-contrast variant is the normal hue darkened to
+        // 80% intensity in sRGB space: #5C5A55 × 0.8 ≈ #4A4844.
+        let normal = Theme.Colors.textSecondary.light
+        let strengthened = Theme.Colors.textSecondary.lightIncreasedContrast
+        #expect(abs(strengthened.red - normal.red * 0.8) < 0.01)
+        #expect(abs(strengthened.green - normal.green * 0.8) < 0.01)
+        #expect(abs(strengthened.blue - normal.blue * 0.8) < 0.01)
+        // And the normal value itself is never altered.
+        #expect(normal == SRGBColor.verified(hex: "#5C5A55"))
+    }
+
+    @Test func deliberatelyUnchangedTokensSerializeSameIncreasedContrastValues() {
+        // Tokens that either measure at/above the 7:1 enhanced-legibility
+        // target already or are non-text cue/fill colors deliberately
+        // serialize their normal values as their increased-contrast variants.
+        // Fill/border translucency is handled by the TileFillPolicy opaque
+        // substitution instead of variant colors.
+        let unchanged: [DynamicColorValue] = [
+            Theme.Colors.surface,
+            Theme.Colors.separator,
+            Theme.Colors.textPrimary,
+            Theme.Colors.tileOnFill,
+            Theme.Colors.tileOnPressed,
+            Theme.Colors.tileOnPressedOpaqueFallback,
+            Theme.Colors.tileOnTextPrimary,
+            Theme.Colors.tileOnTextSecondary,
+            Theme.Colors.tileOnBorder,
+            Theme.Colors.tileOffBorder,
+            Theme.Colors.tileOffBorderFullStrength,
+            Theme.Colors.tileOffFallback,
+            Theme.Colors.tileOffPressedFallback,
+            Theme.StateColors.warning,
+            Theme.StateColors.critical,
+            Theme.StateColors.success
+        ]
+        for token in unchanged {
+            #expect(token.lightIncreasedContrast == token.light)
+            #expect(token.darkIncreasedContrast == token.dark)
+        }
+    }
+
+    @Test func everyTokenHasAllFourVariantsSerialized() {
+        // Structural guarantee: no token may resolve increased contrast by
+        // accident of a missing variant — all four values exist and are
+        // in-range. (Whether they differ is a per-token documented decision.)
+        let tokens: [DynamicColorValue] = [
+            Theme.Colors.textPrimary,
+            Theme.Colors.textSecondary,
+            Theme.Colors.surface,
+            Theme.Colors.separator,
+            Theme.Colors.tileOnFill,
+            Theme.Colors.tileOnPressedOpaqueFallback,
+            Theme.Colors.tileOffFallback,
+            Theme.StateColors.warning,
+            Theme.StateColors.offlineStale
+        ]
+        for token in tokens {
+            for variant in [token.light, token.dark, token.lightIncreasedContrast, token.darkIncreasedContrast] {
+                #expect((0...1).contains(variant.red))
+                #expect((0...1).contains(variant.green))
+                #expect((0...1).contains(variant.blue))
+                #expect((0...1).contains(variant.alpha))
+            }
+        }
+    }
+
+    @Test func pressedActiveOpaqueFallbackMatchesPressedAlphaSemantics() {
+        // Derivation: the pressed fill's exact white contribution composited
+        // over a black reference — luminance matches the pressed alpha
+        // (0.78/0.72) within hex rounding, and the dark value additionally
+        // matches the measured composite over the darkest dark wallpaper stop.
+        let token = Theme.Colors.tileOnPressedOpaqueFallback
+        #expect(token.light == SRGBColor.verified(hex: "#E5E5E5"))
+        #expect(token.dark == SRGBColor.verified(hex: "#DDDDDD"))
+        #expect(token.light.alpha == 1)
+        #expect(token.dark.alpha == 1)
+        // Solidly dimmed from opaque white in both appearances: visible press
+        // feedback without motion or translucency.
+        #expect(token.light.red <= 0.91)
+        #expect(token.dark.red <= 0.88)
+        // And luminance approximates the pressed alpha semantics.
+        #expect(abs(ContrastRatio.relativeLuminance(token.light) - 0.78) < 0.02)
+        #expect(abs(ContrastRatio.relativeLuminance(token.dark) - 0.72) < 0.02)
+    }
+
     // MARK: UIKit dynamic provider resolution (iPadOS 15 path)
 
     @Test func uiColorDynamicProviderResolvesPerTraitCollection() throws {
@@ -105,6 +212,38 @@ struct ThemeColorTests {
 
         // The two appearances genuinely differ: the token is dynamic.
         #expect(lightResolved != darkResolved)
+    }
+
+    @Test func uiColorDynamicProviderResolvesIncreasedContrast() throws {
+        let token = Theme.Colors.textSecondary
+        let dynamic = token.uiColor
+
+        func resolvedRed(style: UIUserInterfaceStyle, contrast: UIAccessibilityContrast) -> Double {
+            let traits = UITraitCollection(traitsFrom: [
+                UITraitCollection(userInterfaceStyle: style),
+                UITraitCollection(accessibilityContrast: contrast)
+            ])
+            let resolved = dynamic.resolvedColor(with: traits)
+            var red: CGFloat = 0
+            var green: CGFloat = 0
+            var blue: CGFloat = 0
+            var alpha: CGFloat = 0
+            #expect(resolved.getRed(&red, green: &green, blue: &blue, alpha: &alpha))
+            return Double(red)
+        }
+
+        // Light normal resolves the documented normal value…
+        let lightNormal = resolvedRed(style: .light, contrast: .normal)
+        #expect(abs(lightNormal - 0x5C / 255) < 0.01)
+        // …light high contrast resolves the strengthened variant…
+        let lightHigh = resolvedRed(style: .light, contrast: .high)
+        #expect(abs(lightHigh - 0x4A / 255) < 0.01)
+        #expect(lightHigh != lightNormal)
+        // …and dark high contrast deliberately matches dark normal.
+        let darkNormal = resolvedRed(style: .dark, contrast: .normal)
+        let darkHigh = resolvedRed(style: .dark, contrast: .high)
+        #expect(abs(darkNormal - 0xB8 / 255) < 0.01)
+        #expect(abs(darkHigh - darkNormal) < 0.001)
     }
 
     @Test func themeAppearanceMirrorsColorScheme() {

@@ -88,15 +88,37 @@ struct SymbolCatalogTests {
 
     // MARK: iPadOS 15 safety
 
-    @Test func availabilityFloorIsNoLaterThanIPadOS15() {
+    @Test func availabilityFloorIsNoLaterThanIPadOS150() {
         for kind in CapabilityKind.allCases {
             let availability = SymbolCatalog.spec(for: kind).availability
             let parts = availability.split(separator: ".").compactMap { Int($0) }
-            #expect(parts.count == 2)
-            if let major = parts.first {
-                #expect(major <= 15)
-            }
+            #expect(parts.count == 2, "availability \(availability) must be major.minor metadata")
+            guard parts.count == 2 else { continue }
+            let major = parts[0]
+            let minor = parts[1]
+            // The deployment floor is exactly 15.0: a symbol introduced in
+            // iPadOS 15.1 or later is NOT safe even though its major version
+            // is 15, so the floor rejects anything past 15.0.x.
+            let isWithinFloor = major < 15 || (major == 15 && minor == 0)
+            #expect(isWithinFloor, "\(kind) availability \(availability) is later than iPadOS 15.0")
         }
+    }
+
+    @Test func availabilityFloorLogicRejects151AndAccepts150() {
+        // Pin the comparison itself so a regression to major-only checking
+        // fails loudly: 15.1 must be rejected while 13.x–15.0.x pass.
+        func withinFloor(_ availability: String) -> Bool {
+            let parts = availability.split(separator: ".").compactMap { Int($0) }
+            guard parts.count == 2 else { return false }
+            return parts[0] < 15 || (parts[0] == 15 && parts[1] == 0)
+        }
+        #expect(withinFloor("13.0"))
+        #expect(withinFloor("14.0"))
+        #expect(withinFloor("15.0"))
+        #expect(!withinFloor("15.1"))
+        #expect(!withinFloor("15.4"))
+        #expect(!withinFloor("16.0"))
+        #expect(!withinFloor("17.0"))
     }
 
     @Test func noForbiddenPostIPadOS15SymbolsAnywhere() {

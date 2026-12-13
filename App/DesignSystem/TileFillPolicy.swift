@@ -68,7 +68,9 @@ struct ResolvedTileBackground: Equatable, Sendable {
 ///   otherwise the opaque `tileOffFallback`/`tileOffPressedFallback` pair
 ///   replaces them.
 /// - Under Reduce Transparency the active tile fill becomes opaque white
-///   rather than preserving its normal alpha compositing.
+///   rather than preserving its normal alpha compositing; the pressed active
+///   fill becomes the solid derived `tileOnPressedOpaqueFallback` so press
+///   feedback never depends on motion or translucency.
 /// - Increase Contrast uses opaque surfaces as well and replaces subtle edges
 ///   with the full-strength `tileOffBorder` hue at 1 pt. Reduce Transparency
 ///   alone uses a 0.5 pt `separator` edge.
@@ -99,16 +101,33 @@ enum TileFillPolicy {
         let fill: TileFill
         var pressedScrim: SRGBColor?
         if active {
-            let token = isPressed ? Theme.Colors.tileOnPressed : Theme.Colors.tileOnFill
             if useOpaqueFills {
-                fill = .color(.white)
+                if isPressed {
+                    // The unpressed opaque active fill is plain white, so the
+                    // pressed state needs its own visibly distinct *solid*
+                    // color: `tileOnPressedOpaqueFallback` approximates the
+                    // normal pressed-over-wallpaper composite without
+                    // translucency, and stays distinct from the unpressed fill
+                    // in every Reduce Transparency / Increase Contrast
+                    // combination — including under Reduce Motion, where this
+                    // fill change is the only press feedback.
+                    fill = .color(
+                        Theme.Colors.tileOnPressedOpaqueFallback.resolve(
+                            for: appearance,
+                            increaseContrast: increaseContrast
+                        )
+                    )
+                } else {
+                    fill = .color(.white)
+                }
             } else {
-                fill = .color(token.resolve(for: appearance))
+                let token = isPressed ? Theme.Colors.tileOnPressed : Theme.Colors.tileOnFill
+                fill = .color(token.resolve(for: appearance, increaseContrast: increaseContrast))
             }
         } else {
             if useOpaqueFills {
                 let token = isPressed ? Theme.Colors.tileOffPressedFallback : Theme.Colors.tileOffFallback
-                fill = .color(token.resolve(for: appearance))
+                fill = .color(token.resolve(for: appearance, increaseContrast: increaseContrast))
             } else {
                 fill = .thinMaterial
                 if isPressed {
@@ -122,7 +141,10 @@ enum TileFillPolicy {
         let borderColor: SRGBColor
         let borderWidth: CGFloat
         if increaseContrast {
-            borderColor = Theme.Colors.tileOffBorderFullStrength.resolve(for: appearance)
+            borderColor = Theme.Colors.tileOffBorderFullStrength.resolve(
+                for: appearance,
+                increaseContrast: true
+            )
             borderWidth = Theme.Border.increaseContrastWidth
         } else if reduceTransparency {
             borderColor = Theme.Colors.separator.resolve(for: appearance)
@@ -134,13 +156,17 @@ enum TileFillPolicy {
             borderWidth = Theme.Border.hairlineWidth
         }
 
-        // The bright active tile deliberately uses dark text in both appearances.
+        // The bright active tile deliberately uses dark text in both
+        // appearances. Increased Contrast resolves through the same tokens,
+        // which matter for the off/neutral path: `textSecondary`'s light
+        // increased-contrast variant is the deliberately strengthened
+        // 7.39:1-on-fallback value.
         let primaryText = active
             ? Theme.Colors.tileOnTextPrimary.resolve(for: appearance)
-            : Theme.Colors.textPrimary.resolve(for: appearance)
+            : Theme.Colors.textPrimary.resolve(for: appearance, increaseContrast: increaseContrast)
         let secondaryText = active
             ? Theme.Colors.tileOnTextSecondary.resolve(for: appearance)
-            : Theme.Colors.textSecondary.resolve(for: appearance)
+            : Theme.Colors.textSecondary.resolve(for: appearance, increaseContrast: increaseContrast)
 
         return ResolvedTileBackground(
             fill: fill,

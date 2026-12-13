@@ -93,6 +93,24 @@ enum Theme {
         static let minimumWidth: CGFloat = 280
     }
 
+    // MARK: - Pending indicator (design-system.md sections 6 and 12)
+    //
+    // The owner requires a progress ring/indicator plus concise pending copy
+    // while a command is in flight, and forbids continuous decorative
+    // animation. The pending indicator is therefore a *static* ring: no
+    // spinning, no implied fractional progress — the in-flight honesty is
+    // carried by the pending copy and accessibility value. These metrics are
+    // deliberate component constants: smaller than the 22 pt capability
+    // symbol so the ring reads as a quiet badge, not a primary cue.
+    enum PendingIndicator {
+        /// Diameter of the static in-flight ring badge.
+        static let ringDiameter: CGFloat = 16
+        /// Ring stroke width.
+        static let ringLineWidth: CGFloat = 2
+        /// Spacing between the ring and the pending label.
+        static let ringToLabelSpacing: CGFloat = 8
+    }
+
     // MARK: - Borders
 
     enum Border {

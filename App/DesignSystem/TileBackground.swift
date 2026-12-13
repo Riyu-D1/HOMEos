@@ -25,7 +25,21 @@ struct TileBackgroundModifier: ViewModifier {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.homeosIncreaseContrast) private var increaseContrast
+    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
+
+    /// SwiftUI's native `colorSchemeContrast` environment exists since iOS 13
+    /// and reflects the system's Increase Contrast accessibility setting, so
+    /// no UIKit bridge or root installation step is required.
+    private var increaseContrast: Bool {
+        switch colorSchemeContrast {
+        case .increased:
+            return true
+        case .standard:
+            return false
+        @unknown default:
+            return false
+        }
+    }
 
     /// Dash pattern for the pending/optimistic unconfirmed cue. The pattern
     /// shape is a rendering detail rather than an owner token; the cue's

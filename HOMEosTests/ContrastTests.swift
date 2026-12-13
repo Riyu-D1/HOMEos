@@ -97,6 +97,51 @@ struct ContrastTests {
         #expect(ratio(Theme.Colors.textSecondary.dark, Theme.Colors.tileOffFallback.dark) >= 4.5)
     }
 
+    // MARK: Increased-contrast variant measurements
+
+    @Test func strengthenedLightSecondaryTextMeetsEnhancedLegibilityTarget() {
+        // The deliberately strengthened light increased-contrast variant hits
+        // the 7:1 enhanced target on the opaque off-tile fallback — the
+        // surface it renders on under Increase Contrast — measuring ≈ 7.39:1.
+        let strengthened = Theme.Colors.textSecondary.lightIncreasedContrast
+        let measured = ratio(strengthened, Theme.Colors.tileOffFallback.light)
+        #expect(measured >= 7.0)
+        #expect(abs(measured - 7.39) < 0.02)
+        // The offline/stale token shares the strengthened variant.
+        #expect(Theme.StateColors.offlineStale.lightIncreasedContrast == strengthened)
+        #expect(ratio(Theme.StateColors.offlineStale.lightIncreasedContrast, Theme.Colors.tileOffFallback.light) >= 7.0)
+    }
+
+    @Test func unchangedDarkSecondaryAlreadyMeetsEnhancedTarget() {
+        // Justifies the deliberate same-value serialization: the dark
+        // increased-contrast variant needs no strengthening.
+        #expect(ratio(Theme.Colors.textSecondary.darkIncreasedContrast, Theme.Colors.tileOffFallback.dark) >= 7.0)
+        #expect(ratio(Theme.Colors.textPrimary.lightIncreasedContrast, Theme.Colors.surface.light) >= 7.0)
+        #expect(ratio(Theme.Colors.textPrimary.darkIncreasedContrast, Theme.Colors.surface.dark) >= 7.0)
+    }
+
+    @Test func pressedOpaqueFallbackKeepsActiveTextLegible() {
+        // The pressed active opaque fallback must keep the active-tile text
+        // tokens comfortably legible — it measures above 12:1 in both
+        // appearances against the dark active-tile text.
+        for appearance in [ThemeAppearance.light, .dark] {
+            let fill = Theme.Colors.tileOnPressedOpaqueFallback.resolve(for: appearance)
+            #expect(ratio(Theme.Colors.tileOnTextPrimary.light, fill) >= 12.0)
+            #expect(ratio(Theme.Colors.tileOnTextSecondary.light, fill) >= 4.5)
+        }
+    }
+
+    @Test func pressedOpaqueFallbackIsVisiblyDistinctFromUnpressedWhite() {
+        // Quantify the press-feedback distinction: the luminance difference
+        // between the unpressed opaque white and the pressed fallback is far
+        // beyond perceptibility thresholds in both appearances.
+        for appearance in [ThemeAppearance.light, .dark] {
+            let fill = Theme.Colors.tileOnPressedOpaqueFallback.resolve(for: appearance)
+            let luminanceDrop = 1.0 - ContrastRatio.relativeLuminance(fill)
+            #expect(luminanceDrop >= 0.15, "pressed fallback must be clearly dimmed from opaque white")
+        }
+    }
+
     // MARK: Composited translucent active fills over worst-case wallpaper
 
     @Test func activeTileTextOverWorstCaseWallpaperComposite() {

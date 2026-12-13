@@ -21,10 +21,24 @@ extension Theme {
         static let surface = DynamicColorValue(lightHex: "#FFFEFA", darkHex: "#1B1C1F")
         /// Sparse separators and the material-fallback edge.
         static let separator = DynamicColorValue(lightHex: "#CFCBC2", darkHex: "#3B3C41")
-        /// Essential primary text on solid/material surfaces.
+        /// Essential primary text on solid/material surfaces. Measures
+        /// 16.68:1 (light) and 15.07:1 (dark) against `surface` — far above
+        /// the 7:1 enhanced-legibility target — so the increased-contrast
+        /// variants deliberately serialize the same values.
         static let textPrimary = DynamicColorValue(lightHex: "#1D1D1F", darkHex: "#F2F1EC")
-        /// Essential secondary text/status.
-        static let textSecondary = DynamicColorValue(lightHex: "#5C5A55", darkHex: "#B8B7AF")
+        /// Essential secondary text/status. The light value measures 5.57:1
+        /// on `tileOffFallback` — above the 4.5:1 minimum but short of the
+        /// 7:1 enhanced-legibility target — so its light increased-contrast
+        /// variant is deliberately strengthened: the documented hue darkened
+        /// to 80% intensity (#4A4844), measuring 7.39:1 on `tileOffFallback`.
+        /// The dark value already measures 7.60:1 and deliberately serializes
+        /// unchanged. Normal values are never altered.
+        static let textSecondary = DynamicColorValue(
+            light: .verified(hex: "#5C5A55"),
+            dark: .verified(hex: "#B8B7AF"),
+            lightIncreasedContrast: .verified(hex: "#4A4844"),
+            darkIncreasedContrast: .verified(hex: "#B8B7AF")
+        )
 
         // MARK: Tile fill and text
 
@@ -39,6 +53,22 @@ extension Theme {
         static let tileOnPressed = DynamicColorValue(
             light: .white.withAlpha(0.78),
             dark: .white.withAlpha(0.72)
+        )
+        /// Opaque pressed active-tile fill for Reduce Transparency / Increase
+        /// Contrast, where the unpressed active fill resolves to plain opaque
+        /// white and therefore needs a visibly distinct solid pressed partner.
+        ///
+        /// Derivation: the pressed fill's exact white contribution composited
+        /// over a black reference — the lower bound of the real
+        /// pressed-over-wallpaper treatment, since every actual wallpaper stop
+        /// can only brighten it. Each serialized luminance matches its pressed
+        /// alpha (0.78/0.72) within hex rounding, and the dark value also
+        /// matches the measured composite over the darkest dark wallpaper stop
+        /// exactly. Both stay clearly dimmed from opaque white (10–13% channel
+        /// reduction, visible without motion) while keeping better than 12:1
+        /// contrast for the active-tile text tokens.
+        static let tileOnPressedOpaqueFallback = DynamicColorValue(
+            lightHex: "#E5E5E5", darkHex: "#DDDDDD"
         )
         /// Device name/primary text on the bright active tile in both appearances.
         static let tileOnTextPrimary = DynamicColorValue(uniformHex: "#1C1C1E")
@@ -154,8 +184,17 @@ extension Theme {
         static let warning = DynamicColorValue(lightHex: "#9A4E00", darkHex: "#FF9F0A")
         /// Error red and destructive/critical emphasis.
         static let critical = DynamicColorValue(lightHex: "#C40010", darkHex: "#FF6961")
-        /// Offline/stale secondary grey text and symbols.
-        static let offlineStale = DynamicColorValue(lightHex: "#5C5A55", darkHex: "#B8B7AF")
+        /// Offline/stale secondary grey text and symbols. Shares the
+        /// `textSecondary` values, including its deliberately strengthened
+        /// light increased-contrast variant (80% intensity, 7.39:1 on
+        /// `tileOffFallback`); the muted staleness cue is carried by the
+        /// explicit copy, so strengthening for legibility is safe.
+        static let offlineStale = DynamicColorValue(
+            light: .verified(hex: "#5C5A55"),
+            dark: .verified(hex: "#B8B7AF"),
+            lightIncreasedContrast: .verified(hex: "#4A4844"),
+            darkIncreasedContrast: .verified(hex: "#B8B7AF")
+        )
         /// Success check/icon and positive confirmation.
         static let success = DynamicColorValue(lightHex: "#1E7B34", darkHex: "#35C759")
 

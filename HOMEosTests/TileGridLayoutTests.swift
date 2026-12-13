@@ -149,4 +149,24 @@ struct TileGridLayoutTests {
         #expect(TileGridLayout.minimumDetailWidth(forColumns: 3) == 568)
         #expect(TileGridLayout.minimumDetailWidth(forColumns: 4) == 748)
     }
+
+    // MARK: Degenerate-width clamping
+
+    @Test func tileWidthNeverReturnsNegative() {
+        // Widths at or below the horizontal-margin total must clamp to zero
+        // rather than producing negative (upside-down) layout math. The two
+        // margins alone consume 40 pt; gaps consume more as columns grow.
+        for width in [0.0, 1.0, 20.0, 39.9, 40.0] {
+            #expect(TileGridLayout.tileWidth(availableWidth: width, columns: 1) == 0)
+            #expect(TileGridLayout.tileWidth(availableWidth: width, columns: 3) == 0)
+        }
+        // Just past the margin total the single column becomes positive.
+        #expect(TileGridLayout.tileWidth(availableWidth: 41, columns: 1) > 0)
+        // Degenerate column arithmetic never goes negative either.
+        for width in stride(from: 0.0, through: 60.0, by: 3.7) {
+            for columnCount in 1...4 {
+                #expect(TileGridLayout.tileWidth(availableWidth: width, columns: columnCount) >= 0)
+            }
+        }
+    }
 }

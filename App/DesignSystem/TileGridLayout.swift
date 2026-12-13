@@ -77,13 +77,18 @@ enum TileGridLayout {
     /// The actual tile width for a column count within an available width,
     /// after horizontal margins and gaps. At the documented full-screen
     /// portrait width of 768 pt and three columns this is 234.7 pt.
+    ///
+    /// Never negative: widths at or below the horizontal-margin total (or any
+    /// degenerate width/column combination) clamp to zero rather than
+    /// producing upside-down layout math. Callers in such narrow contexts are
+    /// already in the compressed single-column regime.
     static func tileWidth(availableWidth: CGFloat, columns: Int) -> CGFloat {
         precondition(columns >= 1, "Column count must be at least one")
         let count = CGFloat(columns)
         let usable = availableWidth
             - 2 * Theme.Spacing.horizontalScreenMargin
             - (count - 1) * Theme.Spacing.tileSpacing
-        return usable / count
+        return max(0, usable / count)
     }
 
     /// True when a SwiftUI content size category is an accessibility size

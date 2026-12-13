@@ -80,6 +80,127 @@ struct TileFillPolicyTests {
         #expect(resolve(state: .on).pressedScrim == nil)
     }
 
+    // MARK: Pressed-active fallback under opaque policy (RT/IC feedback bug)
+
+    @Test func pressedActiveUsesOpaqueFallbackUnderReduceTransparency() {
+        for appearance in [ThemeAppearance.light, .dark] {
+            let pressed = resolve(state: .on, isPressed: true, appearance: appearance, reduceTransparency: true)
+            let expected = Theme.Colors.tileOnPressedOpaqueFallback.resolve(for: appearance)
+            #expect(pressed.fill == .color(expected))
+            // Critically distinct from the unpressed opaque white — this is
+            // the only press feedback when Reduce Motion removes the scale.
+            let unpressed = resolve(state: .on, isPressed: false, appearance: appearance, reduceTransparency: true)
+            #expect(unpressed.fill == .color(.white))
+            #expect(pressed.fill != unpressed.fill)
+        }
+    }
+
+    @Test func pressedActiveUsesOpaqueFallbackUnderIncreaseContrast() {
+        for appearance in [ThemeAppearance.light, .dark] {
+            let pressed = resolve(state: .on, isPressed: true, appearance: appearance, increaseContrast: true)
+            let expected = Theme.Colors.tileOnPressedOpaqueFallback.resolve(for: appearance)
+            #expect(pressed.fill == .color(expected))
+            let unpressed = resolve(state: .on, isPressed: false, appearance: appearance, increaseContrast: true)
+            #expect(pressed.fill != unpressed.fill)
+        }
+    }
+
+    @Test func pressedFeedbackExistsInEveryRTICCombination() {
+        // Full matrix: active/off × pressed/unpressed × RT × IC independent
+        // and combined × light/dark. In every cell the pressed treatment must
+        // be distinguishable from the unpressed treatment without relying on
+        // motion: either the fill itself differs or a pressed scrim appears.
+        for appearance in [ThemeAppearance.light, .dark] {
+            for reduceTransparency in [false, true] {
+                for increaseContrast in [false, true] {
+                    for activeState in [TileVisualState.on, TileVisualState.off] {
+                        let pressed = resolve(
+                            state: activeState,
+                            isPressed: true,
+                            appearance: appearance,
+                            reduceTransparency: reduceTransparency,
+                            increaseContrast: increaseContrast
+                        )
+                        let unpressed = resolve(
+                            state: activeState,
+                            isPressed: false,
+                            appearance: appearance,
+                            reduceTransparency: reduceTransparency,
+                            increaseContrast: increaseContrast
+                        )
+                        let fillDiffers = pressed.fill != unpressed.fill
+                        let scrimAppears = pressed.pressedScrim != nil && unpressed.pressedScrim == nil
+                        #expect(
+                            fillDiffers || scrimAppears,
+                            """
+                            pressed must be visibly distinct: state \(activeState) \
+                            appearance \(appearance) RT \(reduceTransparency) IC \(increaseContrast)
+                            """
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func pressedOpaqueActiveFallbackIsNeverTranslucent() {
+        // The pressed-active fallback must be a solid color — translucent
+        // pressed feedback would be invisible over an opaque unpressed white.
+        for reduceTransparency in [false, true] {
+            for increaseContrast in [false, true] where reduceTransparency || increaseContrast {
+                for appearance in [ThemeAppearance.light, .dark] {
+                    let pressed = resolve(
+                        state: .on,
+                        isPressed: true,
+                        appearance: appearance,
+                        reduceTransparency: reduceTransparency,
+                        increaseContrast: increaseContrast
+                    )
+                    if case .color(let color) = pressed.fill {
+                        #expect(color.alpha == 1)
+                    } else {
+                        Issue.record("pressed active fill must be a color under the opaque policy")
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Increased Contrast text strengthening
+
+    @Test func increaseContrastResolvesStrengthenedLightSecondaryText() {
+        // On off/neutral tiles the light secondary text switches to the
+        // deliberately strengthened 7.39:1 variant under Increase Contrast…
+        let strengthened = resolve(state: .off, appearance: .light, increaseContrast: true)
+        #expect(strengthened.secondaryText == SRGBColor.verified(hex: "#4A4844"))
+        // …while the normal environment keeps the exact owner-mandated value.
+        let normal = resolve(state: .off, appearance: .light)
+        #expect(normal.secondaryText == SRGBColor.verified(hex: "#5C5A55"))
+        // Reduce Transparency alone does not switch the text variant — it is
+        // a contrast accommodation, not a transparency one.
+        let rtOnly = resolve(state: .off, appearance: .light, reduceTransparency: true)
+        #expect(rtOnly.secondaryText == SRGBColor.verified(hex: "#5C5A55"))
+    }
+
+    @Test func increaseContrastDarkSecondaryTextSerializesUnchanged() {
+        // Dark secondary already measures 7.60:1 — above the enhanced target —
+        // so its increased-contrast variant is deliberately the same value.
+        let strengthened = resolve(state: .off, appearance: .dark, increaseContrast: true)
+        #expect(strengthened.secondaryText == SRGBColor.verified(hex: "#B8B7AF"))
+        #expect(strengthened.primaryText == SRGBColor.verified(hex: "#F2F1EC"))
+    }
+
+    @Test func activeTileTextIsUnaffectedByIncreaseContrastVariants() {
+        // Active-tile text colors are uniform tokens measuring far above the
+        // enhanced target; their increased-contrast variants deliberately
+        // serialize the same values in both appearances.
+        for appearance in [ThemeAppearance.light, .dark] {
+            let resolved = resolve(state: .on, appearance: appearance, increaseContrast: true)
+            #expect(resolved.primaryText == SRGBColor.verified(hex: "#1C1C1E"))
+            #expect(resolved.secondaryText == SRGBColor.verified(hex: "#4A4740"))
+        }
+    }
+
     // MARK: Reduce Transparency
 
     @Test func reduceTransparencyReplacesMaterialWithOpaqueFallback() {
