@@ -327,21 +327,29 @@ The implemented AI backend is a one-shot command planner plus deterministic vali
 
 ### Construction and credentials
 
-Provider API keys are secrets. Store them through `CredentialStore`/Keychain and construct a provider at runtime:
+Provider API keys are secrets. Store them through the narrow controller boundary, which writes only to `CredentialStore`/Keychain and never exposes key bytes in its configuration snapshot:
 
 ```swift
-let keyData = try await credentialStore.secret(for: AICredentialKeys.openAIAPIKey)
-let apiKey = keyData.map { String(decoding: $0, as: UTF8.self) }
-let provider = OpenAICompatibleAIProvider(model: "gpt-4.1-mini", apiKey: apiKey)
-let ai = controller.makeAIAssistantService(provider: provider)
+try await controller.updateAIProviderSettings(AIProviderSettings(
+    providerKind: .openAICompatible,
+    openAIModel: nil,       // nil uses the documented default
+    openAIEndpoint: nil,    // nil uses the official HTTPS endpoint
+    anthropicModel: nil
+))
+try await controller.setAIProviderAPIKey(userEnteredKey, for: .openAICompatible)
+let ai = try await controller.makeConfiguredAIAssistantService()
 ```
+
+`controller.aiProviderConfiguration()` returns only non-secret settings plus `hasOpenAIAPIKey`/`hasAnthropicAPIKey` occupancy booleans for UI presentation. It never returns the keys themselves.
 
 Implemented providers:
 
 - `OpenAICompatibleAIProvider(endpoint:model:apiKey:httpClient:)`, defaulting to `https://api.openai.com/v1/chat/completions` and using the JSON-object chat-completions shape; custom endpoints must use HTTPS;
-- `AnthropicAIProvider(endpoint:model:apiKey:maxTokens:httpClient:)`, defaulting to `https://api.anthropic.com/v1/messages` with `anthropic-version: 2023-06-01`; custom endpoints must use HTTPS.
+- `AnthropicAIProvider(endpoint:model:apiKey:maxTokens:httpClient:)`, defaulting to `https://api.anthropic.com/v1/messages` with `anthropic-version: 2023-06-01`; the type's custom endpoints must use HTTPS, although the user settings surface currently exposes a custom endpoint only for the OpenAI-compatible provider.
 
-Useful non-secret setting keys are `AISettingsKeys.provider`, `.openAIModel`, `.openAIEndpoint` and `.anthropicModel`; store them with `PersistenceController.setSetting`. API keys use `AICredentialKeys.openAIAPIKey` or `.anthropicAPIKey`, never SQLite/settings.
+Treat endpoint text as security-sensitive user configuration: the configured OpenAI-compatible key is sent as a bearer credential to that HTTPS endpoint, so the UI must never silently import or auto-apply endpoint values from untrusted sources.
+
+Useful non-secret setting keys are `AISettingsKeys.provider`, `.openAIModel`, `.openAIEndpoint` and `.anthropicModel`; ordinary app code should update them through `HomeController.updateAIProviderSettings` rather than writing persistence directly. API keys use `AICredentialKeys.openAIAPIKey` or `.anthropicAPIKey` behind `HomeController.setAIProviderAPIKey`, never SQLite/settings.
 
 ### Proposals
 

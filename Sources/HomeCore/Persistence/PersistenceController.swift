@@ -481,12 +481,42 @@ public actor PersistenceController {
         }
     }
 
+    /// Reads a small coherent group of settings in one database read. Missing
+    /// keys are absent from the result. Keeping grouped reads inside one queue
+    /// access avoids cross-field snapshots when another actor writes the group.
+    public func settings(forKeys keys: [String]) throws -> [String: String] {
+        try dbQueue.read { db in
+            var values: [String: String] = [:]
+            for key in keys {
+                if let value = try String.fetchOne(db, sql: "SELECT value FROM settings WHERE key = ?", arguments: [key]) {
+                    values[key] = value
+                }
+            }
+            return values
+        }
+    }
+
     public func setSetting(_ value: String?, forKey key: String) throws {
         try dbQueue.write { db in
             if let value {
                 try db.execute(sql: "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", arguments: [key, value])
             } else {
                 try db.execute(sql: "DELETE FROM settings WHERE key = ?", arguments: [key])
+            }
+        }
+    }
+
+    /// Atomically replaces a small group of independent settings values. Nil
+    /// values delete their keys. This is intended for coherent non-secret
+    /// configuration groups such as the AI provider selection.
+    public func setSettings(_ values: [String: String?]) throws {
+        try dbQueue.write { db in
+            for (key, value) in values {
+                if let value {
+                    try db.execute(sql: "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", arguments: [key, value])
+                } else {
+                    try db.execute(sql: "DELETE FROM settings WHERE key = ?", arguments: [key])
+                }
             }
         }
     }
