@@ -346,6 +346,11 @@ enum DeviceDetailPresentation {
         return "\(device.name) is offline. Last updated \(age)."
     }
 
+    /// Accessibility value for the detail-level pending cue. The exact word
+    /// "pending" is intentional: assistive copy must never sound like a
+    /// confirmed end state.
+    static let pendingAccessibilityValue = "Pending, not yet confirmed"
+
     /// Pending copy never describes the requested end state as confirmed.
     static func pendingCopy(for command: DeviceCommand) -> String {
         switch command {

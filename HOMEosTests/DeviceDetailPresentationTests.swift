@@ -121,6 +121,10 @@ struct DeviceDetailPresentationTests {
         #expect(explicit.pendingCopy(for: .cameraLight) == nil)
     }
 
+    @Test func detailPendingAccessibilityValueExplicitlySaysPendingAndUnconfirmed() {
+        #expect(DeviceDetailPresentation.pendingAccessibilityValue == "Pending, not yet confirmed")
+    }
+
     @Test func pendingCopyNeverUsesConfirmedEndStateLanguage() {
         for command in [
             DeviceCommand.setPower(true),

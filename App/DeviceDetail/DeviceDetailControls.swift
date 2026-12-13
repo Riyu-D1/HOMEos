@@ -35,7 +35,7 @@ struct PendingCommandLabel: View {
             Text(copy)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityValue("Not yet confirmed")
+        .accessibilityValue(Text(DeviceDetailPresentation.pendingAccessibilityValue))
     }
 }
 
