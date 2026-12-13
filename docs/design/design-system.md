@@ -15,11 +15,12 @@ HOMEos should feel like a purpose-built home control appliance, not a generic de
 
 ## 2. Composition and navigation
 
-- The root experience is one vertically scrolling **Home** dashboard. Do not spend the mini 4's limited width on a persistent sidebar for a single primary surface.
-- Keep integration setup, activity/history and app settings behind clearly labelled trailing toolbar actions. Avoid a bottom tab bar until there are genuinely peer-level destinations.
+- The root experience is an iPadOS 15-safe `NavigationView` with a compact sidebar and a vertically scrolling **Home** dashboard detail surface. Do not use `NavigationSplitView`, `NavigationStack`, custom-window workarounds or other post-iPadOS 15 navigation APIs.
+- The sidebar contains fixed destinations for **Dashboard**, **Favourites**, **Activity**, **Integrations** and **Settings**, followed by room navigation. Keep it compact — approximately 260–280 pt wide — so the landscape dashboard retains useful tile width. iPadOS 15 portrait may collapse the sidebar behind the system navigation button; landscape should keep it available without making it dominant.
 - At the top of Home, place compact summary capsules for climate, lights, security/camera attention and integration health. Capsules are status summaries, not advertisements of realtime delivery.
-- Provide one clearly labelled “Ask HOMEos” entry in the dashboard header or trailing toolbar. Because the current backend is a one-shot command planner rather than a conversational memory system, present it as a focused command sheet with exact proposed actions, not as a persistent chat feed or peer-level chatbot tab.
-- Group devices by room. A room section has a semantic header, optional count/summary and a tile grid. Do not synthesize a Favourites section in the first draft; the current frontend contract exposes rooms, not a favourite-device model.
+- The owner-mandated **Favourites** section appears on Home above the room groups. It is a user-facing organization feature even though the initial backend contract has no favourite-device model; persist the first implementation locally in the app and record the contract gap rather than omitting the section.
+- The floating **Ask HOMEos** command bar overlays the bottom of the dashboard in all appearances. It is a compact capsule/entry bar, not a toolbar item, sheet-only entry, persistent chat feed or peer-level chatbot tab. Because the current backend is a one-shot command planner rather than a conversational memory system, opening it presents exact proposed actions and confirmation state honestly.
+- Group non-favourite devices by room. A room section has a semantic header, optional count/summary and a tile grid. Sidebar room entries navigate to or filter those sections without replacing the dashboard with a narrow room-only mental model.
 - Do not synthesize a Scenes row either. Scene/preset controls may be added only when they map to evidenced device light effects, integration capabilities or an explicit user-defined scene model; copying Apple Home’s scene strip without that model would be decorative fiction.
 - Camera previews deserve larger media cards than ordinary control tiles only when actual snapshot/stream content is implemented and available. Otherwise use an ordinary camera tile or detail state; never reserve an empty video-shaped placeholder that implies live view. Ring live view in particular must not be implied while unavailable.
 - Device detail opens in a system sheet or popover appropriate to the available width. On iPadOS 15 do not use `presentationDetents`; use the system presentation size or a deliberately designed full-height sheet.
@@ -80,20 +81,20 @@ Additional first-draft constants:
 
 ### Tile columns
 
-Use a flexible grid rather than hard-coded device frames. At standard Dynamic Type, target a minimum tile width of approximately **224 pt** and let the widest fitting column count win:
+Use a flexible grid rather than hard-coded device frames. At standard Dynamic Type, use a minimum tile width of **168 pt** and let the widest fitting column count win. The owner’s typical full-screen targets are **four columns in landscape** and **three columns in portrait**:
 
 | Context | Columns | Approximate tile width |
 | --- | ---: | ---: |
-| Full-screen landscape, 1024 pt wide | 4 | 237 pt |
+| Full-screen landscape dashboard detail, with compact sidebar | 4 | about 172–190 pt depending on exact sidebar width |
 | Full-screen portrait, 768 pt wide | 3 | 234.7 pt |
-| Intermediate/split widths | widest count preserving about 224 pt per tile | adaptive |
+| Intermediate/split widths | widest count preserving at least 168 pt per tile | adaptive |
 
-Calculation examples include 20 pt horizontal margins and 12 pt gaps: landscape `(1024 − 40 − 36) / 4 = 237`; portrait `(768 − 40 − 24) / 3 ≈ 234.7`.
+Calculation examples include 20 pt horizontal margins and 12 pt gaps. Portrait `(768 − 40 − 24) / 3 ≈ 234.7`. Landscape must be measured after the sidebar and separator: four columns require at least `4×168 + 3×12 + 2×20 = 748 pt` of detail width. The compact sidebar exists partly to preserve that width.
 
 Accessibility rule mandated by the owner:
 
-- At Dynamic Type accessibility sizes — Accessibility Medium through Accessibility Extra Extra Extra Large, often shortened to AX1–AX5 — the full-screen tile grid becomes **exactly two columns in portrait and landscape**.
-- This rule is for the normal full-screen appliance layout. If a narrow multitasking window cannot fit two meaningful columns without horizontal scrolling or severe clipping, collapse to one column as a survival fallback; never introduce horizontal scrolling.
+- At Dynamic Type accessibility sizes — Accessibility Medium through Accessibility Extra Extra Extra Large, often shortened to AX1–AX5 — the tile grid becomes a **single column in portrait and landscape**. Do not use a two-column accessibility layout.
+- Never introduce horizontal scrolling. In narrow multitasking widths, use fewer columns as required by the actual width; the single-column accessibility rule still applies.
 - Device names must always have room for **at least two lines**. At standard size the tile reserves both lines even when a short name uses one, keeping the grid visually aligned. Truncation after those lines is acceptable only when the detail view and VoiceOver label expose the full name.
 
 Layout must continue to adapt to iPadOS 15 Split View/Slide Over widths, both orientations and right-to-left layout direction. Do not use device orientation alone as the only input; use actual available width.
@@ -102,43 +103,66 @@ Layout must continue to adapt to iPadOS 15 Split View/Slide Over widths, both or
 
 The hex values below are sRGB reference values for implementation as dynamic asset-catalog colors, not permission to hard-code one fixed color everywhere. They need light/dark and increased-contrast variants. Use the custom text tokens on HOMEos custom surfaces; system label colors remain appropriate inside unmodified system forms and controls.
 
-Measured normal-mode contrast for the primary pairs is strong: light `textPrimary` on `surface` is 16.68:1 and light `textSecondary` on `tileOffFill` is 5.57:1; dark equivalents are 15.07:1 and 7.60:1. Active-tile text/icon pairs range from 5.12:1 upward. Re-measure final serialized asset values before implementation.
+Measured normal-mode contrast for the primary solid fallback pairs is strong: light `textPrimary` on `surface` is 16.68:1 and light `textSecondary` on `tileOffFallback` is 5.57:1; dark equivalents are 15.07:1 and 7.60:1. On a white active tile, `tileOnTextPrimary` is about 17.01:1, `tileOnTextSecondary` about 9.27:1 and the on-bright category accents range from about 4.48:1 upward. Dark-surface category-accent variants are at least about 6.21:1 against `tileOffFallback`. Thin-material compositing varies with the wallpaper and system rendering, so final serialized values must be re-measured over the actual gradient before implementation sign-off.
 
-### Core surfaces and text
+### Wallpaper, core surfaces and text
+
+Home uses a premium **static wallpaper-style gradient**, not a flat solid canvas. The gradient is part of the appliance identity and remains still; it never animates. Reference stops:
 
 | Token | Light | Dark | Use |
 | --- | --- | --- | --- |
-| `canvas` | `#F4F2ED` | `#101012` | Main dashboard background |
+| `wallpaperTop` | `#DCE9F5` | `#091724` | Cool upper wash |
+| `wallpaperMiddle` | `#F4EFE7` | `#111925` | Neutral middle transition |
+| `wallpaperBottom` | `#EADFD2` | `#231B17` | Warm lower glow |
 | `surface` | `#FFFEFA` | `#1B1C1F` | Sheets, detail panels, opaque material fallback |
-| `tileOffFill` | `#E9E7E1` | `#242529` | Inactive/unknown/unavailable tile fill |
-| `tileOffPressed` | `#DFDCD6` | `#2B2C31` | Pressed inactive tile |
-| `tileOffBorder` | `#87837B` | `#736E64` | 1 pt tile boundary when a boundary is needed; at least 3:1 against the neutral tile fill |
 | `separator` | `#CFCBC2` | `#3B3C41` | Sparse separators and material fallback edge |
-| `textPrimary` | `#1D1D1F` | `#F2F1EC` | Essential primary text |
+| `textPrimary` | `#1D1D1F` | `#F2F1EC` | Essential primary text on solid/material surfaces |
 | `textSecondary` | `#5C5A55` | `#B8B7AF` | Essential secondary text/status |
+
+Render the wallpaper as a static vertical or gently diagonal linear gradient using the three stops. The implementation may tune stop locations for visual quality but must not add motion, noise textures, large image assets or per-frame redraw work.
 
 Do not introduce a lighter tertiary text token for essential copy. Disabled appearance may reduce contrast only when the control is genuinely unavailable and its state is explained nearby.
 
-### Accent and active state
+### Tile fill and text
+
+The owner-mandated tile treatment follows Apple Home’s bright-on/material-off pattern:
 
 | Token | Light | Dark | Use |
 | --- | --- | --- | --- |
-| `accent` | `#8A5200` | `#FFB340` | Primary accent icons/text and active icon color |
-| `accentOnFill` | `#FFFFFF` | `#000000` | Text/glyph on a filled accent button |
-| `activeFill` | `#FFE3AC` | `#4A320D` | Confirmed-current active tile/control fill |
-| `activePressed` | `#F3D08F` | `#5B3D10` | Pressed active tile/control fill |
-| `activeBorder` | `#8F5E00` | `#D99A2B` | Active outline/focus-supporting border |
-| `activeTextPrimary` | `#1C1C1E` | `#FFF5DF` | Device name/primary text on active fill |
-| `activeTextSecondary` | `#51452C` | `#E6C98F` | State text on active fill |
+| `tileOnFill` | white at 0.92 opacity | white at 0.88 opacity | Confirmed-current active/on tile fill over wallpaper |
+| `tileOnPressed` | white at 0.78 opacity | white at 0.72 opacity | Pressed active tile |
+| `tileOnTextPrimary` | `#1C1C1E` | `#1C1C1E` | Device name/primary text on the bright active tile in both appearances |
+| `tileOnTextSecondary` | `#4A4740` | `#4A4740` | State/value text on the bright active tile in both appearances |
+| `tileOnBorder` | black at 0.08 opacity | black at 0.10 opacity | Subtle boundary for the bright tile |
+| `tileOffMaterial` | `thinMaterial` | `thinMaterial` | Inactive/off tile fill over the wallpaper |
+| `tileOffFallback` | `#E9E7E1` | `#242529` | Opaque Reduce Transparency replacement for `thinMaterial` |
+| `tileOffPressedFallback` | `#DFDCD6` | `#2B2C31` | Pressed off fallback when transparency is reduced |
+| `tileOffBorder` | `#87837B` at low emphasis | `#736E64` at low emphasis | Optional hairline boundary when needed over complex wallpaper |
 
-`accent` on core backgrounds is at least 5.17:1 in light mode and 8.58:1 in dark mode. `activeBorder` against `activeFill` and `tileOffBorder` against `tileOffFill` are both at least 3:1, making them suitable as non-text control boundaries, while all essential active text remains above 4.5:1.
+The bright active tile deliberately uses dark text in both light and dark appearance. Off tiles use primary text and the iPadOS 15 `thinMaterial` over the wallpaper. Do not stack a second material inside either tile state.
+
+### Category accents
+
+Use category accents primarily for the 22 pt tile symbol, detail iconography and small control emphasis — not as full-tile fills. Because active tiles remain bright in dark mode, use the light/on-bright variant for symbols drawn directly on a bright active tile even when the system appearance is dark. Use the dynamic variant on material/off tiles and neutral surfaces.
+
+| Category/action | On bright tile | Dynamic dark-surface variant | Use |
+| --- | --- | --- | --- |
+| Lights | `#A66A00` | `#FFC640` | Yellow/amber light accent |
+| Climate heating | `#B05100` | `#FF9F0A` | Orange while heat is active or heat is commanded |
+| Climate cooling/idle cooling | `#0057B8` | `#64A7FF` | Blue for cooling action where supported |
+| Security/camera | `#0057B8` | `#64A7FF` | Security and camera attention accent |
+| Plugs/switches | `#00736A` | `#30C7B7` | Greenish-teal plug accent |
+| Neutral automation/unknown | `#5C5A55` | `#B8B7AF` | Non-category fallback |
+
+Climate color follows the actual `heatingAction`/capability state honestly. Do not infer cooling support merely from a thermostat capability.
 
 ### Semantic state colors
 
 | Token | Light | Dark | Use |
 | --- | --- | --- | --- |
-| `warning` | `#9A4E00` | `#FF9F0A` | Warning triangle/icon, degraded attention state |
-| `critical` | `#C40010` | `#FF6961` | Destructive/error iconography and critical emphasis |
+| `warning` | `#9A4E00` | `#FF9F0A` | Attention/degraded orange triangle/icon and small emphasis |
+| `critical` | `#C40010` | `#FF6961` | Error red and destructive/critical emphasis |
+| `offlineStale` | `#5C5A55` | `#B8B7AF` | Offline/stale secondary grey text and symbols |
 | `success` | `#1E7B34` | `#35C759` | Success check/icon and positive confirmation |
 
 State colors are cues, not complete messages. Essential status words use `textPrimary`/`textSecondary`; the state color is paired with a symbol and explicit text. For example, an offline tile is not merely red or gray: it says “Offline” or “Unreachable”.
@@ -154,28 +178,30 @@ A standard device tile contains:
 
 Interaction:
 
-- The whole tile is one accessible `Button`; tapping opens detail rather than blindly toggling power. If quick control is added later, it must be a separate user-visible/user-configured action with its own 44×44 pt hit target; it must not be inferred from a device name, model or generic capability alone.
-- Feedback starts on touch-down through immediate fill/opacity change. Do not wait for network completion.
-- While a command is executing, prevent duplicate submissions from the same control and show a static pending label such as “Turning on…”.
-- Do not switch the tile to the requested end state before the backend reports command completion or refreshed device state.
+- The tile body is the quick power `Button` for devices with writable power capability. Tapping the 22 pt capability symbol opens the detail sheet. The symbol affordance gets its own non-overlapping **44×44 pt** hit target and accessibility label such as “Open Kitchen Lamp controls”.
+- The power action must be capability-driven: hide or disable it when `power` is absent or not writable. Do not infer support from a device name, model or generic room role.
+- Feedback starts on touch-down through immediate tint plus 0.98 scale feedback. Do not wait for network completion.
+- While a command is executing, prevent duplicate submissions from the same control and show the owner-required pending treatment: an optimistic overlay plus a progress ring/indicator and concise pending label such as “Turning on…”.
+- The overlay may present the requested end-state treatment immediately, but it must remain visually distinguishable as unconfirmed. When an authoritative `deviceStateChanged`/snapshot refresh arrives, clear the pending overlay and render the confirmed state. If execution fails or is rejected, roll back to the last confirmed state and show actionable error copy.
 
 Visual state precedence:
 
 1. **Unavailable/unsupported** — neutral off-tile appearance; unavailable controls are absent or disabled with explanation.
 2. **Unreachable/offline/authentication blocked** — neutral off-tile appearance even if the last-known state was on; copy preserves the last-known value and time where useful.
 3. **Stale or unknown** — neutral treatment plus explicit staleness/unknown copy. Do not use a bright active fill as if the state were current.
-4. **Command pending** — retain the truthful pre-command appearance and show the pending phrase; no fake success.
-5. **Current confirmed state** — active/on uses `activeFill`, a 1 pt `activeBorder` and active text tokens; off uses `tileOffFill` and normal text tokens.
+4. **Command pending/optimistic** — apply the requested end-state treatment only as a clearly marked pending overlay with progress indication and pending copy; never present it as confirmed success. Roll back on failure.
+5. **Current confirmed state** — active/on uses the bright `tileOnFill` treatment with dark active-tile text; off uses `thinMaterial` (or its solid fallback) and normal text tokens.
 6. **Attention condition** — warning/critical symbol plus explicit text. The condition must not be conveyed by color alone.
 
 Concrete base treatments:
 
 | Tile treatment | Fill and border | Capability symbol | Device name | State/value text |
 | --- | --- | --- | --- | --- |
-| Off, unknown, stale, unavailable or unreachable | `tileOffFill` with 1 pt `tileOffBorder` | `textSecondary` | `textPrimary` | `textSecondary` |
-| Confirmed current On/active | `activeFill` with 1 pt `activeBorder` | `accent` | `activeTextPrimary` | `activeTextSecondary` |
-| Pressed off/neutral | `tileOffPressed` with 1 pt `tileOffBorder` | unchanged from neutral state | unchanged | unchanged |
-| Pressed on/active | `activePressed` with 1 pt `activeBorder` | unchanged from active state | unchanged | unchanged |
+| Off, unknown, stale, unavailable or unreachable | `thinMaterial` over wallpaper, or `tileOffFallback` when transparency is reduced | `offlineStale`/category-neutral as appropriate | `textPrimary` | `textSecondary` |
+| Confirmed current On/active | `tileOnFill` with `tileOnBorder` | category accent in its on-bright variant | `tileOnTextPrimary` | `tileOnTextSecondary` |
+| Pressed off/neutral | pressed material/fallback treatment | unchanged from neutral state | unchanged | unchanged |
+| Pressed on/active | `tileOnPressed` with `tileOnBorder` | unchanged from active state | unchanged | unchanged |
+| Pending/optimistic | requested-state treatment plus pending badge/ring and reduced-emphasis unconfirmed cue | unchanged category cue | unchanged | pending copy in the appropriate secondary token |
 
 This deliberately means an offline lamp that was last known on does **not** look like a currently glowing lamp. Honesty beats visual brightness.
 
@@ -194,9 +220,9 @@ Capability-specific detail baseline:
 
 | Capability family | Detail-control rule |
 | --- | --- |
-| Power | One prominent power control plus truthful pending/completion state; quick toggles outside detail remain a separate user-configured decision. |
+| Power | One prominent power control plus truthful pending/completion state. The owner-mandated tile quick toggle mirrors the same command path and pending/rollback rules outside detail. |
 | Brightness | Pill slider as specified below. |
-| Colour/HSV | A colour picker at least 240×240 pt at the default text size, with brightness separate. Because colour pickers are not sufficient alone, provide accessible hue/saturation adjustment or numeric entry as an alternative path. |
+| Colour/HSV | Prefer the native iPadOS 15 `ColorPicker` where it can represent the device contract, with brightness separate. If an advanced custom picker is needed, make it at least 240×240 pt at the default text size and provide accessible hue/saturation adjustment or numeric entry as an alternative path. |
 | Colour temperature | Pill slider with warm/cool endpoint symbols and a Kelvin value; keep brightness separate, especially for Hive. |
 | Thermostat/TRV | Large current temperature, target-temperature control, mode control and exact sensitive-command confirmation after the user commits a proposed value. |
 | Hot water/boost | Mode/boost controls with exact duration/value copy and confirmation; never hide schedule replacement inside an ordinary save action. |
@@ -215,7 +241,7 @@ Use the large pill treatment for major continuous controls such as brightness, v
 - minimum useful width: **280 pt**, expanding to the detail width;
 - fill uses active/accent tokens only for the actual current value, not as decoration.
 
-A custom pill slider must expose adjustable accessibility behavior with increment/decrement actions, an accessible value (`60%`, `21.0°C`) and keyboard/pointer operability. Prefer a native `Slider` unless the visual requirement cannot be met accessibly. Direct finger movement must update the indicator immediately; backend confirmation is represented separately and honestly.
+A custom pill slider must expose adjustable accessibility behavior with increment/decrement actions, an accessible value (`60%`, `21.0°C`) and keyboard/pointer operability. Prefer a native `Slider` unless the visual requirement cannot be met accessibly. Use compact native controls (`Toggle`, `Stepper`, segmented controls or a compact `Slider`) for minor capabilities where a large pill would waste space. Direct finger movement must update the indicator immediately; backend confirmation is represented separately and honestly.
 
 Do not stream a network command for every drag position. Non-sensitive continuous controls commit once on release or another explicit commit action. Sensitive thermostat/hot-water adjustments stage the proposed value locally, then present the required confirmation before execution.
 
@@ -232,14 +258,14 @@ Do not stream a network command for every drag position. Non-sensitive continuou
 
 Use depth sparingly:
 
-- Main dashboard and tiles are solid colors. Do not put blur/material behind every tile. Tiles use fill plus the specified border rather than decorative shadows; system sheets/popovers keep their system-provided elevation.
-- At most two persistent material layers should be visible: for example, a top summary bar over scrolling content and one detail sheet/popover.
-- Prefer `regular` or `thick` iPadOS 15 material where a material is necessary. Avoid `ultraThin` for text-bearing controls because it is the least protective of contrast.
+- Material use is restricted to the owner-approved surfaces: the off-tile fill, the floating Ask HOMEos command bar and the detail sheet background. Use `thinMaterial` for off tiles as specified; use the least translucent iPadOS 15 material that preserves legibility for the bar/sheet, normally `regular` or `thick` rather than `ultraThin`.
+- At most one material layer may appear within a tile, and material layers must never be nested. The bright on-tile is not a material layer. Do not put a second material behind every tile or inside tile controls.
+- Tiles use fill/material plus the specified subtle border rather than decorative shadows; system sheets/popovers keep their system-provided elevation.
 - Liquid Glass, `glassEffect`, glass button styles, scroll-edge effects and related modern APIs are out of scope for iPadOS 15.
 
 Reduced Transparency fallback:
 
-- Replace material with opaque `surface`.
+- Replace material with opaque `surface` or the specified `tileOffFallback` for off tiles.
 - Add a 0.5 pt `separator` edge where layer separation is still needed, increasing to 1 pt for Increase Contrast or when legibility requires it.
 - Preserve the same layout, spacing and hierarchy; do not simply remove the visual layer and leave floating content ambiguous.
 
@@ -251,7 +277,7 @@ Increase Contrast fallback:
 
 ## 9. SF Symbols rules and initial capability mapping
 
-Use SF Symbols in monochrome by default. Hierarchical/palette rendering is available in the iPadOS 15/SF Symbols 3 era for many symbols, but multicolor/palette availability can differ by symbol and rendering mode; verify the exact symbol in SF Symbols 3 or on iPadOS 15.8 hardware before committing implementation. Text labels must remain nearby; symbols are accelerators, not the only meaning.
+Use SF Symbols in monochrome by default. Use hierarchical, palette or multicolor rendering only where it improves readability and is supported by that exact symbol on iPadOS 15; verify in SF Symbols 3 or on iPadOS 15.8 hardware before committing implementation. Use filled symbol variants when a device is on/active and outline variants when off where both variants exist and are iPadOS 15-safe. Text labels must remain nearby; symbols are accelerators, not the only meaning.
 
 Fixed sizes required by the owner:
 
@@ -317,7 +343,7 @@ Owner rule: **no continuous animation**.
 
 Allowed motion:
 
-- Immediate press feedback on touch-down, primarily color/opacity/fill change.
+- Immediate press feedback on touch-down: a tint/fill change plus `scaleEffect(0.98)`, using `.easeOut(duration: 0.2)` and restoring on release.
 - Short state cross-fades of about **120–160 ms**.
 - Small non-looping confirmation transitions no longer than **200 ms**.
 - System-provided sheet, alert, navigation and keyboard motion, subject to the user's system Reduce Motion setting.
@@ -326,7 +352,7 @@ Allowed motion:
 
 Forbidden custom motion:
 
-- looping pulses, breathing glows, shimmer/skeleton motion, spinning indicators, animated gradients, particle effects, parallax, marquee activity strips and continuously animated icons;
+- looping pulses, breathing glows, shimmer/skeleton motion, decorative spinning indicators, animated gradients, particle effects, parallax, marquee activity strips and continuously animated icons;
 - bouncy spring overshoot that calls attention to itself;
 - scroll-jacking or scroll-driven decorative movement;
 - large-scale sliding/scaling used repeatedly for ordinary state changes;
@@ -335,13 +361,14 @@ Forbidden custom motion:
 Loading and progress:
 
 - Prefer static status text such as “Refreshing…” or “Turning on…” plus an explicit completion/failure update.
+- A small progress ring/indicator is permitted on the individual tile or control while a command is actively executing because the owner requires command progress feedback. It must disappear as soon as execution completes, fails or times out; it is not a persistent dashboard decoration. Reduced Motion may replace it with a static pending symbol plus text.
 - Do not use an indefinite spinning `ProgressView` as the default dashboard loading treatment on this hardware and under the no-continuous-animation rule.
 - If a determinate operation has real progress, show a static or occasionally updated determinate indicator; do not fabricate progress.
 
 Reduced Motion:
 
 - Replace remaining movement with instant state changes or opacity/color fades of at most **100 ms**.
-- Remove scale/slide/displacement effects.
+- Remove scale/slide/displacement effects, including the 0.98 press scale.
 - All information and controls must be fully usable with motion removed.
 
 ## 11. Accessibility and input
@@ -416,3 +443,5 @@ Additional copy rules:
 4. Profile a 100-device stress fixture on the physical iPad mini 4 in Release mode before accepting the performance budget as met.
 5. Test VoiceOver order, adjustable sliders, keyboard/trackpad operation, Reduce Motion, Reduce Transparency and Increase Contrast together.
 6. Review every user-facing state against `docs/frontend-contract.md` so unsupported, stale, delayed and authentication-dependent behavior remains explicit.
+7. Reconcile the owner-mandated Favourites section with the backend contract if a durable cross-device favourite model is required; the first implementation may be app-local, but the limitation must be explicit.
+8. Verify the compact sidebar plus floating Ask HOMEos bar in portrait, landscape, Split View and both light/dark appearances on iPadOS 15.

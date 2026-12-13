@@ -92,7 +92,7 @@ Deliberately ignored or filtered:
 
 - Liquid Glass, scroll-edge effects, modern symbol effects, convertible-tab-bar APIs and windowing examples that are unavailable or unproven on iPadOS 15.
 - visionOS/watchOS/tvOS guidance and game-specific motion guidance.
-- Any suggestion that would add navigation chrome not needed by a dedicated single-purpose control panel.
+- Any suggestion that would replace the owner-mandated compact iPad sidebar with unrelated desktop/web navigation chrome. The sidebar remains deliberate product navigation, not generic chrome.
 
 ## SwiftUI material
 
@@ -171,7 +171,7 @@ Deliberately ignored:
 - DOM/ARIA implementation details that have no native SwiftUI counterpart, except where they map conceptually to labels, roles, focus/order and announcements.
 - Font self-hosting, webfont-loading, `prefers-reduced-motion` CSS and web token-checker implementation details.
 - The animation guide's allowance to keep loading spinners as Tier 3 feedback. The owner's no-continuous-animation rule is stricter for HOMEos, so static loading copy is the default.
-- Fixed web breakpoint rules. The grid is driven by the iPad content width, Dynamic Type and the owner's explicit two-column accessibility rule.
+- Fixed web breakpoint rules. The grid is driven by the iPad content width, Dynamic Type and the owner's explicit single-column accessibility-size rule.
 
 ## Material deliberately omitted
 
