@@ -50,7 +50,31 @@ targets:
           SWIFT_COMPILATION_MODE: wholemodule
     scheme:
       testTargets:
+        - HOMEosTests
         - HOMEosUITests
+
+  HOMEosTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: HOMEosTests
+    dependencies:
+      - target: HOMEos
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.riyud1.homeos.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+        TARGETED_DEVICE_FAMILY: "2"
+        CODE_SIGN_STYLE: Manual
+        DEVELOPMENT_TEAM: ""
+        PROVISIONING_PROFILE_SPECIFIER: ""
+        DEAD_CODE_STRIPPING: YES
+        TEST_TARGET_NAME: HOMEos
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/HOMEos.app/HOMEos"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 
   HOMEosUITests:
     type: bundle.ui-testing
