@@ -1,6 +1,30 @@
 import Foundation
+import GRDB
 import Testing
 @testable import HomeCore
+
+final class SQLStatementRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var statements: [String] = []
+
+    func record(_ statement: String) {
+        lock.lock()
+        statements.append(statement)
+        lock.unlock()
+    }
+
+    func reset() {
+        lock.lock()
+        statements.removeAll()
+        lock.unlock()
+    }
+
+    func count(containing needle: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return statements.filter { $0.contains(needle) }.count
+    }
+}
 
 actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
     let integrationID: IntegrationID
@@ -72,6 +96,15 @@ actor MockAdapter: IntegrationAdapter, SigningOutAdapter {
 
     func publishHealth(_ adapterHealth: AdapterHealth) {
         health.publish(adapterHealth)
+    }
+
+    func replaceDevice(_ replacement: Device) {
+        device = replacement
+    }
+
+    func publishDeviceState(_ replacement: Device) {
+        device = replacement
+        events.publish(.deviceStateChanged(replacement))
     }
 
     func removeDevice() {
@@ -874,12 +907,11 @@ struct HomeControllerTests {
     }
 
 
-    @Test func unchangedPolledStateDoesNotCreateActivityHistory() async throws {
-        let persistence = try PersistenceController()
+    @Test func unchangedPolledStateDoesNotPersistDevicesOrActivityEvents() async throws {
+        let (persistence, recorder) = try makeRecordedPersistence()
         let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
         try await controller.start()
-        var state = DeviceState()
-        state[.power] = .bool(true)
+        let baseDate = Date(timeIntervalSince1970: 1_000)
         let deviceID = DeviceID(integrationID: "mock", nativeID: "plug")
         let device = Device(
             id: deviceID,
@@ -887,22 +919,102 @@ struct HomeControllerTests {
             nativeID: "plug",
             name: "Mock plug",
             capabilities: [.power(PowerCapability())],
-            state: state
+            state: DeviceState(values: [.power: .bool(true)], updatedAt: baseDate)
         )
         let adapter = MockAdapter(device: device)
         await controller.registerAdapter(adapter)
         try await adapter.refreshAll()
 
         for _ in 0..<20 {
-            if await controller.device(id: deviceID) != nil { break }
+            if try await persistence.device(id: deviceID) != nil { break }
             try await Task.sleep(nanoseconds: 20_000_000)
         }
-        let initialEvents = await controller.recentEvents(limit: 100)
-        _ = try await controller.execute(.setPower(true), on: deviceID)
+        #expect(try await persistence.device(id: deviceID)?.state.updatedAt == baseDate)
+        #expect(recorder.count(containing: "INSERT INTO devices") == 1)
         try await Task.sleep(nanoseconds: 100_000_000)
-        let finalEvents = await controller.recentEvents(limit: 100)
+        let initialEventCount = try await persistence.eventCount()
+        recorder.reset()
 
-        #expect(finalEvents.filter { $0.kind == .deviceStateChanged }.count == initialEvents.filter { $0.kind == .deviceStateChanged }.count)
+        for step in 1...3 {
+            var polled = device
+            polled.state.updatedAt = baseDate.addingTimeInterval(TimeInterval(step))
+            await adapter.replaceDevice(polled)
+            try await adapter.refreshAll()
+            for _ in 0..<20 {
+                if await controller.device(id: deviceID)?.state.updatedAt == polled.state.updatedAt { break }
+                try await Task.sleep(nanoseconds: 20_000_000)
+            }
+        }
+        try await Task.sleep(nanoseconds: 100_000_000)
+
+        #expect(await controller.device(id: deviceID)?.state.updatedAt == baseDate.addingTimeInterval(3))
+        #expect(try await persistence.device(id: deviceID)?.state.updatedAt == baseDate)
+        #expect(recorder.count(containing: "INSERT INTO devices") == 0)
+        #expect(try await persistence.eventCount() == initialEventCount)
+    }
+
+    @Test func changedDeviceStatePersistsOnceAndPublishesLiveOnlyEvent() async throws {
+        let (persistence, recorder) = try makeRecordedPersistence()
+        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        try await controller.start()
+        let baseDate = Date(timeIntervalSince1970: 1_000)
+        let deviceID = DeviceID(integrationID: "mock", nativeID: "plug")
+        let device = Device(
+            id: deviceID,
+            integrationID: "mock",
+            nativeID: "plug",
+            name: "Mock plug",
+            capabilities: [.power(PowerCapability())],
+            state: DeviceState(values: [.power: .bool(true)], updatedAt: baseDate)
+        )
+        let adapter = MockAdapter(device: device)
+        let stream = await controller.eventStream()
+        var iterator = stream.makeAsyncIterator()
+        await controller.registerAdapter(adapter)
+        try await adapter.refreshAll()
+
+        var initialEvent: HomeEvent?
+        while initialEvent == nil {
+            guard let event = await iterator.next() else { break }
+            if event.kind == .deviceUpdated {
+                initialEvent = event
+            }
+        }
+        #expect(initialEvent?.kind == .deviceUpdated)
+        #expect(recorder.count(containing: "INSERT INTO devices") == 1)
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let initialEventCount = try await persistence.eventCount()
+        recorder.reset()
+
+        var changed = device
+        changed.state[.power] = .bool(false)
+        changed.state.updatedAt = baseDate.addingTimeInterval(10)
+        await adapter.publishDeviceState(changed)
+        var stateEvent: HomeEvent?
+        while stateEvent == nil {
+            guard let event = await iterator.next() else { break }
+            if event.kind == .deviceStateChanged {
+                stateEvent = event
+            }
+        }
+
+        #expect(stateEvent?.kind == .deviceStateChanged)
+        #expect(stateEvent?.deviceID == deviceID)
+        #expect(recorder.count(containing: "INSERT INTO devices") == 1)
+        #expect(try await persistence.device(id: deviceID)?.state[.power]?.boolValue == false)
+        #expect(try await persistence.device(id: deviceID)?.state.updatedAt == changed.state.updatedAt)
+        #expect(try await persistence.eventCount() == initialEventCount)
+    }
+
+    private func makeRecordedPersistence() throws -> (PersistenceController, SQLStatementRecorder) {
+        let recorder = SQLStatementRecorder()
+        var configuration = Configuration()
+        configuration.prepareDatabase { db in
+            db.trace { event in
+                recorder.record(event.description)
+            }
+        }
+        return (try PersistenceController(configuration: configuration), recorder)
     }
 
 }

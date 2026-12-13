@@ -201,15 +201,15 @@ Task {
 }
 ```
 
-Subscribe before reading the initial snapshot to avoid missing an update between the two calls. The stream is live-only; use `recentEvents(limit:)` for history. Subscriber buffering is bounded for the 2 GB target: facade events retain the newest buffer (500 events by default), adapter events retain the newest 100, and adapter health retains only the latest value. A consumer that falls behind can miss intermediate live events, so always re-read snapshots/health rather than trying to reconstruct state event-by-event. Persisted activity history is also bounded: event inserts retain at most the newest 1,000 events and delete events older than seven days; command-result inserts retain at most 500 results and delete results older than 30 days. These bounds are deletion caps, not a promise that any particular event remains available.
+Subscribe before reading the initial snapshot to avoid missing an update between the two calls. The stream is live-only; use `recentEvents(limit:)` for the durable activity feed. Subscriber buffering is bounded for the 2 GB target: facade events retain the newest buffer (500 events by default), adapter events retain the newest 100, and adapter health retains only the latest value. A consumer that falls behind can miss intermediate live events, so always re-read snapshots/health rather than trying to reconstruct state event-by-event. Persisted activity history is also bounded: event inserts retain at most the newest 1,000 events and delete events older than seven days; command-result inserts retain at most 500 results and delete results older than 30 days. These bounds are deletion caps, not a promise that any particular event remains available.
 
 Important `HomeEventKind` values for the UI:
 
 | Kind | Meaning |
 |---|---|
-| `.deviceUpdated` | Adapter device metadata/capabilities changed, rediscovered, or room assignment changed. |
+| `.deviceUpdated` | Live-only invalidation: adapter device metadata/capabilities changed, the device rediscovered, or room assignment changed. Re-read the device snapshot. |
 | `.deviceRemoved` | Device removed because its integration was removed; not emitted for lossy rediscovery. |
-| `.deviceStateChanged` | Device state changed. |
+| `.deviceStateChanged` | Live-only invalidation: device state changed. Re-read the device snapshot. |
 | `.adapterHealthChanged` | Integration health changed. |
 | `.integrationAdded` / `.integrationUpdated` / `.integrationRemoved` | Canonical integration lifecycle changed. |
 | `.roomAdded` / `.roomUpdated` / `.roomRemoved` | Room lifecycle changed. |
@@ -222,9 +222,9 @@ Important `HomeEventKind` values for the UI:
 | `.aiConfirmationRequested` / `.aiConfirmationApproved` / `.aiConfirmationRejected` / `.aiConfirmationExpired` | AI confirmation lifecycle changed. Payload includes `ai.confirmationID`, `ai.commandCount` and expiry time. |
 | `.diagnostic` | Redacted diagnostic/user-actionable backend note. |
 
-`.loadingStateChanged` is live-only UI feedback and is not durable activity history. The durable activity stream intentionally excludes ephemeral loading transitions.
+`.loadingStateChanged`, `.deviceUpdated` and `.deviceStateChanged` are live-only UI invalidations and are not durable activity history. The durable activity feed intentionally excludes ephemeral loading transitions and high-frequency device state churn; current state belongs in the device snapshot. All other event kinds remain durable activity events.
 
-`AdapterEvent.devicesChanged` is a full adapter snapshot, but discovery can be lossy (especially Tapo UDP). `HomeController` upserts the received devices and preserves missing cached/persisted devices rather than deleting user assignments on transient discovery failure. A missing device is marked stale/unreachable and emits `.deviceStateChanged`; explicit device removal is not implemented yet.
+`AdapterEvent.devicesChanged` is a full adapter snapshot, but discovery can be lossy (especially Tapo UDP). `HomeController` upserts the received devices and preserves missing cached/persisted devices rather than deleting user assignments on transient discovery failure. A missing device is marked stale/unreachable and emits a live-only `.deviceStateChanged`; explicit device removal is not implemented yet. Device rows are persisted only when their semantic content changes or when they are new; timestamp-only refresh noise updates the in-memory snapshot without a SQLite write.
 
 ---
 
