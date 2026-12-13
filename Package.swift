@@ -9,6 +9,7 @@ let package = Package(
     ],
     products: [
         .library(name: "HomeCore", targets: ["HomeCore"]),
+        .library(name: "HomeAppCore", targets: ["HomeAppCore"]),
         .executable(name: "homecore-cli", targets: ["homecore-cli"])
     ],
     dependencies: [
@@ -25,6 +26,10 @@ let package = Package(
             resources: []
         ),
         .target(
+            name: "HomeAppCore",
+            dependencies: ["HomeCore"]
+        ),
+        .target(
             name: "HomeCoreCLI",
             dependencies: ["HomeCore"]
         ),
@@ -36,6 +41,10 @@ let package = Package(
             name: "HomeCoreTests",
             dependencies: ["HomeCore", "HomeCoreCLI"],
             resources: [.copy("Fixtures")]
+        ),
+        .testTarget(
+            name: "HomeAppCoreTests",
+            dependencies: ["HomeAppCore", "HomeCore"]
         )
     ]
 )
