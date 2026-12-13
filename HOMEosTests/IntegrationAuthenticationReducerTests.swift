@@ -112,6 +112,23 @@ struct IntegrationAuthenticationReducerTests {
         #expect(!String(describing: state).contains("abc123"))
     }
 
+    @Test func oneTimeCodeStepFailureUsesCodeSpecificSafeCopy() {
+        var state = flow(kind: .ring)
+        state = IntegrationAuthenticationReducer.reduce(state, event: .started(method: .usernamePassword))
+        state = IntegrationAuthenticationReducer.reduce(state, event: .credentialsSubmitted)
+        state = IntegrationAuthenticationReducer.reduce(
+            state,
+            event: .continuationReceived(.needsOneTimeCode(prompt: "Enter the Ring verification code"))
+        )
+        state = IntegrationAuthenticationReducer.reduce(state, event: .oneTimeCodeSubmitted)
+        state = IntegrationAuthenticationReducer.reduce(
+            state,
+            event: .continuationReceived(.failed(message: "incorrect code"))
+        )
+
+        #expect(state.phase == .failed(message: "The verification code wasn't accepted. Check it and try again."))
+    }
+
     @Test func refreshTokenFailureUsesTokenSpecificSafeCopy() {
         var state = flow(kind: .ring, method: .refreshToken)
         state = IntegrationAuthenticationReducer.reduce(state, event: .started(method: .refreshToken))

@@ -195,6 +195,12 @@ enum IntegrationAuthenticationReducer {
         event: IntegrationAuthenticationEvent
     ) -> IntegrationAuthenticationFlowState {
         var next = state
+        let activeSubmissionStep: IntegrationAuthenticationSubmissionStep?
+        if case .authenticating(let step) = state.phase {
+            activeSubmissionStep = step
+        } else {
+            activeSubmissionStep = nil
+        }
         switch event {
         case .started(let method):
             if next.supportedMethods.contains(method) {
@@ -260,7 +266,8 @@ enum IntegrationAuthenticationReducer {
                         integrationName: next.integrationName,
                         kind: next.kind,
                         method: next.method,
-                        rawMessage: message
+                        rawMessage: message,
+                        submissionStep: activeSubmissionStep
                     )
                 )
             }
@@ -272,7 +279,8 @@ enum IntegrationAuthenticationReducer {
                     integrationName: next.integrationName,
                     kind: next.kind,
                     method: next.method,
-                    rawMessage: message
+                    rawMessage: message,
+                    submissionStep: activeSubmissionStep
                 )
             )
 
@@ -337,7 +345,8 @@ enum IntegrationAuthenticationFailureCopy {
         integrationName: String,
         kind: IntegrationKind,
         method: IntegrationAuthenticationMethod,
-        rawMessage: String
+        rawMessage: String,
+        submissionStep: IntegrationAuthenticationSubmissionStep? = nil
     ) -> String {
         let lowercased = rawMessage.lowercased()
 
@@ -355,6 +364,13 @@ enum IntegrationAuthenticationFailureCopy {
         }
 
         if isOneTimeCodeFailure(lowercased) {
+            return "The verification code wasn't accepted. Check it and try again."
+        }
+
+        // Bare adapter messages such as "incorrect code" do not say OTP/MFA,
+        // but the active submission step supplies that context truthfully.
+        if submissionStep == .oneTimeCode,
+           lowercased.contains("code") || isCredentialFailure(lowercased) {
             return "The verification code wasn't accepted. Check it and try again."
         }
 

@@ -391,6 +391,10 @@ final class IntegrationSettingsCoordinator: ObservableObject {
             event: .confirmed
         )
         let integrationID = confirmation.integrationID
+        // Removing and re-adding an integration can reuse its canonical ID.
+        // Invalidate any late continuation from the removed adapter generation
+        // before destructive backend work begins.
+        bumpAuthenticationGeneration(for: integrationID)
         operationStates[integrationID, default: IntegrationOperationState()].isRemoving = true
         defer {
             operationStates[integrationID]?.isRemoving = false
