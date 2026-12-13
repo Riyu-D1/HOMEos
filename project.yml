@@ -3,6 +3,10 @@ name: HOMEos
 options:
   bundleIdPrefix: com.riyud1
   createIntermediateGroups: true
+  # Xcode 16 synchronized folders keep generated-project diffs stable when
+  # source files are added or removed under the target source roots.
+  defaultSourceDirectoryType: syncedFolder
+  projectFormat: xcode16_0
   postGenCommand: scripts/fix-local-package-backlinks.py
   deploymentTarget:
     iOS: "15.0"
