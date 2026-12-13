@@ -1,0 +1,405 @@
+import SwiftUI
+
+/// Reusable interactive authentication surface. The one-time-code field is
+/// shown only after the backend continuation asks for it; the view never
+/// hard-codes a provider-specific password/2FA sequence.
+struct IntegrationAuthenticationView: View {
+    let state: IntegrationAuthenticationFlowState
+    let username: Binding<String>
+    let password: Binding<String>
+    let oneTimeCode: Binding<String>
+    let refreshToken: Binding<String>
+    let canSubmitCredentials: Bool
+    let canSubmitOneTimeCode: Bool
+    let onSelectMethod: (IntegrationAuthenticationMethod) -> Void
+    let onSubmitCredentials: () -> Void
+    let onSubmitOneTimeCode: () -> Void
+    let onCancel: () -> Void
+    let onRetry: () -> Void
+    let onDone: () -> Void
+
+    init(
+        state: IntegrationAuthenticationFlowState,
+        username: Binding<String>,
+        password: Binding<String>,
+        oneTimeCode: Binding<String>,
+        refreshToken: Binding<String>,
+        canSubmitCredentials: Bool,
+        canSubmitOneTimeCode: Bool,
+        onSelectMethod: @escaping (IntegrationAuthenticationMethod) -> Void = { _ in },
+        onSubmitCredentials: @escaping () -> Void = {},
+        onSubmitOneTimeCode: @escaping () -> Void = {},
+        onCancel: @escaping () -> Void = {},
+        onRetry: @escaping () -> Void = {},
+        onDone: @escaping () -> Void = {}
+    ) {
+        self.state = state
+        self.username = username
+        self.password = password
+        self.oneTimeCode = oneTimeCode
+        self.refreshToken = refreshToken
+        self.canSubmitCredentials = canSubmitCredentials
+        self.canSubmitOneTimeCode = canSubmitOneTimeCode
+        self.onSelectMethod = onSelectMethod
+        self.onSubmitCredentials = onSubmitCredentials
+        self.onSubmitOneTimeCode = onSubmitOneTimeCode
+        self.onCancel = onCancel
+        self.onRetry = onRetry
+        self.onDone = onDone
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Theme.Spacing.sectionSpacing) {
+                header
+                statusPanel
+                if showsInputControls {
+                    inputPanel
+                }
+                actionsPanel
+            }
+            .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
+            .padding(.vertical, Theme.Spacing.horizontalScreenMargin)
+        }
+        .background(Theme.Wallpaper.linearGradient.ignoresSafeArea())
+        .accessibilityIdentifier("integrations.authentication.\(state.integrationID.rawValue)")
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
+            Text("Sign in to \(state.integrationName)")
+                .font(.title2)
+                .fontWeight(.semibold)
+                .foregroundColor(Theme.Colors.textPrimary.color)
+                .fixedSize(horizontal: false, vertical: true)
+            Text("Use secure fields for passwords, codes and tokens. HOMEos stores only the credentials each service requires in Keychain.")
+                .font(.callout)
+                .foregroundColor(Theme.Colors.textSecondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var statusPanel: some View {
+        HStack(alignment: .top, spacing: Theme.Spacing.controlRow) {
+            Image(systemName: statusSymbolName)
+                .font(.system(size: Theme.Detail.symbolSize))
+                .foregroundColor(statusSymbolColor)
+                .frame(minWidth: Theme.HitTarget.minimum, minHeight: Theme.HitTarget.minimum)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(statusTitle)
+                    .font(.headline)
+                    .foregroundColor(Theme.Colors.textPrimary.color)
+                Text(state.statusCopy)
+                    .font(.body)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                if isAuthenticating {
+                    Text("You can cancel while HOMEos checks these details.")
+                        .font(.footnote)
+                        .foregroundColor(Theme.Colors.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Theme.Spacing.horizontalScreenMargin)
+        .integrationPanel()
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(statusTitle). \(state.statusCopy)")
+    }
+
+    private var inputPanel: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
+            if showsMethodPicker {
+                AuthenticationMethodChooser(
+                    state: state,
+                    onSelectMethod: onSelectMethod
+                )
+            }
+
+            if state.phase.acceptsCredentialSubmission {
+                switch state.method {
+                case .usernamePassword:
+                    VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
+                        Text("Username")
+                            .font(.headline)
+                            .foregroundColor(Theme.Colors.textPrimary.color)
+                        TextField("Username", text: username)
+                            .textContentType(.username)
+                            .keyboardType(.emailAddress)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(minHeight: Theme.HitTarget.minimum)
+                            .disabled(isAuthenticating)
+                            .accessibilityLabel("\(state.integrationName) username")
+                            .accessibilityIdentifier("integrations.authentication.username")
+                    }
+                    VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
+                        Text("Password")
+                            .font(.headline)
+                            .foregroundColor(Theme.Colors.textPrimary.color)
+                        SecureField("Password", text: password)
+                            .textContentType(.password)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(minHeight: Theme.HitTarget.minimum)
+                            .disabled(isAuthenticating)
+                            .accessibilityLabel("\(state.integrationName) password")
+                            .accessibilityIdentifier("integrations.authentication.password")
+                    }
+                case .refreshToken:
+                    VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
+                        Text("Refresh token")
+                            .font(.headline)
+                            .foregroundColor(Theme.Colors.textPrimary.color)
+                        SecureField("Refresh token", text: refreshToken)
+                            .textContentType(.password)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(minHeight: Theme.HitTarget.minimum)
+                            .disabled(isAuthenticating)
+                            .accessibilityLabel("Ring refresh token")
+                            .accessibilityIdentifier("integrations.authentication.refreshToken")
+                        Text("Paste a current token. Keep it private like a password.")
+                            .font(.footnote)
+                            .foregroundColor(Theme.Colors.textSecondary.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+
+            if state.phase.acceptsOneTimeCodeSubmission {
+                VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
+                    Text("Verification code")
+                        .font(.headline)
+                        .foregroundColor(Theme.Colors.textPrimary.color)
+                    SecureField("Verification code", text: oneTimeCode)
+                        .textContentType(.oneTimeCode)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(minHeight: Theme.HitTarget.minimum)
+                        .accessibilityLabel("\(state.integrationName) verification code")
+                        .accessibilityIdentifier("integrations.authentication.oneTimeCode")
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(Theme.Spacing.horizontalScreenMargin)
+        .integrationPanel()
+    }
+
+    private var actionsPanel: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
+            if state.phase.acceptsCredentialSubmission {
+                Button(primaryCredentialActionTitle) {
+                    onSubmitCredentials()
+                }
+                .buttonStyle(.integrationAction(.primary))
+                .disabled(!canSubmitCredentials)
+                .accessibilityIdentifier("integrations.authentication.submitCredentials")
+            }
+
+            if state.phase.acceptsOneTimeCodeSubmission {
+                Button("Verify code") {
+                    onSubmitOneTimeCode()
+                }
+                .buttonStyle(.integrationAction(.primary))
+                .disabled(!canSubmitOneTimeCode)
+                .accessibilityIdentifier("integrations.authentication.submitOneTimeCode")
+            }
+
+            if isFailed {
+                Button("Try again") {
+                    onRetry()
+                }
+                .buttonStyle(.integrationAction(.primary))
+                .accessibilityIdentifier("integrations.authentication.tryAgain")
+            }
+
+            if isTerminal {
+                Button("Done") {
+                    onDone()
+                }
+                .buttonStyle(.integrationAction(isFailed ? .secondary : .primary))
+                .accessibilityIdentifier("integrations.authentication.done")
+            } else {
+                Button("Cancel") {
+                    onCancel()
+                }
+                .buttonStyle(.integrationAction(.secondary))
+                .accessibilityIdentifier("integrations.authentication.cancel")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var primaryCredentialActionTitle: String {
+        switch state.method {
+        case .usernamePassword:
+            return "Sign in"
+        case .refreshToken:
+            return "Continue"
+        }
+    }
+
+    private var showsInputControls: Bool {
+        showsMethodPicker || state.phase.acceptsCredentialSubmission || state.phase.acceptsOneTimeCodeSubmission
+    }
+
+    private var showsMethodPicker: Bool {
+        guard state.supportedMethods.count > 1 else { return false }
+        switch state.phase {
+        case .credentialEntry, .needsPassword:
+            return true
+        case .idle, .authenticating, .needsOneTimeCode, .authenticated, .failed, .cancelled:
+            return false
+        }
+    }
+
+    private var isAuthenticating: Bool {
+        if case .authenticating = state.phase { return true }
+        return false
+    }
+
+    private var isFailed: Bool {
+        if case .failed = state.phase { return true }
+        return false
+    }
+
+    private var isTerminal: Bool {
+        switch state.phase {
+        case .authenticated, .failed, .cancelled:
+            return true
+        case .idle, .credentialEntry, .authenticating, .needsPassword, .needsOneTimeCode:
+            return false
+        }
+    }
+
+    private var statusTitle: String {
+        switch state.phase {
+        case .authenticating:
+            return "Signing in"
+        case .authenticated:
+            return "Signed in"
+        case .failed:
+            return "Sign-in didn't complete"
+        case .cancelled:
+            return "Cancelled"
+        case .needsOneTimeCode:
+            return "Verification required"
+        case .needsPassword:
+            return "More information required"
+        case .idle, .credentialEntry:
+            return "Sign-in details"
+        }
+    }
+
+    private var statusSymbolName: String {
+        switch state.phase {
+        case .authenticated:
+            return SymbolCatalog.status.readySuccess.activeName
+        case .failed:
+            return SymbolCatalog.status.warningDegraded.activeName
+        case .cancelled:
+            return SymbolCatalog.status.criticalUnsupported.activeName
+        case .idle, .credentialEntry, .authenticating, .needsPassword, .needsOneTimeCode:
+            return SymbolCatalog.status.authenticationRequired.activeName
+        }
+    }
+
+    private var statusSymbolColor: Color {
+        switch state.phase {
+        case .authenticated:
+            return Theme.StateColors.success.color
+        case .failed:
+            return Theme.StateColors.warning.color
+        case .cancelled:
+            return Theme.StateColors.offlineStale.color
+        case .idle, .credentialEntry, .authenticating, .needsPassword, .needsOneTimeCode:
+            return Theme.Colors.textSecondary.color
+        }
+    }
+}
+
+/// Coordinator-backed authentication content for a later shell. Keeping this
+/// adapter inside the integrations feature prevents every shell presenter from
+/// duplicating the secure bindings, task hopping and cancellation-sensitive
+/// dismissal callbacks, while still leaving sheet/navigation placement to the
+/// shell.
+@MainActor
+struct IntegrationAuthenticationCoordinatorView: View {
+    @ObservedObject var coordinator: IntegrationSettingsCoordinator
+
+    var body: some View {
+        Group {
+            if let state = coordinator.activeAuthentication {
+                IntegrationAuthenticationView(
+                    state: state,
+                    username: coordinator.authenticationUsernameBinding,
+                    password: coordinator.authenticationSecretBinding(for: .password),
+                    oneTimeCode: coordinator.authenticationSecretBinding(for: .oneTimeCode),
+                    refreshToken: coordinator.authenticationSecretBinding(for: .refreshToken),
+                    canSubmitCredentials: coordinator.canSubmitAuthenticationCredentials,
+                    canSubmitOneTimeCode: coordinator.canSubmitOneTimeCode,
+                    onSelectMethod: { method in
+                        coordinator.selectAuthenticationMethod(method)
+                    },
+                    onSubmitCredentials: {
+                        Task {
+                            await coordinator.submitAuthenticationCredentials()
+                        }
+                    },
+                    onSubmitOneTimeCode: {
+                        Task {
+                            await coordinator.submitOneTimeCode()
+                        }
+                    },
+                    onCancel: {
+                        coordinator.dismissAuthentication()
+                    },
+                    onRetry: {
+                        coordinator.retryAuthentication()
+                    },
+                    onDone: {
+                        coordinator.dismissAuthentication()
+                    }
+                )
+            }
+        }
+    }
+}
+
+/// Vertical large-type-safe method choices. Unlike a segmented control, these
+/// real buttons can wrap and grow across the full Dynamic Type range while
+/// exposing an explicit selected accessibility trait.
+private struct AuthenticationMethodChooser: View {
+    let state: IntegrationAuthenticationFlowState
+    let onSelectMethod: (IntegrationAuthenticationMethod) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
+            Text("Sign-in method")
+                .font(.headline)
+                .foregroundColor(Theme.Colors.textPrimary.color)
+            ForEach(state.supportedMethods, id: \.self) { method in
+                Button {
+                    onSelectMethod(method)
+                } label: {
+                    HStack(spacing: Theme.Spacing.headerToContent) {
+                        Image(systemName: method == state.method ? "checkmark.circle.fill" : "circle")
+                            .accessibilityHidden(true)
+                        Text(method.title)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: Theme.Spacing.headerToContent)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.integrationAction(.secondary))
+                .accessibilityAddTraits(method == state.method ? .isSelected : [])
+                .accessibilityLabel("\(method.title), sign-in method")
+                .accessibilityIdentifier("integrations.authentication.method.\(method.rawValue)")
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
