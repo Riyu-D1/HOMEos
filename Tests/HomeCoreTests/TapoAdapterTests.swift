@@ -521,13 +521,15 @@ private actor TapoRecoveryGate {
 }
 
 struct TapoAdapterTests {
-    private func makeAdapter(server: TapoKlapSmartFixtureDevice, storedCredentials: TapoCredentials? = nil, deviceType: String = "SMART.TAPOBULB", deviceModel: String = "L530", deviceID: String = "fixture-device-id") async throws -> (TapoAdapter, ScriptedHTTPClient) {
+    private func makeAdapter(server: TapoKlapSmartFixtureDevice, storedCredentials: TapoCredentials? = nil, seedsCredentialStore: Bool = true, deviceType: String = "SMART.TAPOBULB", deviceModel: String = "L530", deviceID: String = "fixture-device-id") async throws -> (TapoAdapter, ScriptedHTTPClient) {
         let client = ScriptedHTTPClient { request in
             try await server.handle(request)
         }
         let store = InMemoryCredentialStore()
         let fixtureCredentials = await server.credentials
-        try await store.setValue(storedCredentials ?? fixtureCredentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        if seedsCredentialStore {
+            try await store.setValue(storedCredentials ?? fixtureCredentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        }
         let instance = IntegrationInstance(id: "tapo-test", kind: .tapo, displayName: "Tapo Test")
         let endpoint = TapoDiscoveredDevice(
             host: "192.0.2.30",
@@ -743,6 +745,38 @@ struct TapoAdapterTests {
         let deviceID = DeviceID(integrationID: instance.id, nativeID: "fixture-device-id")
         _ = try await adapter.execute(.setPower(false), on: deviceID)
         #expect(await server.deviceOn == false)
+        await adapter.stop()
+    }
+
+    @Test func failedFirstTapoLoginPublishesNeedsAuthentication() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server, seedsCredentialStore: false)
+
+        let continuation = try await adapter.beginAuthentication(.usernamePassword(username: credentials.username, password: "wrong-password"))
+
+        guard case .failed = continuation else {
+            Issue.record("Tapo first login unexpectedly did not fail")
+            return
+        }
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+    }
+
+    @Test func failedReplacementTapoLoginPublishesDegradedWithPriorCredentials() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        #expect(await adapter.healthSnapshot.state == .ready)
+
+        let continuation = try await adapter.beginAuthentication(.usernamePassword(username: credentials.username, password: "wrong-replacement-password"))
+
+        guard case .failed = continuation else {
+            Issue.record("Tapo replacement login unexpectedly did not fail")
+            return
+        }
+        #expect(await adapter.healthSnapshot.state == .degraded)
+        #expect(await adapter.isPollingActive)
         await adapter.stop()
     }
 
