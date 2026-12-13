@@ -27,6 +27,14 @@ jobs:
           swift --version
           xcodebuild -version
 
+      - name: Verify generated Xcode project is current
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen generate --spec project.yml --project .
+          git diff --exit-code -- HOMEos.xcodeproj
+
       - name: Build HomeCore for macOS
         run: swift build
 

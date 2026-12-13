@@ -373,6 +373,7 @@
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 2;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/HOMEos.app/HOMEos";
 				TEST_TARGET_NAME = HOMEos;
 			};
 			name = Release;
@@ -423,6 +424,7 @@
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 2;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/HOMEos.app/HOMEos";
 				TEST_TARGET_NAME = HOMEos;
 			};
 			name = Debug;
