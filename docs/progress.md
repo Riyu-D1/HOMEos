@@ -79,7 +79,7 @@ Fresh validation of the exact pre-refinement top-of-stack commit `39eb38d6c26e1e
 | `scripts/build-unsigned-ipa.sh` | **PASS**, produced `build/unsigned-ipa/HOMEos-unsigned.ipa` |
 | `scripts/test-ios-simulator.sh` | **PASS**, `HOMEOS_SIMULATOR_TEST: PASS` on an available modern iPad simulator |
 
-The repository is still private. CI remains red and current logs are unavailable, but earlier startup failures reported account payment/spending-limit restrictions and a clean local checkout passes the full CI command sequence.
+The repository is now public. The payment/spending-limit CI failures described above are historical; current GitHub CI is available, and recent merged backend PRs #40, #41, #42 and #44 passed their macOS checks.
 
 ## Live Tapo CLI verification — 2026-12-13
 
