@@ -43,6 +43,7 @@ final class HOMEosAppModel: ObservableObject {
     @Published private(set) var startupError: String?
 
     private var startupTask: Task<Void, Never>?
+    private var lifecycleTask: Task<Void, Never>?
     private var isInForeground = true
 
     init() {
@@ -54,17 +55,24 @@ final class HOMEosAppModel: ObservableObject {
 
     func applicationDidEnterForeground() {
         isInForeground = true
-        let controller = self.controller
-        Task {
-            await controller?.applicationDidEnterForeground()
-        }
+        enqueueLifecycleTransition(foreground: true)
     }
 
     func applicationDidEnterBackground() {
         isInForeground = false
-        let controller = self.controller
-        Task {
-            await controller?.applicationDidEnterBackground()
+        enqueueLifecycleTransition(foreground: false)
+    }
+
+    private func enqueueLifecycleTransition(foreground: Bool) {
+        let previous = lifecycleTask
+        lifecycleTask = Task { [weak self] in
+            await previous?.value
+            guard let self, let controller = self.controller else { return }
+            if foreground {
+                await controller.applicationDidEnterForeground()
+            } else {
+                await controller.applicationDidEnterBackground()
+            }
         }
     }
 
@@ -73,9 +81,9 @@ final class HOMEosAppModel: ObservableObject {
             let controller = try await HomeController.makeDefault()
             try await controller.start()
             self.controller = controller
-            if isInForeground {
-                await controller.applicationDidEnterForeground()
-            }
+            enqueueLifecycleTransition(foreground: isInForeground)
+            let initialLifecycleTask = lifecycleTask
+            await initialLifecycleTask?.value
             let smokeMessage = try await runSecuritySmokeChecks(controller: controller)
             startupMessage = "startup \(smokeMessage)"
             if CommandLine.arguments.contains("--self-test-and-exit") {

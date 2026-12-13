@@ -27,13 +27,13 @@
 
 /* Begin PBXFileReference section */
 		06A7CD2C6555F1382DF47C16 /* HOMEosUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HOMEosUITests.swift; sourceTree = "<group>"; };
-		0C0FFEE0C0FFEE0C0FFEE001 /* HOMEos */ = {isa = PBXFileReference; lastKnownFileType = folder; name = HOMEos; path = .; sourceTree = SOURCE_ROOT; };
 		88033BCF3E1339D3A1706591 /* DiagnosticsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsViewController.swift; sourceTree = "<group>"; };
 		8B616D7EBBF1DEED9BE5C044 /* HOMEos.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = HOMEos.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D227D94B3DF804B2FE17D742 /* DiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsView.swift; sourceTree = "<group>"; };
 		DAA20D50888EAB23764A3FFB /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E6F10F1E154C8021F5AEF52F /* HOMEosApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HOMEosApp.swift; sourceTree = "<group>"; };
 		FFB9D1F52DFC72F0C59E205B /* HOMEosUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = HOMEosUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		0C0FFEE0C0FFEE0C0FFEE001 /* HOMEos */ = {isa = PBXFileReference; lastKnownFileType = folder; name = HOMEos; path = .; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */

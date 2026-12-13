@@ -29,6 +29,12 @@ if [[ -d "$IPA_PATH" ]]; then
     echo "error: IPA output path is an existing directory: $IPA_PATH" >&2
     exit 1
 fi
+case "$BUILD_ROOT" in
+    ""|"/"|"$HOME"|"$ROOT")
+        echo "error: refusing unsafe BUILD_ROOT: $BUILD_ROOT" >&2
+        exit 1
+        ;;
+esac
 rm -rf "$BUILD_ROOT/Payload"
 rm -f "$IPA_PATH"
 mkdir -p "$BUILD_ROOT/Payload" "$DERIVED_DATA" "$(dirname "$IPA_PATH")"

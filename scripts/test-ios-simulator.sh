@@ -64,18 +64,17 @@ fi
 set +e
 xcrun simctl launch \
     --terminate-running-process \
+    --stdout="$OUT_FILE" \
+    --stderr="$ERR_FILE" \
     "$DEVICE_UDID" \
     com.riyud1.homeos \
-    --self-test-and-exit \
-    >"$OUT_FILE" 2>"$ERR_FILE"
+    --self-test-and-exit
 LAUNCH_STATUS=$?
 set -e
 
-cat "$OUT_FILE"
-if [[ -s "$ERR_FILE" ]]; then
-    cat "$ERR_FILE" >&2
-fi
 if [[ $LAUNCH_STATUS -ne 0 ]]; then
+    cat "$OUT_FILE" 2>/dev/null || true
+    cat "$ERR_FILE" >&2 2>/dev/null || true
     echo "error: simulator app did not launch" >&2
     exit 1
 fi
@@ -93,6 +92,12 @@ for _ in $(seq 1 90); do
     sleep 0.5
 done
 
+if [[ -s "$OUT_FILE" ]]; then
+    cat "$OUT_FILE"
+fi
+if [[ -s "$ERR_FILE" ]]; then
+    cat "$ERR_FILE" >&2
+fi
 if [[ -f "$RESULT_FILE" ]]; then
     cat "$RESULT_FILE"
     printf '\n'

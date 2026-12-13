@@ -104,6 +104,19 @@ def main():
         new_text,
     )
 
+    # XcodeGen patch versions have ordered this folder reference differently.
+    # Pin it at the end of the file-reference section so regeneration is
+    # byte-stable across the small supported XcodeGen range as well as across
+    # checkout directory names.
+    canonical_file_reference += "\n"
+    if new_text.count(canonical_file_reference) != 1:
+        return fail("canonical local package file reference is not unique")
+    new_text = new_text.replace(canonical_file_reference, "", 1)
+    file_reference_end = "/* End PBXFileReference section */"
+    if file_reference_end not in new_text:
+        return fail("no PBXFileReference end marker found")
+    new_text = new_text.replace(file_reference_end, canonical_file_reference + file_reference_end, 1)
+
     if new_text != text:
         pbxproj_path.write_text(new_text)
     print(f"patched {patched} local package product backlink(s) in {pbxproj_path}")

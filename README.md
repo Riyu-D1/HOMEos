@@ -22,10 +22,12 @@ Select an iPad simulator or an iPad device. Simulator builds embed the minimal s
 If `project.yml` changes, regenerate and commit the project with XcodeGen:
 
 ```bash
-brew install xcodegen
-xcodegen generate --spec project.yml --project .
+XCODEGEN_BIN="$(scripts/install-xcodegen.sh)"
+"$XCODEGEN_BIN" generate --spec project.yml --project .
 git add project.yml HOMEos.xcodeproj
 ```
+
+`install-xcodegen.sh` downloads the pinned, hash-verified XcodeGen release used by CI into the ignored `build/` directory.
 
 The app icon is original generated artwork. It can be regenerated with:
 

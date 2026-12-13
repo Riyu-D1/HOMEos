@@ -29,14 +29,9 @@ jobs:
 
       - name: Verify generated Xcode project is current
         run: |
-          brew update
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
-          else
-            brew upgrade xcodegen || true
-          fi
-          xcodegen version
-          xcodegen generate --spec project.yml --project .
+          XCODEGEN_BIN="$(scripts/install-xcodegen.sh)"
+          "$XCODEGEN_BIN" version
+          "$XCODEGEN_BIN" generate --spec project.yml --project .
           git diff --exit-code -- HOMEos.xcodeproj
 
       - name: Build HomeCore for macOS
@@ -65,4 +60,4 @@ jobs:
         run: ./scripts/build-unsigned-ipa.sh
 
       - name: Run iOS simulator Keychain and Security smoke test
-        run: ./scripts/test-ios-simulator.sh
+        run: BUILD_ROOT="${{ github.workspace }}/build/ci-xcode-test" ./scripts/test-ios-simulator.sh
