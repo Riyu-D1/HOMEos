@@ -4,7 +4,9 @@
 XcodeGen currently writes XCSwiftPackageProductDependency entries for local
 packages without their `package = ...;` backlink. xcodebuild often tolerates
 that omission, while Xcode.app can report a missing package product. This
-idempotent post-generation hook restores the canonical link.
+idempotent post-generation hook restores the canonical link. It also stabilises
+the local package file reference, whose generated UUID/name otherwise depend on
+the checkout directory.
 """
 
 from pathlib import Path
@@ -66,17 +68,41 @@ def main():
     )
     new_text = prefix + section + suffix
 
-    # A local package at path `.` otherwise inherits the checkout directory's
-    # name in the project navigator. Keep the committed project stable when it
-    # is generated from a differently named worktree or clone directory.
-    checkout_name = Path.cwd().name
     canonical_name = projects[0].stem
-    if checkout_name != canonical_name:
-        new_text = new_text.replace(f"/* {checkout_name} */", f"/* {canonical_name} */")
-        new_text = new_text.replace(
-            f'name = "{checkout_name}"; path = .;',
-            f"name = {canonical_name}; path = .;",
+    stable_package_id = "0C0FFEE0C0FFEE0C0FFEE001"
+    package_file_pattern = re.compile(
+        r"^\s*([A-Z0-9]{24}) /\* [^*]+ \*/ = \{"
+        r"isa = PBXFileReference; lastKnownFileType = folder; "
+        r"name = (?:\"[^\"]+\"|[^;]+); path = \.; sourceTree = SOURCE_ROOT; \};$",
+        re.MULTILINE,
+    )
+    package_file_matches = list(package_file_pattern.finditer(new_text))
+    if len(package_file_matches) != 1:
+        return fail(
+            "expected exactly one local package folder file reference, "
+            f"found {len(package_file_matches)}"
         )
+
+    package_file_match = package_file_matches[0]
+    generated_package_id = package_file_match.group(1)
+    if generated_package_id != stable_package_id:
+        if stable_package_id in new_text:
+            return fail(f"stable local package UUID {stable_package_id} is already in use")
+        new_text = new_text.replace(generated_package_id, stable_package_id)
+        package_file_match = package_file_pattern.search(new_text)
+        if package_file_match is None:
+            return fail("local package folder file reference disappeared while stabilising it")
+
+    canonical_file_reference = (
+        f"\t\t{stable_package_id} /* {canonical_name} */ = {{isa = PBXFileReference; "
+        f"lastKnownFileType = folder; name = {canonical_name}; path = .; sourceTree = SOURCE_ROOT; }};"
+    )
+    new_text = new_text[: package_file_match.start()] + canonical_file_reference + new_text[package_file_match.end() :]
+    new_text = re.sub(
+        rf"{stable_package_id} /\* [^*]+ \*/",
+        f"{stable_package_id} /* {canonical_name} */",
+        new_text,
+    )
 
     if new_text != text:
         pbxproj_path.write_text(new_text)

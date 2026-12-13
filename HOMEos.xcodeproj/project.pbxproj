@@ -27,7 +27,7 @@
 
 /* Begin PBXFileReference section */
 		06A7CD2C6555F1382DF47C16 /* HOMEosUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HOMEosUITests.swift; sourceTree = "<group>"; };
-		3709277442C350B27B32ED23 /* HOMEos */ = {isa = PBXFileReference; lastKnownFileType = folder; name = HOMEos; path = .; sourceTree = SOURCE_ROOT; };
+		0C0FFEE0C0FFEE0C0FFEE001 /* HOMEos */ = {isa = PBXFileReference; lastKnownFileType = folder; name = HOMEos; path = .; sourceTree = SOURCE_ROOT; };
 		88033BCF3E1339D3A1706591 /* DiagnosticsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsViewController.swift; sourceTree = "<group>"; };
 		8B616D7EBBF1DEED9BE5C044 /* HOMEos.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = HOMEos.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		D227D94B3DF804B2FE17D742 /* DiagnosticsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsView.swift; sourceTree = "<group>"; };
@@ -70,7 +70,7 @@
 		443688D8901CAD7221612DAB /* Packages */ = {
 			isa = PBXGroup;
 			children = (
-				3709277442C350B27B32ED23 /* HOMEos */,
+				0C0FFEE0C0FFEE0C0FFEE001 /* HOMEos */,
 			);
 			name = Packages;
 			sourceTree = "<group>";
@@ -373,7 +373,6 @@
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 2;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/HOMEos.app/HOMEos";
 				TEST_TARGET_NAME = HOMEos;
 			};
 			name = Release;
@@ -424,7 +423,6 @@
 				SDKROOT = iphoneos;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 2;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/HOMEos.app/HOMEos";
 				TEST_TARGET_NAME = HOMEos;
 			};
 			name = Debug;

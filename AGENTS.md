@@ -13,7 +13,7 @@
 ## Xcode app project
 
 - `HOMEos.xcodeproj` is generated from `project.yml` with XcodeGen and is committed so CI and ordinary builds do not need XcodeGen.
-- Do not hand-edit `HOMEos.xcodeproj`. After changing `project.yml`, run `xcodegen generate --spec project.yml --project .` and commit both the spec and regenerated project. Its post-generation hook only patches XcodeGen's known omitted local-package backlink and stabilises the local package's display name across checkout directory names.
+- Do not hand-edit `HOMEos.xcodeproj`. After changing `project.yml`, run `xcodegen generate --spec project.yml --project .` and commit both the spec and regenerated project. Its post-generation hook only patches XcodeGen's known omitted local-package backlink and stabilises the local package's display name/UUID across checkout directory names.
 - Build the app incrementally, for example:
   `xcodebuild build -project HOMEos.xcodeproj -scheme HOMEos -destination 'generic/platform=iOS Simulator' -derivedDataPath build/xcode-simulator/DerivedData CODE_SIGNING_ALLOWED=NO`
 - Run the app UI tests on a dynamically selected iPad simulator:
