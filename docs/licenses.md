@@ -46,7 +46,9 @@ GPL/LGPL projects are treated as behavioural references only. Do not copy nontri
 
 ### Tapo fixtures
 
-Tapo fixtures are synthetic payload/protocol fixtures shaped from documented or independently observed behaviour and exact independently computed cryptographic vectors. They are not copied `python-kasa` or `plugp100` fixture files and contain no real credentials, device identifiers or network secrets.
+Most Tapo fixtures are synthetic payload/protocol fixtures shaped from documented or independently observed behaviour and exact independently computed cryptographic vectors. They are not copied `python-kasa` or `plugp100` fixture files and contain no real credentials, device identifiers or network secrets.
+
+`Tests/HomeCoreTests/Fixtures/tapo/tapo-positive-klap-v2-transcript-sanitized.json` is owner-supplied real-device evidence reduced to transport metadata only. It retains KLAP v2 paths, HTTP statuses, query-key names, encrypted byte counts and redacted-cookie presence from successful L900-5/P100 LAN sessions. The original capture is not committed; ciphertext, plaintext, credentials, tokens, email addresses, MAC/IP addresses, device IDs and decrypted payload fields are absent. Provenance and limitations are in `Tests/HomeCoreTests/Fixtures/tapo/README.md`.
 
 ### Hive fixtures
 
