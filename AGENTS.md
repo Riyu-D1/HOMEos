@@ -2,18 +2,32 @@
 
 ## Build and test
 
-- Normal build: `swift build`
-- Normal test: `swift test`
+- Normal core build: `swift build`
+- Normal core test: `swift test`
 - `./scripts/test-local.sh` is the compatibility fallback for machines where `xcode-select`/licence state breaks plain SwiftPM testing.
 - Tests use Swift Testing (`import Testing`), not XCTest. Swift Testing is test-only and does not affect the iOS 15 runtime target.
-- Use incremental builds; clean builds are rarely needed.
+- Use incremental builds; clean builds are rarely needed. Keep Xcode DerivedData under `build/`.
+- When the machine's default developer directory is not Xcode, prefix local Xcode commands with `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 - Hive Cognito/SRP tests are slow in unoptimised debug builds because pure-Swift BigInt modular exponentiation is expensive. Several seconds per authentication-path test is expected, not a hang.
+
+## Xcode app project
+
+- `HOMEos.xcodeproj` is generated from `project.yml` with XcodeGen and is committed so CI and ordinary builds do not need XcodeGen.
+- Do not hand-edit `HOMEos.xcodeproj`. After changing `project.yml`, run `xcodegen generate --spec project.yml --project .` and commit both the spec and regenerated project. Its post-generation hook only patches XcodeGen's known omitted local-package backlink and stabilises the local package's display name across checkout directory names.
+- Build the app incrementally, for example:
+  `xcodebuild build -project HOMEos.xcodeproj -scheme HOMEos -destination 'generic/platform=iOS Simulator' -derivedDataPath build/xcode-simulator/DerivedData CODE_SIGNING_ALLOWED=NO`
+- Run the app UI tests on a dynamically selected iPad simulator:
+  `xcodebuild test -project HOMEos.xcodeproj -scheme HOMEos -destination "platform=iOS Simulator,id=$(python3 scripts/select-ipad-simulator.py)" -derivedDataPath build/xcode-ui-test/DerivedData`
+- Run the simulator smoke test with `./scripts/test-ios-simulator.sh`; it must print the exact `HOMEOS_SIMULATOR_TEST: PASS` result.
+- Build the TrollStore package with `./scripts/build-unsigned-ipa.sh`; output belongs at `build/unsigned-ipa/HOMEos-unsigned.ipa`.
+- Regenerate the original app icon with `swift scripts/render-app-icon.swift` when its drawing intentionally changes.
 
 ## Dependency constraints
 
 - iOS/iPadOS deployment target remains 15.0.
 - GRDB and BigInt are pinned exactly in `Package.swift`; do not use floating versions.
 - Do not introduce dependencies that require iOS 16+.
+- Do not use iOS 16+ API unless it is guarded and has a real iOS 15 fallback.
 
 ## Security and data rules
 

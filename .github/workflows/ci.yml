@@ -17,7 +17,7 @@ concurrency:
 jobs:
   macos-build-test-ios:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -33,7 +33,23 @@ jobs:
       - name: Run HomeCore tests
         run: swift test
 
-      - name: Build unsigned TrollStore IPA for iOS 15
+      - name: Select an available iPad simulator
+        id: ipad
+        run: |
+          UDID="$(python3 scripts/select-ipad-simulator.py)"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+
+      - name: Run HOMEos UI tests
+        run: |
+          xcodebuild test \
+            -project HOMEos.xcodeproj \
+            -scheme HOMEos \
+            -destination "platform=iOS Simulator,id=${{ steps.ipad.outputs.udid }}" \
+            -derivedDataPath build/ci-xcode-test/DerivedData \
+            ENABLE_CODE_COVERAGE=NO \
+            SWIFT_ENABLE_COVERAGE=NO
+
+      - name: Build unsigned TrollStore IPA
         run: ./scripts/build-unsigned-ipa.sh
 
       - name: Run iOS simulator Keychain and Security smoke test
