@@ -471,9 +471,12 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         credentialEpoch += 1
         let epoch = credentialEpoch
         let credentials = TapoCredentials(username: username, password: password)
-        let previousCredentials = self.credentials
+        var previousCredentials = self.credentials
         self.credentials = credentials
         publishHealth(AdapterHealth(state: .authenticating, message: "Validating Tapo credentials locally"))
+        if previousCredentials == nil {
+            previousCredentials = try? await loadCredentials()
+        }
         do {
             _ = try await discoverDevices()
             guard credentialEpoch == epoch else {
@@ -489,7 +492,8 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             let message = redactedErrorMessage(error)
             if credentialEpoch == epoch {
                 self.credentials = previousCredentials
-                publishHealth(AdapterHealth(state: .degraded, message: message))
+                let state: AdapterHealthState = previousCredentials == nil ? .needsAuthentication : .degraded
+                publishHealth(AdapterHealth(state: state, message: message))
             }
             return .failed(message: message)
         }
