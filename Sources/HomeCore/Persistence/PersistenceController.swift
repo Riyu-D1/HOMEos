@@ -240,12 +240,6 @@ public actor PersistenceController {
         }
     }
 
-    public func saveDevices(_ devices: [Device]) throws {
-        for device in devices {
-            try saveDevice(device)
-        }
-    }
-
     public func devices() throws -> [Device] {
         try dbQueue.read { db in
             try Row.fetchAll(db, sql: "SELECT * FROM devices ORDER BY name").compactMap { row in

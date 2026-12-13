@@ -44,12 +44,6 @@ public enum HotWaterMode: String, Codable, Sendable, CaseIterable {
     case off
 }
 
-public enum CameraStreamKind: String, Codable, Sendable, CaseIterable {
-    case hls
-    case rtsp
-    case whep
-}
-
 public struct PowerCapability: Hashable, Codable, Sendable {
     public var isWritable: Bool
     public init(isWritable: Bool = true) { self.isWritable = isWritable }
@@ -122,12 +116,10 @@ public struct CameraCapability: Hashable, Codable, Sendable {
     public var supportsSnapshot: Bool
     public var supportsLiveStream: Bool
     public var supportsRecordingHistory: Bool
-    public var streamKinds: [CameraStreamKind]
-    public init(supportsSnapshot: Bool, supportsLiveStream: Bool, supportsRecordingHistory: Bool, streamKinds: [CameraStreamKind]) {
+    public init(supportsSnapshot: Bool, supportsLiveStream: Bool, supportsRecordingHistory: Bool) {
         self.supportsSnapshot = supportsSnapshot
         self.supportsLiveStream = supportsLiveStream
         self.supportsRecordingHistory = supportsRecordingHistory
-        self.streamKinds = streamKinds
     }
 }
 

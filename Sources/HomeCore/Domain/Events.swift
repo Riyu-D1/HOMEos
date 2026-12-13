@@ -1,7 +1,6 @@
 import Foundation
 
 public enum HomeEventKind: String, Codable, Sendable {
-    case deviceAdded
     case deviceUpdated
     case deviceRemoved
     case deviceStateChanged
@@ -18,8 +17,6 @@ public enum HomeEventKind: String, Codable, Sendable {
     case commandFailed
     case ringMotion
     case ringDing
-    case cameraSnapshotAvailable
-    case cameraStreamChanged
     case aiConfirmationRequested
     case aiConfirmationApproved
     case aiConfirmationRejected

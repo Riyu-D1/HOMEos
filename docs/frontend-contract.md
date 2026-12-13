@@ -207,7 +207,7 @@ Important `HomeEventKind` values for the UI:
 
 | Kind | Meaning |
 |---|---|
-| `.deviceUpdated` | Adapter device metadata/capabilities changed, rediscovered, or room assignment changed. |
+| `.deviceUpdated` | Adapter device first appeared or was rediscovered, or its metadata/capabilities/room assignment changed. |
 | `.deviceRemoved` | Device removed because its integration was removed; not emitted for lossy rediscovery. |
 | `.deviceStateChanged` | Device state changed. |
 | `.adapterHealthChanged` | Integration health changed. |
@@ -280,7 +280,7 @@ Always drive available controls from `capabilities`, never from device name/mode
 | `.heatingBoost` | `.startHeatingBoost(minutes:targetCelsius:)`, `.stopHeatingBoost` | `.boostRemainingMinutes` |
 | `.heatOnDemand` | `.setHeatOnDemand(Bool)` | `.heatOnDemandEnabled` |
 | `.hotWater` | `.setHotWaterMode(_:)`, `.startHotWaterBoost(minutes:)`, `.stopHotWaterBoost` | `.hotWaterMode`, `.boostRemainingMinutes` |
-| `.camera` | no generic stream/snapshot command yet | capability metadata only |
+| `.camera` | no generic stream/snapshot command yet | none; snapshot/live-stream/recording capability flags only |
 | `.motionSensor` | read-only | `.motionDetected` |
 | `.temperatureSensor` | read-only | `.temperatureCelsius` |
 | `.humiditySensor` | read-only | `.humidityPercent` |
