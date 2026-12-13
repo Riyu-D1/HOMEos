@@ -3,7 +3,14 @@ import Testing
 @testable import HomeCore
 
 actor TapoKlapSmartFixtureDevice {
+    enum Personality: Sendable {
+        case bulb
+        case hub
+        case powerStrip
+    }
+
     private(set) var credentials: TapoCredentials
+    let personality: Personality
     let remoteSeed = Data(hexString: "202122232425262728292a2b2c2d2e2f")!
     private var encryptionSession: KlapEncryptionSession?
 
@@ -17,11 +24,19 @@ actor TapoKlapSmartFixtureDevice {
     private(set) var effectBrightnesses: [String: Int] = ["L1": 33, "FX2": 66]
     private(set) var lastEditedEffectRule: JSONValue?
     private(set) var plaintextMethods: [String] = []
+    private(set) var controlChildRequests: [JSONValue] = []
+    private(set) var wallSwitchChildOn = true
+    private(set) var stripChildOn: [String: Bool] = ["strip-child-1": true, "strip-child-2": false]
+    private(set) var trvTargetTemperature = 21.0
+    private(set) var trvFrostProtectionOn = false
+    private var childStatuses: [String: String] = [:]
+    private var childComponentListMalformed = false
     private var networkFailureEnabled = false
     private var rejectedHosts: Set<String> = []
 
-    init(credentials: TapoCredentials) {
+    init(credentials: TapoCredentials, personality: Personality = .bulb) {
         self.credentials = credentials
+        self.personality = personality
     }
 
     func setNetworkFailureEnabled(_ enabled: Bool) {
@@ -34,6 +49,18 @@ actor TapoKlapSmartFixtureDevice {
 
     func setRejectedHosts(_ hosts: Set<String>) {
         rejectedHosts = hosts
+    }
+
+    func setChildStatus(_ childID: String, status: String) {
+        childStatuses[childID] = status
+    }
+
+    func setChildComponentListMalformed(_ malformed: Bool) {
+        childComponentListMalformed = malformed
+    }
+
+    private func childStatus(_ childID: String) -> String {
+        childStatuses[childID] ?? "online"
     }
 
     func handle(_ request: HTTPRequest) throws -> HTTPResponse {
@@ -112,13 +139,15 @@ actor TapoKlapSmartFixtureDevice {
     private func perform(_ method: String, params: JSONValue?) -> JSONValue? {
         switch method {
         case "component_nego":
-            return .object([
-                "component_list": .array([
-                    component("device"), component("brightness"), component("color"), component("color_temperature"), component("light_effect")
-                ])
-            ])
+            return componentNegotiation()
         case "get_device_info":
-            return deviceInfo()
+            return parentDeviceInfo()
+        case "get_child_device_list":
+            return childDeviceList()
+        case "get_child_device_component_list":
+            return childComponentListMalformed ? .object([:]) : childComponentList()
+        case "control_child":
+            return performControlChild(params)
         case "get_dynamic_light_effect_rules":
             return effectRulesResponse()
         case "set_device_info":
@@ -141,6 +170,229 @@ actor TapoKlapSmartFixtureDevice {
             return nil
         default:
             return .object([:])
+        }
+    }
+
+    private func componentNegotiation() -> JSONValue {
+        let ids: [String]
+        switch personality {
+        case .bulb:
+            ids = ["device", "brightness", "color", "color_temperature", "light_effect"]
+        case .hub, .powerStrip:
+            ids = ["device", "child_device"]
+        }
+        return .object(["component_list": .array(ids.map(component))])
+    }
+
+    private func parentDeviceInfo() -> JSONValue {
+        switch personality {
+        case .bulb:
+            return bulbDeviceInfo()
+        case .hub:
+            return .object([
+                "device_id": .string("fixture-hub-id"),
+                "type": .string("SMART.TAPOHUB"),
+                "model": .string("H100"),
+                "nickname": .string("Rml4dHVyZSBIdWI="),
+                "fw_ver": .string("fixture-hub-fw"),
+                "hw_ver": .string("fixture-hub-hw"),
+                "rssi": .number(-57)
+            ])
+        case .powerStrip:
+            return .object([
+                "device_id": .string("fixture-strip-id"),
+                "type": .string("SMART.TAPOPLUG"),
+                "model": .string("P300"),
+                "nickname": .string("Rml4dHVyZSBTdHJpcA=="),
+                "fw_ver": .string("fixture-strip-fw"),
+                "hw_ver": .string("fixture-strip-hw"),
+                "rssi": .number(-52)
+            ])
+        }
+    }
+
+    private func childDeviceList() -> JSONValue {
+        let children: [JSONValue]
+        switch personality {
+        case .bulb:
+            children = []
+        case .hub:
+            children = [trvChildInfo(), temperatureChildInfo(), motionChildInfo(), contactChildInfo(), wallSwitchChildInfo()]
+        case .powerStrip:
+            children = [stripChildInfo(id: "strip-child-1", position: 1), stripChildInfo(id: "strip-child-2", position: 2)]
+        }
+        return .object([
+            "child_device_list": .array(children),
+            "start_index": .number(0),
+            "sum": .number(Double(children.count))
+        ])
+    }
+
+    private func childComponentList() -> JSONValue {
+        func entry(_ id: String, _ components: [String]) -> JSONValue {
+            .object([
+                "device_id": .string(id),
+                "component_list": .array(components.map(component))
+            ])
+        }
+        let entries: [JSONValue]
+        switch personality {
+        case .bulb:
+            entries = []
+        case .hub:
+            entries = [
+                entry("trv-child-id", ["device", "temp_control", "temperature", "battery_detect"]),
+                entry("temp-child-id", ["device", "temperature", "humidity", "battery_detect"]),
+                entry("motion-child-id", ["device", "battery_detect"]),
+                entry("contact-child-id", ["device", "battery_detect"]),
+                entry("switch-child-id", ["device", "battery_detect"])
+            ]
+        case .powerStrip:
+            entries = [
+                entry("strip-child-1", ["device"]),
+                entry("strip-child-2", ["device"])
+            ]
+        }
+        return .object(["child_component_list": .array(entries)])
+    }
+
+    private func trvChildInfo() -> JSONValue {
+        .object([
+            "device_id": .string("trv-child-id"),
+            "type": .string("SMART.KASAENERGY"),
+            "model": .string("KE100"),
+            "category": .string("subg.trv"),
+            "status": .string(childStatus("trv-child-id")),
+            "nickname": .string("QmVkcm9vbSBUUlY="),
+            "current_temp": .number(20),
+            "target_temp": .number(trvTargetTemperature),
+            "min_control_temp": .number(5),
+            "max_control_temp": .number(30),
+            "temp_unit": .string("celsius"),
+            "frost_protection_on": .bool(trvFrostProtectionOn),
+            "trv_states": .array(trvFrostProtectionOn ? [] : [.string("heating")]),
+            "battery_percentage": .number(87),
+            "at_low_battery": .bool(false),
+            "rssi": .number(-43)
+        ])
+    }
+
+    private func temperatureChildInfo() -> JSONValue {
+        .object([
+            "device_id": .string("temp-child-id"),
+            "type": .string("SMART.TAPOSENSOR"),
+            "model": .string("T315"),
+            "category": .string("subg.trigger.temp-hmdt-sensor"),
+            "status": .string(childStatus("temp-child-id")),
+            "nickname": .string("Um9vbSBTZW5zb3I="),
+            "current_temp": .number(22.5),
+            "current_humidity": .number(45),
+            "temp_unit": .string("celsius"),
+            "battery_percentage": .number(76),
+            "at_low_battery": .bool(false)
+        ])
+    }
+
+    private func motionChildInfo() -> JSONValue {
+        .object([
+            "device_id": .string("motion-child-id"),
+            "type": .string("SMART.TAPOSENSOR"),
+            "model": .string("T100"),
+            "category": .string("subg.trigger.motion-sensor"),
+            "status": .string(childStatus("motion-child-id")),
+            "nickname": .string("TW90aW9uIFNlbnNvcg=="),
+            "detected": .bool(true),
+            "at_low_battery": .bool(false)
+        ])
+    }
+
+    private func contactChildInfo() -> JSONValue {
+        .object([
+            "device_id": .string("contact-child-id"),
+            "type": .string("SMART.TAPOSENSOR"),
+            "model": .string("T110"),
+            "category": .string("subg.trigger.contact-sensor"),
+            "status": .string(childStatus("contact-child-id")),
+            "nickname": .string("RG9vciBTZW5zb3I="),
+            "open": .bool(false),
+            "at_low_battery": .bool(true)
+        ])
+    }
+
+    private func wallSwitchChildInfo() -> JSONValue {
+        .object([
+            "device_id": .string("switch-child-id"),
+            "type": .string("SMART.TAPOSWITCH"),
+            "model": .string("S210"),
+            "category": .string("subg.plugswitch.switch"),
+            "status": .string(childStatus("switch-child-id")),
+            "nickname": .string("V2FsbCBTd2l0Y2g="),
+            "device_on": .bool(wallSwitchChildOn),
+            "battery_percentage": .number(91),
+            "is_low": .bool(false)
+        ])
+    }
+
+    private func stripChildInfo(id: String, position: Int) -> JSONValue {
+        .object([
+            "device_id": .string(id),
+            "type": .string("SMART.TAPOPLUG"),
+            "model": .string("P300"),
+            "category": .string("plug.powerstrip.sub-plug"),
+            "nickname": .string(position == 1 ? "T3V0bGV0IE9uZQ==" : "T3V0bGV0IFR3bw=="),
+            "device_on": .bool(stripChildOn[id] ?? false),
+            "position": .number(Double(position)),
+            "slot_number": .number(3)
+        ])
+    }
+
+    private func performControlChild(_ params: JSONValue?) -> JSONValue? {
+        guard let params,
+              let childID = params["device_id"]?.stringValue,
+              let requestData = params["requestData"],
+              let method = requestData["method"]?.stringValue else {
+            return .object(["responseData": .object(["error_code": .number(-1003)])])
+        }
+        controlChildRequests.append(params)
+        var responseData: [String: JSONValue] = ["error_code": .number(0)]
+        switch method {
+        case "set_device_info":
+            applyChildDeviceInfo(childID: childID, params: requestData["params"])
+        case "get_device_info":
+            responseData["result"] = childInfo(id: childID)
+        default:
+            responseData["error_code"] = .number(-1003)
+        }
+        return .object(["responseData": .object(responseData)])
+    }
+
+    private func childInfo(id: String) -> JSONValue? {
+        switch id {
+        case "trv-child-id": return trvChildInfo()
+        case "temp-child-id": return temperatureChildInfo()
+        case "motion-child-id": return motionChildInfo()
+        case "contact-child-id": return contactChildInfo()
+        case "switch-child-id": return wallSwitchChildInfo()
+        case "strip-child-1": return stripChildInfo(id: id, position: 1)
+        case "strip-child-2": return stripChildInfo(id: id, position: 2)
+        default: return nil
+        }
+    }
+
+    private func applyChildDeviceInfo(childID: String, params: JSONValue?) {
+        if childID == "switch-child-id", let on = params?["device_on"]?.boolValue {
+            wallSwitchChildOn = on
+        }
+        if childID.hasPrefix("strip-child-"), let on = params?["device_on"]?.boolValue {
+            stripChildOn[childID] = on
+        }
+        if childID == "trv-child-id" {
+            if let target = params?["target_temp"]?.doubleValue {
+                trvTargetTemperature = target
+            }
+            if let frostProtection = params?["frost_protection_on"]?.boolValue {
+                trvFrostProtectionOn = frostProtection
+            }
         }
     }
 
@@ -170,7 +422,7 @@ actor TapoKlapSmartFixtureDevice {
         .object(["id": .string(id), "ver_code": .number(1)])
     }
 
-    private func deviceInfo() -> JSONValue {
+    private func bulbDeviceInfo() -> JSONValue {
         .object([
             "device_id": .string("fixture-device-id"),
             "type": .string("SMART.TAPOBULB"),
@@ -269,7 +521,7 @@ private actor TapoRecoveryGate {
 }
 
 struct TapoAdapterTests {
-    private func makeAdapter(server: TapoKlapSmartFixtureDevice, storedCredentials: TapoCredentials? = nil, deviceType: String = "SMART.TAPOBULB") async throws -> (TapoAdapter, ScriptedHTTPClient) {
+    private func makeAdapter(server: TapoKlapSmartFixtureDevice, storedCredentials: TapoCredentials? = nil, deviceType: String = "SMART.TAPOBULB", deviceModel: String = "L530", deviceID: String = "fixture-device-id") async throws -> (TapoAdapter, ScriptedHTTPClient) {
         let client = ScriptedHTTPClient { request in
             try await server.handle(request)
         }
@@ -281,8 +533,8 @@ struct TapoAdapterTests {
             host: "192.0.2.30",
             discoveryPort: 20002,
             deviceType: deviceType,
-            deviceModel: "L530",
-            deviceID: "fixture-device-id",
+            deviceModel: deviceModel,
+            deviceID: deviceID,
             encryptionType: .klap,
             loginVersion: 2,
             supportsHTTPS: false,
@@ -310,6 +562,149 @@ struct TapoAdapterTests {
         #expect(device.supports(.colorTemperature))
         #expect(device.supports(.lightEffect))
         #expect(device.state[.brightnessPercent]?.intValue == 73)
+        await adapter.stop()
+    }
+
+    @Test func adapterDiscoversHubChildrenAndControlsThemThroughControlChild() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials, personality: .hub)
+        let (adapter, _) = try await makeAdapter(server: server, deviceType: "SMART.TAPOHUB", deviceModel: "H100", deviceID: "fixture-hub-id")
+
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        #expect(devices.count == 6)
+        let parent = try #require(devices.first { $0.nativeID == "fixture-hub-id" })
+        #expect(parent.supports(.connectivity))
+        #expect(!parent.supports(.power))
+
+        let trv = try #require(devices.first { $0.nativeID == "trv-child-id" })
+        #expect(trv.supports(.thermostat))
+        #expect(trv.state[.targetTemperatureCelsius]?.doubleValue == 21)
+        #expect(trv.metadata["tapo.parentDeviceID"] == "fixture-hub-id")
+        let temperatureSensor = try #require(devices.first { $0.nativeID == "temp-child-id" })
+        #expect(temperatureSensor.supports(.temperatureSensor))
+        #expect(temperatureSensor.supports(.humiditySensor))
+        #expect(temperatureSensor.state[.temperatureCelsius]?.doubleValue == 22.5)
+        #expect(temperatureSensor.state[.humidityPercent]?.doubleValue == 45)
+        let motionSensor = try #require(devices.first { $0.nativeID == "motion-child-id" })
+        #expect(motionSensor.supports(.motionSensor))
+        #expect(motionSensor.state[.motionDetected]?.boolValue == true)
+        let contactSensor = try #require(devices.first { $0.nativeID == "contact-child-id" })
+        #expect(contactSensor.supports(.contactSensor))
+        #expect(contactSensor.state[.contactOpen]?.boolValue == false)
+        let wallSwitch = try #require(devices.first { $0.nativeID == "switch-child-id" })
+        #expect(wallSwitch.supports(.power))
+        #expect(wallSwitch.state[.power]?.boolValue == true)
+
+        let powerResult = try await adapter.execute(.setPower(false), on: wallSwitch.id)
+        #expect(powerResult.status == .completed)
+        #expect(powerResult.refreshPerformed)
+        #expect(await server.wallSwitchChildOn == false)
+        var controlRequests = await server.controlChildRequests
+        var lastRequest = try #require(controlRequests.last)
+        #expect(lastRequest["device_id"]?.stringValue == "switch-child-id")
+        #expect(lastRequest["requestData"]?["method"]?.stringValue == "set_device_info")
+        #expect(lastRequest["requestData"]?["params"]?["device_on"]?.boolValue == false)
+
+        _ = try await adapter.execute(.setThermostatSetpoint(celsius: 22.5), on: trv.id)
+        #expect(await server.trvTargetTemperature == 22.5)
+        #expect(await server.trvFrostProtectionOn == false)
+        controlRequests = await server.controlChildRequests
+        lastRequest = try #require(controlRequests.last)
+        #expect(lastRequest["device_id"]?.stringValue == "trv-child-id")
+        #expect(lastRequest["requestData"]?["params"]?["target_temp"]?.doubleValue == 22.5)
+        #expect(lastRequest["requestData"]?["params"]?["frost_protection_on"]?.boolValue == false)
+
+        _ = try await adapter.execute(.setThermostatMode(.heat), on: trv.id)
+        #expect(await server.trvFrostProtectionOn == false)
+        controlRequests = await server.controlChildRequests
+        lastRequest = try #require(controlRequests.last)
+        #expect(lastRequest["device_id"]?.stringValue == "trv-child-id")
+        #expect(lastRequest["requestData"]?["params"]?["frost_protection_on"]?.boolValue == false)
+
+        _ = try await adapter.execute(.setThermostatMode(.off), on: trv.id)
+        #expect(await server.trvFrostProtectionOn == true)
+        controlRequests = await server.controlChildRequests
+        lastRequest = try #require(controlRequests.last)
+        #expect(lastRequest["device_id"]?.stringValue == "trv-child-id")
+        #expect(lastRequest["requestData"]?["params"]?["frost_protection_on"]?.boolValue == true)
+
+        let refreshedDevices = try await adapter.discoverDevices()
+        let refreshedTRV = try #require(refreshedDevices.first { $0.nativeID == "trv-child-id" })
+        #expect(refreshedTRV.state[.targetTemperatureCelsius]?.doubleValue == 22.5)
+        #expect(refreshedTRV.state[.thermostatMode]?.stringValue == "off")
+        #expect(refreshedTRV.state[.heatingAction]?.stringValue == "off")
+        await adapter.stop()
+    }
+
+    @Test func offlineHubChildRejectsWritesBeforeControlChildRequest() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials, personality: .hub)
+        let (adapter, _) = try await makeAdapter(server: server, deviceType: "SMART.TAPOHUB", deviceModel: "H100", deviceID: "fixture-hub-id")
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let wallSwitch = try #require(devices.first { $0.nativeID == "switch-child-id" })
+
+        await server.setChildStatus("switch-child-id", status: "offline")
+        try await adapter.refreshAll()
+        let writeCount = await server.controlChildRequests.count
+        do {
+            _ = try await adapter.execute(.setPower(false), on: wallSwitch.id)
+            Issue.record("offline Tapo child unexpectedly accepted a write")
+        } catch HomeCoreError.deviceUnavailable {
+        } catch {
+            Issue.record("offline Tapo child write failed with an unexpected error: \(error)")
+        }
+        #expect(await server.controlChildRequests.count == writeCount)
+        await adapter.stop()
+    }
+
+    @Test func powerStripChildrenAreIndividuallyControllableThroughControlChild() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials, personality: .powerStrip)
+        let (adapter, _) = try await makeAdapter(server: server, deviceType: "SMART.TAPOPLUG", deviceModel: "P300", deviceID: "fixture-strip-id")
+
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        #expect(devices.count == 3)
+        let parent = try #require(devices.first { $0.nativeID == "fixture-strip-id" })
+        #expect(!parent.supports(.power))
+        let outletOne = try #require(devices.first { $0.nativeID == "strip-child-1" })
+        let outletTwo = try #require(devices.first { $0.nativeID == "strip-child-2" })
+        #expect(outletOne.name == "Outlet One")
+        #expect(outletOne.state[.power]?.boolValue == true)
+        #expect(outletTwo.name == "Outlet Two")
+        #expect(outletTwo.state[.power]?.boolValue == false)
+        #expect(outletTwo.metadata["tapo.parentDeviceID"] == "fixture-strip-id")
+
+        let result = try await adapter.execute(.setPower(true), on: outletTwo.id)
+        #expect(result.status == .completed)
+        #expect(result.refreshPerformed)
+        #expect(await server.stripChildOn["strip-child-2"] == true)
+        let lastRequest = try #require(await server.controlChildRequests.last)
+        #expect(lastRequest["device_id"]?.stringValue == "strip-child-2")
+        #expect(lastRequest["requestData"]?["method"]?.stringValue == "set_device_info")
+        #expect(lastRequest["requestData"]?["params"]?["device_on"]?.boolValue == true)
+        await adapter.stop()
+    }
+
+
+    @Test func malformedPowerStripComponentListRecoversChildrenOnRefresh() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials, personality: .powerStrip)
+        let (adapter, _) = try await makeAdapter(server: server, deviceType: "SMART.TAPOPLUG", deviceModel: "P300", deviceID: "fixture-strip-id")
+        await server.setChildComponentListMalformed(true)
+
+        try await adapter.start()
+        let initialDevices = try await adapter.discoverDevices()
+        #expect(initialDevices.count == 1)
+        #expect(initialDevices.first?.nativeID == "fixture-strip-id")
+
+        await server.setChildComponentListMalformed(false)
+        try await adapter.refreshAll()
+        let outletID = DeviceID(integrationID: "tapo-test", nativeID: "strip-child-2")
+        _ = try await adapter.execute(.setPower(true), on: outletID)
+        #expect(await server.stripChildOn["strip-child-2"] == true)
         await adapter.stop()
     }
 

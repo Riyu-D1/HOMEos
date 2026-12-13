@@ -10,6 +10,8 @@ struct TapoDeviceContext: Sendable {
     var currentPower: JSONValue?
     var emeterData: JSONValue?
     var identityMismatch: Bool = false
+    var parentDeviceID: DeviceID? = nil
+    var childComponentList: JSONValue? = nil
 }
 
 public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, SigningOutAdapter {
@@ -123,16 +125,28 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
 
         for endpoint in endpoints {
             do {
-                var context = try await initializeContext(endpoint: endpoint, credentials: credentials)
+                let endpointContexts = try await initializeContexts(endpoint: endpoint, credentials: credentials)
                 guard credentialEpoch == discoveryEpoch else {
-                    await context.smartProtocol.reset()
+                    if let first = endpointContexts.first {
+                        await first.smartProtocol.reset()
+                    }
                     throw CancellationError()
                 }
-                if let existingRoomID = contexts[context.device.id]?.device.roomID {
-                    context.device.roomID = existingRoomID
+                var discoveredIDs: Set<DeviceID> = []
+                for var context in endpointContexts {
+                    if let existingRoomID = contexts[context.device.id]?.device.roomID {
+                        context.device.roomID = existingRoomID
+                    }
+                    discoveredIDs.insert(context.device.id)
+                    contexts[context.device.id] = context
+                    devices.append(context.device)
                 }
-                contexts[context.device.id] = context
-                devices.append(context.device)
+                if let parent = endpointContexts.first(where: { $0.parentDeviceID == nil }) {
+                    let staleChildIDs = contexts.keys.filter { contexts[$0]?.parentDeviceID == parent.device.id && !discoveredIDs.contains($0) }
+                    for childID in staleChildIDs {
+                        contexts.removeValue(forKey: childID)
+                    }
+                }
             } catch let error as CancellationError {
                 throw error
             } catch let error as TapoTransportError {
@@ -171,19 +185,31 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             var recoveredDevices: [Device] = []
             var recoveryFailures: [String] = []
             var firstRecoveryError: Error?
-            for existing in contexts.values.sorted(by: { $0.endpoint.host < $1.endpoint.host }) {
+            for existing in contexts.values.filter({ $0.parentDeviceID == nil }).sorted(by: { $0.endpoint.host < $1.endpoint.host }) {
                 guard credentialEpoch == discoveryEpoch else {
                     throw CancellationError()
                 }
                 do {
-                    var recovered = try await initializeContext(endpoint: existing.endpoint, credentials: credentials)
+                    let recoveredContexts = try await initializeContexts(endpoint: existing.endpoint, credentials: credentials)
                     guard credentialEpoch == discoveryEpoch else {
-                        await recovered.smartProtocol.reset()
+                        if let first = recoveredContexts.first {
+                            await first.smartProtocol.reset()
+                        }
                         throw CancellationError()
                     }
-                    recovered.device.roomID = existing.device.roomID
-                    contexts[recovered.device.id] = recovered
-                    recoveredDevices.append(recovered.device)
+                    var recoveredIDs: Set<DeviceID> = []
+                    for var recovered in recoveredContexts {
+                        recovered.device.roomID = contexts[recovered.device.id]?.device.roomID
+                        recoveredIDs.insert(recovered.device.id)
+                        contexts[recovered.device.id] = recovered
+                        recoveredDevices.append(recovered.device)
+                    }
+                    if let parent = recoveredContexts.first(where: { $0.parentDeviceID == nil }) {
+                        let staleChildIDs = contexts.keys.filter { contexts[$0]?.parentDeviceID == parent.device.id && !recoveredIDs.contains($0) }
+                        for childID in staleChildIDs {
+                            contexts.removeValue(forKey: childID)
+                        }
+                    }
                 } catch let error as CancellationError {
                     throw error
                 } catch {
@@ -226,7 +252,8 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
 
         var errors: [Error] = []
         var refreshed = 0
-        for id in contexts.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
+        let parentIDs = contexts.compactMap { $0.value.parentDeviceID == nil ? $0.key : nil }.sorted(by: { $0.rawValue < $1.rawValue })
+        for id in parentIDs {
             do {
                 try await refresh(deviceID: id)
                 refreshed += 1
@@ -236,7 +263,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             }
         }
 
-        if refreshed == contexts.count {
+        if refreshed == parentIDs.count {
             publishHealth(AdapterHealth(state: .ready))
         } else if refreshed > 0 {
             publishHealth(AdapterHealth(state: .degraded, message: errors.first.map(redactedErrorMessage)))
@@ -254,6 +281,10 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         guard var context = contexts[deviceID] else {
             throw HomeCoreError.deviceUnavailable("Unknown Tapo device \(deviceID.rawValue)")
         }
+        if let parentDeviceID = context.parentDeviceID {
+            try await refresh(deviceID: parentDeviceID)
+            return
+        }
         guard !context.identityMismatch else {
             throw HomeCoreError.deviceUnavailable("Tapo device identity mismatch at \(context.endpoint.host); waiting for rediscovery")
         }
@@ -264,6 +295,12 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             if (context.components["energy_monitoring"] ?? 1) > 1 {
                 requests["get_current_power"] = .null
                 requests["get_emeter_data"] = .null
+            }
+        }
+        if context.components["child_device"] != nil {
+            requests["get_child_device_list"] = .null
+            if context.endpoint.deviceType == "SMART.TAPOHUB" || context.childComponentList == nil {
+                requests["get_child_device_component_list"] = .null
             }
         }
         let responses = try await context.smartProtocol.query(requests)
@@ -295,8 +332,90 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         context.energyUsage = energyUsage
         context.currentPower = currentPower
         context.emeterData = emeterData
-        contexts[deviceID] = context
+        if context.components["child_device"] != nil {
+            guard let childDeviceList = optionalValue(responses["get_child_device_list"]) else {
+                throw TapoTransportError.invalidResponse("Refresh did not return the Tapo child device list")
+            }
+            if let childComponentList = validChildComponentList(optionalValue(responses["get_child_device_component_list"])) ?? context.childComponentList {
+                context.childComponentList = childComponentList
+                contexts[deviceID] = context
+                try updateChildContexts(parentContext: context, childDeviceList: childDeviceList, childComponentList: childComponentList)
+            } else {
+                contexts[deviceID] = context
+            }
+        } else {
+            contexts[deviceID] = context
+        }
         eventBroadcaster.publish(.deviceStateChanged(device))
+    }
+
+    private func updateChildContexts(parentContext: TapoDeviceContext, childDeviceList: JSONValue, childComponentList: JSONValue) throws {
+        let childContexts = try makeChildContexts(parentContext: parentContext, childDeviceList: childDeviceList, childComponentList: childComponentList)
+        var seen: Set<DeviceID> = []
+        var topologyChanged = false
+        for var childContext in childContexts {
+            if let existing = contexts[childContext.device.id] {
+                childContext.device.roomID = existing.device.roomID
+                contexts[childContext.device.id] = childContext
+                eventBroadcaster.publish(.deviceStateChanged(childContext.device))
+            } else {
+                contexts[childContext.device.id] = childContext
+                topologyChanged = true
+            }
+            seen.insert(childContext.device.id)
+        }
+        let staleChildIDs = contexts.keys.filter { contexts[$0]?.parentDeviceID == parentContext.device.id && !seen.contains($0) }
+        for childID in staleChildIDs {
+            contexts.removeValue(forKey: childID)
+            topologyChanged = true
+        }
+        if topologyChanged {
+            let devices = contexts.values.map(\.device).sorted { $0.id.rawValue < $1.id.rawValue }
+            eventBroadcaster.publish(.devicesChanged(devices))
+        }
+    }
+
+    private func makeChildContexts(parentContext: TapoDeviceContext, childDeviceList: JSONValue, childComponentList: JSONValue) throws -> [TapoDeviceContext] {
+        guard let childInfos = childDeviceList["child_device_list"]?.arrayValue else {
+            throw TapoTransportError.invalidResponse("Tapo child device response did not contain child_device_list")
+        }
+        let componentsByID = childComponentsByID(from: childComponentList)
+        var result: [TapoDeviceContext] = []
+        for childInfo in childInfos {
+            guard let childNativeID = childInfo["device_id"]?.stringValue,
+                  let childComponents = componentsByID[childNativeID] else { continue }
+            let snapshot = TapoDeviceSnapshot(
+                integrationID: integrationID,
+                endpoint: parentContext.endpoint,
+                info: childInfo,
+                components: childComponents,
+                parentNativeID: parentContext.device.nativeID
+            )
+            let device = try TapoDeviceMapper.device(from: snapshot)
+            var context = TapoDeviceContext(
+                endpoint: parentContext.endpoint,
+                smartProtocol: parentContext.smartProtocol,
+                device: device,
+                components: childComponents,
+                lightEffectRules: nil,
+                energyUsage: nil,
+                currentPower: nil,
+                emeterData: nil
+            )
+            context.parentDeviceID = parentContext.device.id
+            result.append(context)
+        }
+        return result
+    }
+
+    private func childComponentsByID(from response: JSONValue) -> [String: [String: Int]] {
+        guard let entries = response["child_component_list"]?.arrayValue else { return [:] }
+        var result: [String: [String: Int]] = [:]
+        for entry in entries {
+            guard let deviceID = entry["device_id"]?.stringValue else { continue }
+            result[deviceID] = TapoDeviceMapper.components(from: entry)
+        }
+        return result
     }
 
     public func execute(_ command: DeviceCommand, on deviceID: DeviceID) async throws -> CommandResult {
@@ -307,10 +426,22 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             throw HomeCoreError.deviceUnavailable("Tapo device identity mismatch at \(context.endpoint.host); waiting for rediscovery")
         }
         try context.device.validate(command)
+        if let parentDeviceID = context.parentDeviceID {
+            guard let parentContext = contexts[parentDeviceID], !parentContext.identityMismatch else {
+                throw HomeCoreError.deviceUnavailable("Tapo child device \(context.device.name) is waiting for parent rediscovery")
+            }
+            if context.device.connectivity != .online {
+                throw HomeCoreError.deviceUnavailable("Tapo child device \(context.device.name) is offline")
+            }
+        }
 
         let requests = try commandRequests(command, context: context)
         for request in requests {
-            _ = try await context.smartProtocol.query(method: request.method, params: request.params)
+            if context.parentDeviceID != nil {
+                _ = try await context.smartProtocol.queryChild(deviceID: context.device.nativeID, method: request.method, params: request.params)
+            } else {
+                _ = try await context.smartProtocol.query(method: request.method, params: request.params)
+            }
         }
         if let editedRule = requests.last(where: { $0.method == "edit_dynamic_light_effect_rule" })?.params {
             let latestContext = contexts[deviceID] ?? context
@@ -388,9 +519,9 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         publishHealth(.notConfigured)
     }
 
-    private func initializeContext(endpoint: TapoDiscoveredDevice, credentials: TapoCredentials) async throws -> TapoDeviceContext {
-        guard TapoDeviceMapper.isSupportedControllableDevice(endpoint.deviceType) else {
-            throw TapoTransportError.unsupported("Tapo device type \(endpoint.deviceType) at \(endpoint.host) is not in the initial plug/bulb/switch adapter scope")
+    private func initializeContexts(endpoint: TapoDiscoveredDevice, credentials: TapoCredentials) async throws -> [TapoDeviceContext] {
+        guard TapoDeviceMapper.isSupportedParentDevice(endpoint.deviceType) else {
+            throw TapoTransportError.unsupported("Tapo device type \(endpoint.deviceType) at \(endpoint.host) is not in the initial plug/bulb/switch/hub adapter scope")
         }
         let transport = try makeTransport(endpoint: endpoint, credentials: credentials)
         let smartProtocol = TapoSmartProtocol(transport: transport)
@@ -405,6 +536,17 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             throw TapoTransportError.invalidResponse("Initial Tapo update did not return get_device_info")
         }
         let components = TapoDeviceMapper.components(from: componentResponse)
+
+        var childDeviceList: JSONValue?
+        var childComponentList: JSONValue?
+        if components["child_device"] != nil {
+            let childResponses = try await smartProtocol.query([
+                "get_child_device_list": .null,
+                "get_child_device_component_list": .null
+            ])
+            childDeviceList = optionalValue(childResponses["get_child_device_list"])
+            childComponentList = validChildComponentList(optionalValue(childResponses["get_child_device_component_list"]))
+        }
 
         var effectRules: JSONValue?
         if components["light_effect"] != nil {
@@ -453,7 +595,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             emeterData: emeterData
         )
         let device = try TapoDeviceMapper.device(from: snapshot)
-        return TapoDeviceContext(
+        var parentContext = TapoDeviceContext(
             endpoint: resolvedEndpoint,
             smartProtocol: smartProtocol,
             device: device,
@@ -463,6 +605,12 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             currentPower: currentPower,
             emeterData: emeterData
         )
+        parentContext.childComponentList = childComponentList
+        var contexts = [parentContext]
+        if let childDeviceList, let childComponentList {
+            contexts.append(contentsOf: try makeChildContexts(parentContext: parentContext, childDeviceList: childDeviceList, childComponentList: childComponentList))
+        }
+        return contexts
     }
 
     private func shouldRefreshExistingContexts(after error: Error) -> Bool {
@@ -598,9 +746,34 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             return requests
         case .clearLightEffect:
             return [("set_dynamic_light_effect_rule_enable", .object(["enable": .bool(false)]))]
+        case .setThermostatSetpoint(let celsius):
+            guard isThermostatContext(context) else {
+                throw CommandValidationError.unsupportedCapability(.thermostat)
+            }
+            let unit = context.device.metadata["tapo.temperatureUnit"]
+            return [("set_device_info", .object([
+                "target_temp": .number(TapoDeviceMapper.celsiusToTapoTemperature(celsius, unit: unit)),
+                "frost_protection_on": .bool(false)
+            ]))]
+        case .setThermostatMode(let mode):
+            guard isThermostatContext(context) else {
+                throw CommandValidationError.unsupportedCapability(.thermostat)
+            }
+            switch mode {
+            case .heat:
+                return [("set_device_info", .object(["frost_protection_on": .bool(false)]))]
+            case .off:
+                return [("set_device_info", .object(["frost_protection_on": .bool(true)]))]
+            case .manual, .schedule:
+                throw CommandValidationError.invalidValue("Tapo TRVs expose only heat/off modes through this adapter")
+            }
         default:
             throw CommandValidationError.unsupportedCapability(command.capabilityKind)
         }
+    }
+
+    private func isThermostatContext(_ context: TapoDeviceContext) -> Bool {
+        context.device.metadata["tapo.category"] == "subg.trv" || context.components["temp_control"] != nil
     }
 
     private func editEffectBrightnessRequest(context: TapoDeviceContext, effectID: String, brightness: Int) throws -> (method: String, params: JSONValue) {
@@ -675,6 +848,15 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         context.device.state.isStale = true
         contexts[deviceID] = context
         eventBroadcaster.publish(.deviceStateChanged(context.device))
+        guard context.parentDeviceID == nil else { return }
+        for childID in contexts.keys.filter({ contexts[$0]?.parentDeviceID == deviceID }) {
+            guard var childContext = contexts[childID] else { continue }
+            childContext.device.connectivity = .offline
+            childContext.device.state.isReachable = false
+            childContext.device.state.isStale = true
+            contexts[childID] = childContext
+            eventBroadcaster.publish(.deviceStateChanged(childContext.device))
+        }
     }
 
     private func manualHosts() -> [String] {
@@ -708,6 +890,11 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
 
     private func optionalValue(_ value: JSONValue??) -> JSONValue? {
         value ?? nil
+    }
+
+    private func validChildComponentList(_ value: JSONValue?) -> JSONValue? {
+        guard let value, value["child_component_list"]?.arrayValue != nil else { return nil }
+        return value
     }
 
 

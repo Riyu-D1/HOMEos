@@ -657,7 +657,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     private func hiveThermostatMode(_ mode: ThermostatMode) -> String {
         switch mode {
         case .schedule: return "SCHEDULE"
-        case .manual: return "MANUAL"
+        case .manual, .heat: return "MANUAL"
         case .off: return "OFF"
         }
     }

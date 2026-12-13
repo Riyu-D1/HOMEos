@@ -223,4 +223,141 @@ struct TapoDeviceMapperTests {
         #expect(capability.minimumKelvin == 2500)
         #expect(capability.maximumKelvin == 6500)
     }
+
+    @Test func hubParentWithoutDeviceOnDoesNotMisrepresentPowerControl() throws {
+        let info = try json(#"""
+        {"device_id":"hub-id","type":"SMART.TAPOHUB","model":"H100","nickname":"SHVi","rssi":-60}
+        """#)
+        let device = try TapoDeviceMapper.device(from: TapoDeviceSnapshot(
+            integrationID: "tapo-test",
+            endpoint: endpoint(),
+            info: info,
+            components: ["device": 1, "child_device": 1]
+        ))
+        #expect(device.supports(.connectivity))
+        #expect(!device.supports(.power))
+        #expect(device.state[.power] == nil)
+    }
+
+    @Test func trvChildMapsThermostatBatteryAndParentMetadata() throws {
+        let info = try json(#"""
+        {
+          "device_id":"trv-child-id",
+          "type":"SMART.KASAENERGY",
+          "model":"KE100",
+          "category":"subg.trv",
+          "status":"online",
+          "nickname":"VFJW",
+          "current_temp":20.5,
+          "target_temp":21.5,
+          "min_control_temp":5,
+          "max_control_temp":30,
+          "temp_unit":"celsius",
+          "frost_protection_on":false,
+          "trv_states":["heating"],
+          "battery_percentage":87,
+          "at_low_battery":false,
+          "rssi":-48
+        }
+        """#)
+        let device = try TapoDeviceMapper.device(from: TapoDeviceSnapshot(
+            integrationID: "tapo-test",
+            endpoint: endpoint(),
+            info: info,
+            components: ["device": 1, "temp_control": 1, "temperature": 1, "battery_detect": 1],
+            parentNativeID: "hub-id"
+        ))
+
+        #expect(device.supports(.thermostat))
+        #expect(device.supports(.battery))
+        #expect(!device.supports(.temperatureSensor))
+        guard case .thermostat(let thermostat)? = device.capability(.thermostat) else {
+            Issue.record("Expected thermostat capability")
+            return
+        }
+        #expect(thermostat.modes == [.heat, .off])
+        #expect(device.state[.temperatureCelsius]?.doubleValue == 20.5)
+        #expect(device.state[.targetTemperatureCelsius]?.doubleValue == 21.5)
+        #expect(device.state[.thermostatMode]?.stringValue == "heat")
+        #expect(device.state[.heatingAction]?.stringValue == "heating")
+        #expect(device.state[.batteryPercent]?.intValue == 87)
+        #expect(device.state[.batteryLow]?.boolValue == false)
+        #expect(device.metadata["tapo.parentDeviceID"] == "hub-id")
+        #expect(device.metadata["tapo.category"] == "subg.trv")
+    }
+
+    @Test func triggerChildrenMapSensorStatesAndOfflineAvailability() throws {
+        let temperatureInfo = try json(#"""
+        {
+          "device_id":"temp-child-id","type":"SMART.TAPOSENSOR","model":"T315",
+          "category":"subg.trigger.temp-hmdt-sensor","status":"offline","nickname":"VGVtcA==",
+          "current_temp":71.6,"current_humidity":44,"temp_unit":"fahrenheit",
+          "battery_percentage":76,"at_low_battery":false
+        }
+        """#)
+        let temperatureSensor = try TapoDeviceMapper.device(from: TapoDeviceSnapshot(
+            integrationID: "tapo-test",
+            endpoint: endpoint(),
+            info: temperatureInfo,
+            components: ["device": 1, "temperature": 1, "humidity": 1, "battery_detect": 1],
+            parentNativeID: "hub-id"
+        ))
+        #expect(temperatureSensor.supports(.temperatureSensor))
+        #expect(temperatureSensor.supports(.humiditySensor))
+        #expect(abs((temperatureSensor.state[.temperatureCelsius]?.doubleValue ?? 0) - 22) < 0.0001)
+        #expect(temperatureSensor.state[.humidityPercent]?.doubleValue == 44)
+        #expect(temperatureSensor.connectivity == .offline)
+        #expect(temperatureSensor.state.isReachable == false)
+        #expect(temperatureSensor.state[.online]?.boolValue == false)
+
+        let motionInfo = try json(#"""
+        {"device_id":"motion-child-id","type":"SMART.TAPOSENSOR","category":"subg.trigger.motion-sensor","status":"online","detected":true,"at_low_battery":true}
+        """#)
+        let motionSensor = try TapoDeviceMapper.device(from: TapoDeviceSnapshot(
+            integrationID: "tapo-test",
+            endpoint: endpoint(),
+            info: motionInfo,
+            components: ["device": 1, "battery_detect": 1],
+            parentNativeID: "hub-id"
+        ))
+        #expect(motionSensor.supports(.motionSensor))
+        #expect(motionSensor.state[.motionDetected]?.boolValue == true)
+        #expect(motionSensor.state[.batteryLow]?.boolValue == true)
+
+        let contactInfo = try json(#"""
+        {"device_id":"contact-child-id","type":"SMART.TAPOSENSOR","category":"subg.trigger.contact-sensor","status":"online","open":true}
+        """#)
+        let contactSensor = try TapoDeviceMapper.device(from: TapoDeviceSnapshot(
+            integrationID: "tapo-test",
+            endpoint: endpoint(),
+            info: contactInfo,
+            components: ["device": 1],
+            parentNativeID: "hub-id"
+        ))
+        #expect(contactSensor.supports(.contactSensor))
+        #expect(contactSensor.state[.contactOpen]?.boolValue == true)
+    }
+
+    @Test func powerStripChildMapsIndividualPowerControl() throws {
+        let info = try json(#"""
+        {
+          "device_id":"strip-child-1","type":"SMART.TAPOPLUG","model":"P300",
+          "category":"plug.powerstrip.sub-plug","device_on":true,"nickname":"T3V0bGV0IDE=",
+          "position":1,"slot_number":3
+        }
+        """#)
+        let device = try TapoDeviceMapper.device(from: TapoDeviceSnapshot(
+            integrationID: "tapo-test",
+            endpoint: endpoint(),
+            info: info,
+            components: ["device": 1],
+            parentNativeID: "strip-parent-id"
+        ))
+        #expect(device.supports(.power))
+        #expect(device.state[.power]?.boolValue == true)
+        #expect(device.metadata["tapo.parentDeviceID"] == "strip-parent-id")
+        #expect(device.metadata["tapo.position"] == "1")
+        #expect(device.metadata["tapo.slotNumber"] == "3")
+        #expect(!device.supports(.energyMetering))
+    }
 }

@@ -101,8 +101,9 @@ Implemented under `Sources/HomeCore/Tapo/`:
 - KLAP v1/v2 cryptography and transport;
 - AES `securePassthrough` transport and RSA key handling;
 - SMART protocol envelopes, batching and error mapping;
-- component/capability mapper for plugs/bulbs;
-- adapter discovery, polling scaffolding, manual-host fallback and command execution for power/brightness/HSV/colour temperature/light effects.
+- component/capability mapper for plugs/bulbs plus evidenced hub/power-strip children;
+- adapter discovery, polling scaffolding, manual-host fallback and command execution for power/brightness/HSV/colour temperature/light effects;
+- upstream-compatible `control_child` wrapping, child plug/switch power control, TRV setpoint/frost-protection control, temperature/humidity/contact/motion sensor state, battery state and parent-reported child availability.
 
 Verified only against synthetic fixtures, scripted transport servers and independently derived reference vectors. No physical Tapo device has been contacted.
 
@@ -237,19 +238,18 @@ Relevant files:
 
 Next concrete steps:
 
-1. Run `homecore-cli login/list/control` against the user's actual Tapo devices on their LAN. This cloud VM is not on the user's home LAN, so meaningful Tapo discovery/control validation cannot happen there without user-side execution or another approved machine on that LAN.
+1. Run `homecore-cli login/list/control` against the user's actual Tapo devices from this Mac, which is expected to be on the home LAN. Validate both discovery and any needed manual-host fallback.
 2. Validate UDP broadcast behaviour and iOS local-network permission on the iPad.
 3. Validate KLAP/AES interoperability against real firmware and manual-host probing.
-4. Decide whether to port legacy XOR control transport, hub child devices and smart-camera transport.
+4. Decide whether to port legacy XOR control transport and smart-camera transport.
 
 ## 3.4 Current user-action blockers — 2026-12-11
 
 These are not code tasks Devin can complete unilaterally:
 
-1. Make the repository public or otherwise fix private-repository GitHub Actions billing. The repository is still private and Actions jobs fail before useful logs are retrievable.
-2. Type real Hive/Ring credentials directly into the interactive Terminal prompts when Devin opens them. Do not send credentials in chat. SMS/2FA codes must also be typed into the prompt when requested.
-3. Tapo validation requires a machine/device on the user's home LAN. This cloud VM cannot discover the user's local Tapo devices.
-4. Physical iPad mini 4 validation requires the user to install the unsigned diagnostics IPA through TrollStore using `docs/trollstore-debug-install.md`, then keep it foregrounded for stability/memory/reconnect measurements and physically trigger doorbell/motion events if Ring event validation is desired.
+1. Accept the Xcode licence/run first launch on this local Mac so xcodebuild-dependent IPA and simulator flows can run locally. The direct Swift build/test workaround remains available meanwhile.
+2. Type real Tapo/Hive/Ring credentials directly into the interactive Terminal prompts when Devin opens them. Do not send credentials in chat. SMS/2FA codes must also be typed into the prompt when requested.
+3. Install the unsigned diagnostics IPA through TrollStore on the physical iPad mini 4 using `docs/trollstore-debug-install.md`, then keep it foregrounded for stability/memory/reconnect measurements and physically trigger doorbell/motion events if Ring event validation is desired.
 
 ## 4. Work not started, in the original plan order
 
@@ -297,6 +297,7 @@ Not verified / definition-of-done blockers:
 - UDP broadcast, router client isolation and iOS local-network privacy permission are unvalidated.
 - KLAP/AES fixture success does not prove real firmware interoperability.
 - Energy methods and light-effect details vary by model/firmware.
+- Hub/power-strip child lists, `control_child` acceptance, TRV frost-protection semantics, child pairing/removal timing and real sensor reporting need live-device validation.
 
 ### Hive open questions
 

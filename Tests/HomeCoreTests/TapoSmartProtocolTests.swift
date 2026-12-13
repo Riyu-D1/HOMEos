@@ -106,4 +106,28 @@ struct TapoSmartProtocolTests {
         }
         #expect(await transport.plaintexts.count == 1)
     }
+
+    @Test func childQueryUsesControlChildEnvelopeAndUnwrapsResponseData() async throws {
+        let transport = ScriptedTapoTransport { plaintext in
+            let request = try JSONValue.decode(string: plaintext)
+            #expect(request["method"]?.stringValue == "control_child")
+            #expect(request["params"]?["device_id"]?.stringValue == "child-device-id")
+            let requestData = try #require(request["params"]?["requestData"])
+            #expect(requestData["method"]?.stringValue == "set_device_info")
+            #expect(requestData["params"]?["device_on"]?.boolValue == false)
+            return .object([
+                "error_code": .number(0),
+                "result": .object([
+                    "responseData": .object(["error_code": .number(0)])
+                ])
+            ])
+        }
+        let smartProtocol = TapoSmartProtocol(transport: transport)
+        let result = try await smartProtocol.queryChild(
+            deviceID: "child-device-id",
+            method: "set_device_info",
+            params: .object(["device_on": .bool(false)])
+        )
+        #expect(result == nil)
+    }
 }

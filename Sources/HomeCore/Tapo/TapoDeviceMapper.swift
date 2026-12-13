@@ -9,6 +9,7 @@ struct TapoDeviceSnapshot: Sendable {
     var energyUsage: JSONValue? = nil
     var currentPower: JSONValue? = nil
     var emeterData: JSONValue? = nil
+    var parentNativeID: String? = nil
 }
 
 enum TapoDeviceMapper {
@@ -20,8 +21,12 @@ enum TapoDeviceMapper {
         "SMART.KASASWITCH"
     ]
 
-    static func isSupportedControllableDevice(_ deviceType: String) -> Bool {
-        controllableDeviceTypes.contains(deviceType)
+    static let supportedParentDeviceTypes: Set<String> = controllableDeviceTypes.union([
+        "SMART.TAPOHUB"
+    ])
+
+    static func isSupportedParentDevice(_ deviceType: String) -> Bool {
+        supportedParentDeviceTypes.contains(deviceType)
     }
 
     static func components(from componentNegotiation: JSONValue?) -> [String: Int] {
@@ -44,7 +49,12 @@ enum TapoDeviceMapper {
         }
         let info = snapshot.info
         let type = info["type"]?.stringValue ?? snapshot.endpoint.deviceType
-        var capabilities: [Capability] = [.power(PowerCapability()), .connectivity(ConnectivityCapability())]
+        let category = info["category"]?.stringValue
+        let temperatureUnit = info["temp_unit"]?.stringValue
+        var capabilities: [Capability] = [.connectivity(ConnectivityCapability())]
+        if info["device_on"]?.boolValue != nil {
+            capabilities.insert(.power(PowerCapability()), at: 0)
+        }
         if snapshot.components["brightness"] != nil, info["brightness"] != nil {
             capabilities.append(.brightness(BrightnessCapability(minimumPercent: 0, maximumPercent: 100)))
         }
@@ -60,14 +70,42 @@ enum TapoDeviceMapper {
         if snapshot.components["light_effect"] != nil, let effectIDs = effectIDs(from: snapshot.lightEffectRules), !effectIDs.isEmpty {
             capabilities.append(.lightEffect(LightEffectCapability(effectIDs: effectIDs)))
         }
-        if snapshot.components["energy_monitoring"] != nil {
+        if snapshot.parentNativeID == nil, snapshot.components["energy_monitoring"] != nil {
             capabilities.append(.energyMetering(EnergyMeteringCapability(measurementKeys: ["currentPowerWatts", "todayEnergyKWh", "monthEnergyKWh"])))
         }
 
+        let isThermostat = category == "subg.trv" || snapshot.components["temp_control"] != nil
+        if isThermostat {
+            let minimum = info["min_control_temp"]?.doubleValue.map { temperatureToCelsius($0, unit: temperatureUnit) } ?? 5
+            let maximum = info["max_control_temp"]?.doubleValue.map { temperatureToCelsius($0, unit: temperatureUnit) } ?? 30
+            capabilities.append(.thermostat(ThermostatCapability(minimumCelsius: minimum, maximumCelsius: maximum, modes: [.heat, .off])))
+        } else if category == "subg.trigger.temp-hmdt-sensor" || snapshot.components["temperature"] != nil {
+            if info["current_temp"]?.doubleValue != nil {
+                capabilities.append(.temperatureSensor(TemperatureSensorCapability()))
+            }
+        }
+        if category == "subg.trigger.temp-hmdt-sensor" || snapshot.components["humidity"] != nil {
+            if info["current_humidity"]?.doubleValue != nil {
+                capabilities.append(.humiditySensor(HumiditySensorCapability()))
+            }
+        }
+        if category == "subg.trigger.motion-sensor", info["detected"]?.boolValue != nil {
+            capabilities.append(.motionSensor(MotionSensorCapability()))
+        }
+        if category == "subg.trigger.contact-sensor", info["open"]?.boolValue != nil {
+            capabilities.append(.contactSensor(ContactSensorCapability()))
+        }
+        if snapshot.components["battery_detect"] != nil || info["battery_percentage"] != nil || info["at_low_battery"] != nil || info["is_low"] != nil {
+            capabilities.append(.battery(BatteryCapability()))
+        }
+
+        let reportedOnline = info["status"]?.stringValue.map { $0 != "offline" } ?? true
         var values: [StateKey: StateValue] = [
-            .power: .bool(info["device_on"]?.boolValue ?? false),
-            .online: .bool(true)
+            .online: .bool(reportedOnline)
         ]
+        if let deviceOn = info["device_on"]?.boolValue {
+            values[.power] = .bool(deviceOn)
+        }
         if let brightness = activeEffectBrightness(info: info, rules: snapshot.lightEffectRules) ?? info["brightness"]?.intValue {
             values[.brightnessPercent] = .int(brightness)
         }
@@ -86,6 +124,36 @@ enum TapoDeviceMapper {
         if info["dynamic_light_effect_enable"]?.boolValue == true,
            let effectID = info["dynamic_light_effect_id"]?.stringValue ?? snapshot.lightEffectRules?["current_rule_id"]?.stringValue {
             values[.lightEffectID] = .string(effectID)
+        }
+        if isThermostat {
+            if let current = info["current_temp"]?.doubleValue {
+                values[.temperatureCelsius] = .double(temperatureToCelsius(current, unit: temperatureUnit))
+            }
+            if let target = info["target_temp"]?.doubleValue {
+                values[.targetTemperatureCelsius] = .double(temperatureToCelsius(target, unit: temperatureUnit))
+            }
+            let frostProtection = info["frost_protection_on"]?.boolValue == true
+            values[.thermostatMode] = .string((frostProtection ? ThermostatMode.off : ThermostatMode.heat).rawValue)
+            values[.heatingAction] = .string(heatingAction(info: info, frostProtection: frostProtection).rawValue)
+        } else if let current = info["current_temp"]?.doubleValue,
+                  category == "subg.trigger.temp-hmdt-sensor" || snapshot.components["temperature"] != nil {
+            values[.temperatureCelsius] = .double(temperatureToCelsius(current, unit: temperatureUnit))
+        }
+        if let humidity = info["current_humidity"]?.doubleValue,
+           category == "subg.trigger.temp-hmdt-sensor" || snapshot.components["humidity"] != nil {
+            values[.humidityPercent] = .double(humidity)
+        }
+        if let detected = info["detected"]?.boolValue, category == "subg.trigger.motion-sensor" {
+            values[.motionDetected] = .bool(detected)
+        }
+        if let open = info["open"]?.boolValue, category == "subg.trigger.contact-sensor" {
+            values[.contactOpen] = .bool(open)
+        }
+        if let battery = info["battery_percentage"]?.intValue {
+            values[.batteryPercent] = .int(battery)
+        }
+        if let lowBattery = info["at_low_battery"]?.boolValue ?? info["is_low"]?.boolValue {
+            values[.batteryLow] = .bool(lowBattery)
         }
         if let milliwatts = snapshot.emeterData?["power_mw"]?.doubleValue {
             values[.energyWatts] = .double(milliwatts / 1000)
@@ -110,6 +178,21 @@ enum TapoDeviceMapper {
             metadata["tapo.encryption"] = encryption.rawValue
         }
         metadata["tapo.loginVersion"] = String(snapshot.endpoint.loginVersion)
+        if let parentNativeID = snapshot.parentNativeID {
+            metadata["tapo.parentDeviceID"] = parentNativeID
+        }
+        if let category {
+            metadata["tapo.category"] = category
+        }
+        if let temperatureUnit {
+            metadata["tapo.temperatureUnit"] = temperatureUnit
+        }
+        if let position = info["position"]?.intValue {
+            metadata["tapo.position"] = String(position)
+        }
+        if let slotNumber = info["slot_number"]?.intValue {
+            metadata["tapo.slotNumber"] = String(slotNumber)
+        }
         if let effectNames = effectNamesByID(from: snapshot.lightEffectRules) {
             for (id, name) in effectNames {
                 metadata["tapo.effect.\(id)"] = name
@@ -130,8 +213,8 @@ enum TapoDeviceMapper {
             firmwareVersion: info["fw_ver"]?.stringValue,
             hardwareVersion: info["hw_ver"]?.stringValue,
             capabilities: capabilities,
-            state: DeviceState(values: values, updatedAt: Date(), isReachable: true, isStale: false, source: "tapo.local"),
-            connectivity: .online,
+            state: DeviceState(values: values, updatedAt: Date(), isReachable: reportedOnline, isStale: false, source: "tapo.local"),
+            connectivity: reportedOnline ? .online : .offline,
             metadata: metadata
         )
     }
@@ -152,6 +235,22 @@ enum TapoDeviceMapper {
             return (2500, 6500)
         }
         return (minimum, maximum)
+    }
+
+    static func temperatureToCelsius(_ value: Double, unit: String?) -> Double {
+        unit?.lowercased() == "fahrenheit" ? (value - 32) * 5 / 9 : value
+    }
+
+    static func celsiusToTapoTemperature(_ celsius: Double, unit: String?) -> Double {
+        unit?.lowercased() == "fahrenheit" ? celsius * 9 / 5 + 32 : celsius
+    }
+
+    static func heatingAction(info: JSONValue, frostProtection: Bool) -> HeatingAction {
+        let states = Set(info["trv_states"]?.arrayValue?.compactMap(\.stringValue) ?? []).subtracting(["low_battery"])
+        if frostProtection || states.contains("shutdown") { return .off }
+        if states.contains("heating") { return .heating }
+        if states.isEmpty || states.isSubset(of: ["progress_calibration", "hold_on"]) { return .idle }
+        return .unknown
     }
 
     static func effectIDs(from rules: JSONValue?) -> [String]? {
