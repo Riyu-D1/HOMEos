@@ -14,6 +14,7 @@
 
 - `HOMEos.xcodeproj` is generated from `project.yml` with XcodeGen and is committed so CI and ordinary builds do not need XcodeGen.
 - Do not hand-edit `HOMEos.xcodeproj`. After changing `project.yml`, install the pinned generator with `XCODEGEN_BIN="$(scripts/install-xcodegen.sh)"`, run `"$XCODEGEN_BIN" generate --spec project.yml --project .`, and commit both the spec and regenerated project. Its post-generation hook only patches XcodeGen's known omitted local-package backlink and stabilises the local package's display name/UUID across checkout directory names.
+- The app and test source roots use Xcode 16 synchronized folders (`defaultSourceDirectoryType: syncedFolder`). Adding or removing ordinary source files under `App/`, `HOMEosTests/` or `HOMEosUITests/` should not change `HOMEos.xcodeproj`; regenerate only when target structure, build settings, source-root configuration or `project.yml` itself changes.
 - Build the app incrementally, for example:
   `xcodebuild build -project HOMEos.xcodeproj -scheme HOMEos -destination 'generic/platform=iOS Simulator' -derivedDataPath build/xcode-simulator/DerivedData CODE_SIGNING_ALLOWED=NO`
 - Run the app UI tests on a dynamically selected iPad simulator:
