@@ -197,7 +197,7 @@ struct HomeStoreCommandTests {
     @Test func completedCommandWithoutAuthoritativeStateConfirmationTimesOut() async throws {
         let device = makePowerDevice(nativeID: "power-no-state-confirmation", power: false)
         let environment = try await makeSeededController(devices: [device])
-        await environment.adapter.setBehavior(.completeWithoutStateUpdate)
+        await environment.adapter.setBehavior(.completeWithoutVerification)
         let testDefaults = makeTestUserDefaults()
         defer { cleanupTestUserDefaults(testDefaults.defaults, suiteName: testDefaults.suiteName) }
         let store = HomeStore(
@@ -221,6 +221,104 @@ struct HomeStoreCommandTests {
         #expect(await environment.adapter.executionCallCount() == 1)
         #expect(store.pendingCommands.isEmpty)
         #expect(store.devices.first?.state[.power]?.boolValue == false)
+    }
+
+    @Test func preCommandMatchingStateDoesNotConfirmWhileExecutionIsHeld() async throws {
+        let device = makePowerDevice(nativeID: "power-already-on-held", power: true)
+        let environment = try await makeSeededController(devices: [device])
+        await environment.adapter.setBehavior(.hold)
+        let testDefaults = makeTestUserDefaults()
+        defer { cleanupTestUserDefaults(testDefaults.defaults, suiteName: testDefaults.suiteName) }
+        let store = HomeStore(
+            controller: environment.controller,
+            favouritesPersistence: UserDefaultsDeviceFavouritesStore(userDefaults: testDefaults.defaults),
+            pendingTimeout: 1,
+            invalidationCoalescingInterval: 0.03
+        )
+        defer { store.stop() }
+        await store.start()
+
+        guard case .started(let pending) = store.submitCommand(.setPower(true), on: device.id) else {
+            Issue.record("Expected power command to start")
+            return
+        }
+
+        let executionStarted = await waitUntil(timeout: 1.0) {
+            await environment.adapter.executionCallCount() == 1
+        }
+        #expect(executionStarted)
+
+        // Allow the command-accepted/loading invalidations to complete their
+        // coalesced authoritative refresh. The pre-command `power == true`
+        // snapshot must not clear the overlay while adapter execution is held.
+        try await Task.sleep(nanoseconds: 120_000_000)
+        #expect(store.pendingCommands[pending.key]?.id == pending.id)
+
+        await environment.adapter.releaseHeldExecution()
+        let confirmed = await waitUntil(timeout: 1.0) {
+            store.pendingCommands.isEmpty
+        }
+        #expect(confirmed)
+        #expect(store.commandErrors.isEmpty)
+    }
+
+    @Test func completedNoOpWithoutFreshAuthoritativeStateDoesNotConfirmFromPreCommandSnapshot() async throws {
+        let device = makePowerDevice(nativeID: "power-noop-stale-confirmation", power: true)
+        let environment = try await makeSeededController(devices: [device])
+        await environment.adapter.setBehavior(.completeWithoutVerification)
+        let testDefaults = makeTestUserDefaults()
+        defer { cleanupTestUserDefaults(testDefaults.defaults, suiteName: testDefaults.suiteName) }
+        let store = HomeStore(
+            controller: environment.controller,
+            favouritesPersistence: UserDefaultsDeviceFavouritesStore(userDefaults: testDefaults.defaults),
+            pendingTimeout: 0.2,
+            invalidationCoalescingInterval: 0.03
+        )
+        defer { store.stop() }
+        await store.start()
+
+        guard case .started(let pending) = store.submitCommand(.setPower(true), on: device.id) else {
+            Issue.record("Expected power command to start")
+            return
+        }
+
+        let timedOut = await waitUntil(timeout: 1.0) {
+            store.commandErrors[pending.key]?.kind == .timedOut
+        }
+        #expect(timedOut)
+        #expect(await environment.adapter.executionCallCount() == 1)
+        #expect(store.pendingCommands.isEmpty)
+    }
+
+    @Test func completedVerifiedNoOpConfirmsEvenWhenStateTimestampIsPreserved() async throws {
+        let device = makePowerDevice(nativeID: "power-verified-noop", power: true)
+        let environment = try await makeSeededController(devices: [device])
+        // This behavior models Hive/Ring's verified no-op path: the adapter
+        // re-read backend state but preserves `updatedAt` because the semantic
+        // device state did not change.
+        await environment.adapter.setBehavior(.completeWithoutStateUpdate)
+        let testDefaults = makeTestUserDefaults()
+        defer { cleanupTestUserDefaults(testDefaults.defaults, suiteName: testDefaults.suiteName) }
+        let store = HomeStore(
+            controller: environment.controller,
+            favouritesPersistence: UserDefaultsDeviceFavouritesStore(userDefaults: testDefaults.defaults),
+            pendingTimeout: 1,
+            invalidationCoalescingInterval: 0.03
+        )
+        defer { store.stop() }
+        await store.start()
+
+        guard case .started(_) = store.submitCommand(.setPower(true), on: device.id) else {
+            Issue.record("Expected power command to start")
+            return
+        }
+
+        let confirmed = await waitUntil(timeout: 0.8) {
+            store.pendingCommands.isEmpty
+        }
+        #expect(confirmed)
+        #expect(store.commandErrors.isEmpty)
+        #expect(await environment.adapter.executionCallCount() == 1)
     }
 
     @Test func pendingTimeoutRollsBackAndLateCompletionDoesNotResurrectPendingState() async throws {
