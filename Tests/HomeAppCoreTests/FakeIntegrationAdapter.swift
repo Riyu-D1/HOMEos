@@ -4,6 +4,7 @@ import HomeCore
 enum FakeExecutionBehavior: Sendable {
     case complete
     case completeWithoutStateUpdate
+    case completeWithoutVerification
     case reject
     case fail
     case hold
@@ -77,6 +78,8 @@ actor FakeIntegrationAdapter: IntegrationAdapter {
             return CommandResult(deviceID: deviceID, command: command, status: .completed, refreshPerformed: true)
         case .completeWithoutStateUpdate:
             return CommandResult(deviceID: deviceID, command: command, status: .completed, refreshPerformed: true)
+        case .completeWithoutVerification:
+            return CommandResult(deviceID: deviceID, command: command, status: .completed, refreshPerformed: false)
         }
     }
 

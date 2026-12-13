@@ -44,6 +44,11 @@ public final class HomeStore: ObservableObject {
     /// observed before that point may be unchanged pre-command state and must not
     /// clear the optimistic pending presentation as though it were confirmation.
     private var executionFinishedPendingKeys: Set<PendingCommandKey> = []
+    /// Keys whose completed adapter execution included a post-write verification
+    /// refresh. The adapter's explicit verification claim is needed for no-op
+    /// writes because some backends deliberately preserve `updatedAt` when the
+    /// semantic device state did not change.
+    private var verifiedCompletionPendingKeys: Set<PendingCommandKey> = []
     private var needsSnapshotRefresh = false
     private var isObserving = false
 
@@ -111,6 +116,7 @@ public final class HomeStore: ObservableObject {
         executionTasks.removeAll()
         timeoutTasks.removeAll()
         executionFinishedPendingKeys.removeAll()
+        verifiedCompletionPendingKeys.removeAll()
         pendingCommands.removeAll()
     }
 
@@ -399,6 +405,9 @@ public final class HomeStore: ObservableObject {
         // first: before this point a matching snapshot may simply be unchanged
         // pre-command state, not confirmation of the write.
         executionFinishedPendingKeys.insert(key)
+        if result.status == .completed && result.refreshPerformed {
+            verifiedCompletionPendingKeys.insert(key)
+        }
         await refreshSnapshotsNow()
         guard let currentPending = pendingCommands[key], currentPending.id == pendingID else { return }
 
@@ -476,14 +485,18 @@ public final class HomeStore: ObservableObject {
                 continue
             }
             // A matching value in a cache entry last updated before submission is
-            // only pre-command state. Confirmation requires both a finished backend
-            // execution and an authoritative state snapshot timestamped after the
-            // command was submitted; this also covers no-op writes whose verified
-            // value does not change.
+            // only pre-command state. Confirmation normally requires both a finished
+            // backend execution and an authoritative state snapshot timestamped after
+            // the command was submitted. A completed adapter result with
+            // `refreshPerformed` is the backend's explicit claim that it re-read
+            // state after the write; accepting it avoids false timeout errors for
+            // verified no-op writes on adapters that preserve `updatedAt` when the
+            // semantic state is unchanged.
             let stateIsPostCommand = device.state.updatedAt.timeIntervalSinceReferenceDate
                 >= pending.startedAt.timeIntervalSinceReferenceDate
+            let hasVerifiedCompletion = verifiedCompletionPendingKeys.contains(pending.key)
             if executionFinishedPendingKeys.contains(pending.key),
-               stateIsPostCommand,
+               stateIsPostCommand || hasVerifiedCompletion,
                commandIsConfirmedByDevice(pending.command, device: device) {
                 completePendingSuccessfully(pending)
             }
@@ -495,6 +508,7 @@ public final class HomeStore: ObservableObject {
         pendingCommands.removeValue(forKey: pending.key)
         timeoutTasks.removeValue(forKey: pending.key)?.cancel()
         executionFinishedPendingKeys.remove(pending.key)
+        verifiedCompletionPendingKeys.remove(pending.key)
         commandErrors.removeValue(forKey: pending.key)
     }
 
@@ -509,6 +523,7 @@ public final class HomeStore: ObservableObject {
         pendingCommands.removeValue(forKey: pending.key)
         timeoutTasks.removeValue(forKey: pending.key)?.cancel()
         executionFinishedPendingKeys.remove(pending.key)
+        verifiedCompletionPendingKeys.remove(pending.key)
         if let executionTask = executionTasks.removeValue(forKey: pending.key), cancelExecution {
             executionTask.cancel()
         }
