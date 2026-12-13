@@ -1,0 +1,293 @@
+{
+  "schemaVersion": 1,
+  "kind": "tapo-positive-klap-v2-transcript",
+  "capturedAtUtc": {
+    "first": "2026-12-13T19:00:16Z",
+    "last": "2026-12-13T19:01:49Z"
+  },
+  "sourceSha256": "32038a9961b129451b71baeecfbd937e0e672b58aaa7a35a900064c3110f990e",
+  "sanitization": [
+    "LAN IP addresses were replaced before this fixture was derived.",
+    "Session cookies were redacted and are represented only by presence booleans.",
+    "KLAP ciphertext and plaintext are omitted; only encrypted byte counts are retained.",
+    "No credentials, tokens, email addresses, MAC addresses, device IDs or decrypted payload fields are present."
+  ],
+  "entries": [
+    {
+      "index": 1,
+      "method": "POST",
+      "path": "/app/handshake1",
+      "queryKeys": [],
+      "statusCode": 200,
+      "requestBytes": 16,
+      "responseBytes": 48,
+      "requestCookieRedacted": false,
+      "responseSessionCookieRedacted": true,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 2,
+      "method": "POST",
+      "path": "/app/handshake2",
+      "queryKeys": [],
+      "statusCode": 200,
+      "requestBytes": 32,
+      "responseBytes": 0,
+      "requestCookieRedacted": true,
+      "responseSessionCookieRedacted": false,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 3,
+      "method": "POST",
+      "path": "/app/request",
+      "queryKeys": [
+        "seq"
+      ],
+      "statusCode": 200,
+      "requestBytes": 224,
+      "responseBytes": 2032,
+      "requestCookieRedacted": true,
+      "responseSessionCookieRedacted": false,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 4,
+      "method": "POST",
+      "path": "/app/request",
+      "queryKeys": [
+        "seq"
+      ],
+      "statusCode": 200,
+      "requestBytes": 192,
+      "responseBytes": 544,
+      "requestCookieRedacted": true,
+      "responseSessionCookieRedacted": false,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 5,
+      "method": "POST",
+      "path": "/app/handshake1",
+      "queryKeys": [],
+      "statusCode": 200,
+      "requestBytes": 16,
+      "responseBytes": 48,
+      "requestCookieRedacted": false,
+      "responseSessionCookieRedacted": true,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 6,
+      "method": "POST",
+      "path": "/app/handshake2",
+      "queryKeys": [],
+      "statusCode": 200,
+      "requestBytes": 32,
+      "responseBytes": 0,
+      "requestCookieRedacted": true,
+      "responseSessionCookieRedacted": false,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 7,
+      "method": "POST",
+      "path": "/app/request",
+      "queryKeys": [
+        "seq"
+      ],
+      "statusCode": 200,
+      "requestBytes": 224,
+      "responseBytes": 2144,
+      "requestCookieRedacted": true,
+      "responseSessionCookieRedacted": false,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 8,
+      "method": "POST",
+      "path": "/app/handshake1",
+      "queryKeys": [],
+      "statusCode": 200,
+      "requestBytes": 16,
+      "responseBytes": 48,
+      "requestCookieRedacted": false,
+      "responseSessionCookieRedacted": true,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 9,
+      "method": "POST",
+      "path": "/app/handshake2",
+      "queryKeys": [],
+      "statusCode": 200,
+      "requestBytes": 32,
+      "responseBytes": 0,
+      "requestCookieRedacted": true,
+      "responseSessionCookieRedacted": false,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 10,
+      "method": "POST",
+      "path": "/app/request",
+      "queryKeys": [
+        "seq"
+      ],
+      "statusCode": 200,
+      "requestBytes": 224,
+      "responseBytes": 1504,
+      "requestCookieRedacted": true,
+      "responseSessionCookieRedacted": false,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 11,
+      "method": "POST",
+      "path": "/app/handshake1",
+      "queryKeys": [],
+      "statusCode": 200,
+      "requestBytes": 16,
+      "responseBytes": 48,
+      "requestCookieRedacted": false,
+      "responseSessionCookieRedacted": true,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 12,
+      "method": "POST",
+      "path": "/app/handshake2",
+      "queryKeys": [],
+      "statusCode": 200,
+      "requestBytes": 32,
+      "responseBytes": 0,
+      "requestCookieRedacted": true,
+      "responseSessionCookieRedacted": false,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 13,
+      "method": "POST",
+      "path": "/app/request",
+      "queryKeys": [
+        "seq"
+      ],
+      "statusCode": 200,
+      "requestBytes": 224,
+      "responseBytes": 2032,
+      "requestCookieRedacted": true,
+      "responseSessionCookieRedacted": false,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 14,
+      "method": "POST",
+      "path": "/app/request",
+      "queryKeys": [
+        "seq"
+      ],
+      "statusCode": 200,
+      "requestBytes": 192,
+      "responseBytes": 544,
+      "requestCookieRedacted": true,
+      "responseSessionCookieRedacted": false,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 15,
+      "method": "POST",
+      "path": "/app/handshake1",
+      "queryKeys": [],
+      "statusCode": 200,
+      "requestBytes": 16,
+      "responseBytes": 48,
+      "requestCookieRedacted": false,
+      "responseSessionCookieRedacted": true,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 16,
+      "method": "POST",
+      "path": "/app/handshake2",
+      "queryKeys": [],
+      "statusCode": 200,
+      "requestBytes": 32,
+      "responseBytes": 0,
+      "requestCookieRedacted": true,
+      "responseSessionCookieRedacted": false,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 17,
+      "method": "POST",
+      "path": "/app/request",
+      "queryKeys": [
+        "seq"
+      ],
+      "statusCode": 200,
+      "requestBytes": 224,
+      "responseBytes": 2144,
+      "requestCookieRedacted": true,
+      "responseSessionCookieRedacted": false,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 18,
+      "method": "POST",
+      "path": "/app/handshake1",
+      "queryKeys": [],
+      "statusCode": 200,
+      "requestBytes": 16,
+      "responseBytes": 48,
+      "requestCookieRedacted": false,
+      "responseSessionCookieRedacted": true,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 19,
+      "method": "POST",
+      "path": "/app/handshake2",
+      "queryKeys": [],
+      "statusCode": 200,
+      "requestBytes": 32,
+      "responseBytes": 0,
+      "requestCookieRedacted": true,
+      "responseSessionCookieRedacted": false,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    },
+    {
+      "index": 20,
+      "method": "POST",
+      "path": "/app/request",
+      "queryKeys": [
+        "seq"
+      ],
+      "statusCode": 200,
+      "requestBytes": 224,
+      "responseBytes": 1504,
+      "requestCookieRedacted": true,
+      "responseSessionCookieRedacted": false,
+      "responseServer": "SHIP 2.0",
+      "responseContentType": "text/html"
+    }
+  ]
+}
