@@ -31,3 +31,6 @@ xcuserdata/
 *.db
 *.log
 captures/
+
+# Local design-reference captures are reviewed outside the repo and must not be committed
+docs/design/reference/*.png
