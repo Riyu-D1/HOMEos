@@ -17,6 +17,24 @@ public actor PersistenceController {
         commandRetentionCount: Int = 500,
         commandRetentionAge: TimeInterval = 30 * 24 * 60 * 60
     ) throws {
+        try self.init(
+            path: path,
+            eventRetentionCount: eventRetentionCount,
+            eventRetentionAge: eventRetentionAge,
+            commandRetentionCount: commandRetentionCount,
+            commandRetentionAge: commandRetentionAge,
+            configuration: nil
+        )
+    }
+
+    init(
+        path: String? = nil,
+        eventRetentionCount: Int = 1_000,
+        eventRetentionAge: TimeInterval = 7 * 24 * 60 * 60,
+        commandRetentionCount: Int = 500,
+        commandRetentionAge: TimeInterval = 30 * 24 * 60 * 60,
+        configuration: Configuration?
+    ) throws {
         self.eventRetentionCount = eventRetentionCount
         self.eventRetentionAge = eventRetentionAge
         self.commandRetentionCount = commandRetentionCount
@@ -24,7 +42,11 @@ public actor PersistenceController {
         if let path {
             let url = URL(fileURLWithPath: path)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            dbQueue = try DatabaseQueue(path: path)
+            var fileConfiguration = configuration ?? Configuration()
+            fileConfiguration.journalMode = .wal
+            dbQueue = try DatabaseQueue(path: path, configuration: fileConfiguration)
+        } else if let configuration {
+            dbQueue = try DatabaseQueue(configuration: configuration)
         } else {
             dbQueue = try DatabaseQueue()
         }

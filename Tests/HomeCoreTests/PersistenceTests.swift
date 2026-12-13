@@ -1,4 +1,5 @@
 import Foundation
+import GRDB
 import Testing
 @testable import HomeCore
 
@@ -81,6 +82,21 @@ struct PersistenceTests {
         try await persistence.saveCommandResult(CommandResult(deviceID: deviceID, command: .setPower(true), status: .completed, completedAt: now.addingTimeInterval(-1)))
         try await persistence.saveCommandResult(CommandResult(deviceID: deviceID, command: .setPower(false), status: .completed, completedAt: now))
         #expect(try await persistence.commandResultCount() == 2)
+    }
+
+    @Test func fileBackedDatabaseUsesWALJournalMode() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("homeos-persistence-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("homeos.sqlite").path
+        let persistence = try PersistenceController(path: path)
+        try await persistence.saveHome(Home(name: "Home"))
+
+        let verificationQueue = try DatabaseQueue(path: path)
+        let journalMode = try await verificationQueue.read { db in
+            try String.fetchOne(db, sql: "PRAGMA journal_mode")
+        }
+
+        #expect(journalMode?.lowercased() == "wal")
     }
 
     @Test func settingsRoundTrip() async throws {

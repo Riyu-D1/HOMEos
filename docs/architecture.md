@@ -619,14 +619,13 @@ Initial tables:
 | `homes` | normally one default home, but schema does not hard-code one forever |
 | `rooms` | user grouping and ordering |
 | `integration_instances` | kind, display name, config JSON excluding secrets, enabled flag, health JSON |
-| `devices` | stable identity, room, names/model metadata, capability JSON, integration metadata |
-| `device_states` | latest state JSON + timestamps; history optional/pruned |
-| `events` | typed event stream with integration/device IDs, timestamps, payload JSON |
+| `devices` | stable identity, room, names/model metadata, capability/state JSON, integration metadata |
+| `events` | durable activity events with integration/device IDs, timestamps, payload JSON |
 | `commands` | command audit and result; payload JSON excluding secrets |
 | `settings` | non-secret app/core settings |
 | `ai_pending_confirmations` | deterministic pending action payloads and expiry |
 
-Migrations are versioned. JSON columns are acceptable for capability/state extensibility, but stable IDs, timestamps and indexes are relational. Event history is pruned to the newest 1,000 events within seven days and command history to the newest 500 results within 30 days to protect memory/storage.
+Migrations are versioned. JSON columns are acceptable for capability/state extensibility, but stable IDs, timestamps and indexes are relational. File-backed databases use SQLite WAL journal mode; the in-memory test database keeps GRDB's default non-persistent behaviour. Event history is pruned to the newest 1,000 events within seven days and command history to the newest 500 results within 30 days to protect memory/storage.
 
 ### Offline cache and resume
 
@@ -637,7 +636,7 @@ On launch/foreground:
 3. start/restart adapters; a stopped adapter's successful `start()` performs its initial sync;
 4. manually refresh only adapters that were already running, in parallel but with per-adapter serialization, avoiding duplicate start-plus-refresh syncs;
 5. retry failed starts only when the adapter reports `.offline` health, at the adapter's `retryAt` deadline while the app remains foregrounded; authentication/configuration/unsupported states require user action and are not automatically retried;
-6. persist refreshed state and append events only for meaningful changes/errors.
+6. persist refreshed device rows only when their semantic content changes, and append durable events only for meaningful lifecycle/command/health/error activity.
 
 ---
 
@@ -671,7 +670,7 @@ Core event kinds:
 - AI confirmation requested/approved/rejected/expired;
 - diagnostic error (redacted).
 
-Events must have monotonically sortable timestamps and stable IDs. Facade lifecycle/device/command/health events are persisted as activity history; ephemeral loading transitions are live-only. Adapter health broadcasts are semantic change notifications: unchanged state/message/retry-presence/capability-set updates refresh the current health snapshot but do not emit another `.adapterHealthChanged` activity event. Duplicate cloud notifications are either coalesced or marked as updates using the HA/ring-doorbell event-key behaviour.
+Events must have monotonically sortable timestamps and stable IDs. Facade lifecycle, command, integration-health, Ring-history, AI-confirmation, room and diagnostic events are persisted as activity history. Device metadata/state invalidations and ephemeral loading transitions are live-only: they are published to subscribers so the UI re-reads snapshots, but they do not create rows in the durable activity feed. Device persistence is likewise conditional on semantic change, ignoring `state.updatedAt`, so timestamp-only polling noise neither rewrites SQLite nor fills activity history. Adapter health broadcasts are semantic change notifications: unchanged state/message/retry-presence/capability-set updates refresh the current health snapshot but do not emit another `.adapterHealthChanged` activity event. Duplicate cloud notifications are either coalesced or marked as updates using the HA/ring-doorbell event-key behaviour.
 
 ---
 
