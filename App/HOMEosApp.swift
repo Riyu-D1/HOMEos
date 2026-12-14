@@ -26,16 +26,19 @@ struct HOMEosApp: App {
                             startupError: model.startupError,
                             integrationSettingsCoordinator: nil,
                             askHomeCoordinator: model.sampleAskHomeCoordinator,
+                            aiProviderSettingsContent: nil,
                             diagnosticsContent: diagnostics
                         )
                     } else if let integrationSettingsCoordinator = model.integrationSettingsCoordinator,
-                              let askHomeCoordinator = model.askHomeCoordinator {
+                              let askHomeCoordinator = model.askHomeCoordinator,
+                              let aiProviderSettingsCoordinator = model.aiProviderSettingsCoordinator {
                         LiveShellRootContainer(
                             shellModel: shellModel,
                             startupMessage: model.startupMessage,
                             startupError: model.startupError,
                             integrationSettingsCoordinator: integrationSettingsCoordinator,
                             askHomeCoordinator: askHomeCoordinator,
+                            aiProviderSettingsCoordinator: aiProviderSettingsCoordinator,
                             diagnosticsContent: diagnostics
                         )
                     } else {
@@ -78,6 +81,7 @@ final class HOMEosAppModel: ObservableObject {
     @Published private(set) var shellModel: HomeStoreShellModel?
     @Published private(set) var integrationSettingsCoordinator: IntegrationSettingsCoordinator?
     @Published private(set) var askHomeCoordinator: AskHomeCoordinator?
+    @Published private(set) var aiProviderSettingsCoordinator: AIProviderSettingsCoordinator?
     @Published private(set) var startupMessage: String?
     @Published private(set) var startupError: String?
 
@@ -132,10 +136,10 @@ final class HOMEosAppModel: ObservableObject {
             await store.start()
             let shellModel = HomeStoreShellModel(store: store)
 
-            // Exactly one live integrations coordinator and one Ask coordinator
-            // are owned beside the app-wide store. Both adapt the same live
-            // controller; views never receive adapters, persistence or a
-            // provider object directly.
+            // Exactly one live integrations coordinator, one Ask coordinator and
+            // one AI-provider settings coordinator are owned beside the app-wide
+            // store. Each adapts the same live controller; views never receive
+            // adapters, persistence, credentials or a provider object directly.
             let integrationSettingsCoordinator = IntegrationSettingsCoordinator(
                 backend: HomeControllerIntegrationSettingsBackend(controller: controller)
             )
@@ -145,12 +149,16 @@ final class HOMEosAppModel: ObservableObject {
                     commandExecutor: store.makeExternallyApprovedCommandExecutor()
                 )
             )
+            let aiProviderSettingsCoordinator = AIProviderSettingsCoordinator(
+                backend: HomeControllerAIProviderSettingsBackend(controller: controller)
+            )
 
             self.controller = controller
             self.store = store
             self.shellModel = shellModel
             self.integrationSettingsCoordinator = integrationSettingsCoordinator
             self.askHomeCoordinator = askHomeCoordinator
+            self.aiProviderSettingsCoordinator = aiProviderSettingsCoordinator
 
             enqueueLifecycleTransition(foreground: isInForeground)
             let initialLifecycleTask = lifecycleTask

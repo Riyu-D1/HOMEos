@@ -380,18 +380,3 @@ final class AIProviderSettingsCoordinator: ObservableObject {
         return .settingsWriteFailed
     }
 }
-
-/// Convenience owner for the later shell settings destination. It keeps the
-/// coordinator alive for the destination while leaving navigation/sidebar
-/// placement entirely to the shell PR.
-struct AIProviderSettingsFeatureView: View {
-    @StateObject private var coordinator: AIProviderSettingsCoordinator
-
-    init(backend: any AIProviderSettingsBackend) {
-        _coordinator = StateObject(wrappedValue: AIProviderSettingsCoordinator(backend: backend))
-    }
-
-    var body: some View {
-        AIProviderSettingsCoordinatorView(coordinator: coordinator)
-    }
-}
