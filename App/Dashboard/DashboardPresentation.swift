@@ -297,6 +297,12 @@ enum DashboardPresenter {
         if unknownCount > 0 {
             uncertaintyParts.append(countText(unknownCount, singular: "state unknown", plural: "states unknown"))
         }
+        if let degradedUncertainty = degradedSecurityUncertaintyText(
+            securityDevices: securityDevices,
+            adapterHealth: adapterHealth
+        ) {
+            uncertaintyParts.append(degradedUncertainty)
+        }
 
         var value: String
         var emphasis: DashboardSummaryEmphasis = .neutral
@@ -329,6 +335,42 @@ enum DashboardPresenter {
         device.state[.sirenActive]?.boolValue != nil
             || device.state[.motionDetected]?.boolValue != nil
             || device.state[.contactOpen]?.boolValue != nil
+    }
+
+    /// Structured security uncertainty surfaced by degraded adapters. This is
+    /// deliberately capability-based rather than message parsing: Ring event
+    /// history degradation must not be hidden just because no persistent
+    /// motion state exists on the device snapshot.
+    private static func degradedSecurityUncertaintyText(
+        securityDevices: [Device],
+        adapterHealth: [IntegrationID: AdapterHealth]
+    ) -> String? {
+        var eventHistoryUncertain = false
+        var persistentSecurityStateUncertain = false
+        for device in securityDevices {
+            guard let health = adapterHealth[device.integrationID],
+                  health.state == .degraded else {
+                continue
+            }
+            let affected = Set(health.affectedCapabilities)
+            if !affected.isDisjoint(with: [.motionEvents, .dingEvents]) {
+                eventHistoryUncertain = true
+            }
+            if !affected.isDisjoint(with: [.motionSensor, .contactSensor, .siren]) {
+                persistentSecurityStateUncertain = true
+            }
+        }
+
+        if persistentSecurityStateUncertain && eventHistoryUncertain {
+            return "Security state and event history uncertain"
+        }
+        if persistentSecurityStateUncertain {
+            return "Security state uncertain"
+        }
+        if eventHistoryUncertain {
+            return "Event history uncertain"
+        }
+        return nil
     }
 
     private static func integrationCapsule(

@@ -289,6 +289,22 @@ struct DashboardPresentationTests {
         #expect(integrations?.emphasis == .warning)
     }
 
+    @Test func degradedRingEventHistoryMakesSecurityAttentionUncertaintyExplicit() {
+        var health = SampleHomeData.adapterHealth
+        health[SampleHomeData.ringIntegrationID] = AdapterHealth(
+            state: .degraded,
+            message: "raw endpoint implementation detail must not be copied",
+            affectedCapabilities: [.motionEvents, .dingEvents]
+        )
+
+        let presentation = presentation(adapterHealth: health)
+        let security = presentation.summaryCapsules.first { $0.kind == .securityCamera }
+
+        #expect(security?.value == "Event history uncertain")
+        #expect(security?.emphasis == .warning)
+        #expect(security?.value.contains("endpoint") == false)
+    }
+
     // MARK: Layout composition invariants
 
     @Test func futureAskOverlayInsetIsMinimalButProtectsFinalRowHitTargets() {
