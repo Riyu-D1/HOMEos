@@ -1170,37 +1170,163 @@ enum ShellPresentationFactory {
 
     private static func securityCapsule(snapshot: ShellSnapshot) -> SummaryCapsulePresentation {
         let securityDevices = devices(with: isSecurityRelevant, in: snapshot)
-        let availabilityAttention = attentionCount(for: securityDevices, snapshot: snapshot)
-        let activeSirens = securityDevices.filter { device in
-            device.state[.sirenActive]?.boolValue == true
-                && ShellDeviceAvailability.resolve(device: device, adapterHealth: snapshot.adapterHealth[device.integrationID]) == .current
+
+        // Persistent attention state is only meaningful for devices that expose
+        // a persistent security sensor/actuator capability or actually publish
+        // one of the attention keys. Ring motion/ding *history* capability is
+        // deliberately not treated as a persistent state contract: without a
+        // fresh state reading we must neither invent attention nor claim that
+        // no attention can exist.
+        let attentionDevices = securityDevices.filter {
+            $0.supports(.motionSensor)
+                || $0.supports(.contactSensor)
+                || $0.supports(.siren)
+                || hasSecurityAttentionEvidence($0)
+        }
+        // Camera/security device unavailability is attention even when that
+        // device has no persistent motion/contact/siren reading. Persistent
+        // attention unknowns are computed separately only for devices whose
+        // capability contract says such a reading should exist.
+        let unavailableCount = securityDevices.filter {
+            !hasUsableCurrentState($0, snapshot: snapshot)
         }.count
-        let attention = availabilityAttention + activeSirens
+        let currentDevices = attentionDevices.filter {
+            hasUsableCurrentState($0, snapshot: snapshot)
+        }
+        let evidencedDevices = currentDevices.filter(hasSecurityAttentionEvidence)
+        let unknownCount = currentDevices.count - evidencedDevices.count
+
+        let sirenCount = evidencedDevices.filter {
+            $0.state[.sirenActive]?.boolValue == true
+        }.count
+        let motionCount = evidencedDevices.filter {
+            $0.state[.motionDetected]?.boolValue == true
+        }.count
+        let openContactCount = evidencedDevices.filter {
+            $0.state[.contactOpen]?.boolValue == true
+        }.count
+
+        var attentionParts: [String] = []
+        if sirenCount > 0 {
+            attentionParts.append(countText(sirenCount, singular: "siren active", plural: "sirens active"))
+        }
+        if motionCount > 0 {
+            attentionParts.append(countText(motionCount, singular: "device reporting motion", plural: "devices reporting motion"))
+        }
+        if openContactCount > 0 {
+            attentionParts.append(countText(openContactCount, singular: "contact open", plural: "contacts open"))
+        }
+
+        var uncertaintyParts: [String] = []
+        if unavailableCount > 0 {
+            uncertaintyParts.append(countText(unavailableCount, singular: "unavailable", plural: "unavailable"))
+        }
+        if unknownCount > 0 {
+            uncertaintyParts.append(countText(unknownCount, singular: "state unknown", plural: "states unknown"))
+        }
+        if let degradedUncertainty = degradedSecurityUncertaintyText(
+            securityDevices: securityDevices,
+            adapterHealth: snapshot.adapterHealth
+        ) {
+            uncertaintyParts.append(degradedUncertainty)
+        }
+
         let value: String
         if securityDevices.isEmpty {
             value = "No security devices"
-        } else if attention == 0 {
-            value = "No attention"
+        } else if !attentionParts.isEmpty {
+            var attentionValue = attentionParts.joined(separator: " · ")
+            if !uncertaintyParts.isEmpty {
+                attentionValue += " · \(uncertaintyParts.joined(separator: " · "))"
+            }
+            value = attentionValue
+        } else if !uncertaintyParts.isEmpty {
+            value = uncertaintyParts.joined(separator: " · ")
         } else {
-            value = attention == 1 ? "1 needs attention" : "\(attention) need attention"
+            // “Reported” is deliberate evidence wording. It avoids turning the
+            // absence of a persistent attention key into an impossible promise
+            // that no security-relevant event could have occurred elsewhere.
+            value = "No attention reported"
         }
-        var detail = securityDevices.isEmpty ? nil : countText(securityDevices.count)
-        if activeSirens > 0 {
-            detail = [detail, "siren active"].compactMap { $0 }.joined(separator: " · ")
-        }
+
         return SummaryCapsulePresentation(
             kind: .securityCamera,
             title: "Security & cameras",
             valueText: value,
-            detailText: detail,
+            detailText: securityDevices.isEmpty ? nil : countText(securityDevices.count),
             systemImageName: SymbolCatalog.spec(for: .camera).activeName,
-            tone: activeSirens > 0 ? .critical : (attention > 0 ? .warning : .success)
+            tone: securityDevices.isEmpty
+                ? .neutral
+                : (sirenCount > 0 ? .critical : (!attentionParts.isEmpty || !uncertaintyParts.isEmpty ? .warning : .neutral))
         )
     }
 
+    private static func hasSecurityAttentionEvidence(_ device: Device) -> Bool {
+        device.state[.sirenActive]?.boolValue != nil
+            || device.state[.motionDetected]?.boolValue != nil
+            || device.state[.contactOpen]?.boolValue != nil
+    }
+
+    /// Whether a snapshot may be treated as current for aggregate security
+    /// counts. Offline/unknown/stale/unreachable states and blocking
+    /// integration health never become current merely because they contain a
+    /// cached last-known value. Degraded health remains usable for the
+    /// unaffected persistent state that the device actually publishes.
+    private static func hasUsableCurrentState(_ device: Device, snapshot: ShellSnapshot) -> Bool {
+        ShellDeviceAvailability.resolve(
+            device: device,
+            adapterHealth: snapshot.adapterHealth[device.integrationID]
+        ) == .current
+    }
+
+    /// Structured security uncertainty surfaced by degraded adapters. This is
+    /// deliberately capability-based rather than message parsing: Ring event
+    /// history degradation must not be hidden just because no persistent
+    /// motion state exists on the device snapshot.
+    private static func degradedSecurityUncertaintyText(
+        securityDevices: [Device],
+        adapterHealth: [IntegrationID: AdapterHealth]
+    ) -> String? {
+        var eventHistoryUncertain = false
+        var persistentSecurityStateUncertain = false
+        for device in securityDevices {
+            guard let health = adapterHealth[device.integrationID],
+                  health.state == .degraded else {
+                continue
+            }
+            let affected = Set(health.affectedCapabilities)
+            if !affected.isDisjoint(with: [.motionEvents, .dingEvents]) {
+                eventHistoryUncertain = true
+            }
+            if !affected.isDisjoint(with: [.motionSensor, .contactSensor, .siren]) {
+                persistentSecurityStateUncertain = true
+            }
+        }
+
+        if persistentSecurityStateUncertain && eventHistoryUncertain {
+            return "Security state and event history uncertain"
+        }
+        if persistentSecurityStateUncertain {
+            return "Security state uncertain"
+        }
+        if eventHistoryUncertain {
+            return "Event history uncertain"
+        }
+        return nil
+    }
+
     private static func integrationsCapsule(snapshot: ShellSnapshot) -> SummaryCapsulePresentation {
-        let healthValues = snapshot.integrations.map { integration in
-            snapshot.adapterHealth[integration.id] ?? integration.health
+        // Instance-less adapter-health entries can exist while persistence is
+        // still catching up. They are authoritative health signals and must not
+        // vanish from the summary merely because no integration instance row is
+        // available yet.
+        let healthValues: [AdapterHealth]
+        if snapshot.integrations.isEmpty {
+            healthValues = Array(snapshot.adapterHealth.values)
+        } else {
+            healthValues = snapshot.integrations.map { integration in
+                snapshot.adapterHealth[integration.id] ?? integration.health
+            }
         }
         if healthValues.isEmpty {
             return SummaryCapsulePresentation(
@@ -1219,36 +1345,72 @@ enum ShellPresentationFactory {
         let notConfigured = healthValues.filter { $0.state == .notConfigured }.count
         let unsupported = healthValues.filter { $0.state == .unsupported }.count
         let authenticating = healthValues.filter { $0.state == .authenticating }.count
+        let blockingCount = needsAuthentication + offline + unsupported + notConfigured
+        let degradedHealths = healthValues.filter { $0.state == .degraded }
 
         let value: String
-        let detail: String
+        let detail: String?
         let symbol: SymbolSpec
         let tone: SummaryTone
-        if needsAuthentication > 0 {
-            value = needsAuthentication == 1 ? "1 sign-in needed" : "\(needsAuthentication) sign-ins needed"
-            detail = "User action required."
-            symbol = SymbolCatalog.status.authenticationRequired
-            tone = .critical
-        } else if offline > 0 {
-            value = offline == 1 ? "1 offline" : "\(offline) offline"
-            detail = "Cached device state may remain."
-            symbol = SymbolCatalog.status.connectivityOffline
-            tone = .warning
+        if blockingCount > 0 {
+            var composedValue: String
+            if degraded > 0 {
+                // A hard failure must not hide a concurrently degraded
+                // integration. Mixed blocking states use the owner-reviewed
+                // aggregate attention count rather than an overlong primary
+                // headline, while structured degraded-capability uncertainty
+                // remains visible. The capsule is allowed to wrap rather than
+                // compressing critical truth away.
+                composedValue = countText(blockingCount, singular: "needs attention", plural: "need attention")
+                composedValue += " · \(countText(degraded, singular: "degraded", plural: "degraded"))"
+                if let uncertainty = degradedUncertaintyText(healths: degradedHealths) {
+                    composedValue += " · \(uncertainty)"
+                }
+            } else if needsAuthentication == blockingCount {
+                // Preserve the more specific existing copy when every blocking
+                // integration is in the same state and there is no degraded
+                // health state to compose.
+                composedValue = countText(needsAuthentication, singular: "sign-in needed", plural: "sign-ins needed")
+            } else if offline == blockingCount {
+                composedValue = countText(offline, singular: "offline", plural: "offline")
+            } else if unsupported == blockingCount {
+                composedValue = countText(unsupported, singular: "unsupported", plural: "unsupported")
+            } else if notConfigured == blockingCount {
+                composedValue = countText(notConfigured, singular: "not set up", plural: "not set up")
+            } else {
+                composedValue = countText(blockingCount, singular: "needs attention", plural: "need attention")
+            }
+            value = composedValue
+
+            // Keep the existing state-specific explanatory copy for the most
+            // action-relevant blocking state.
+            if needsAuthentication > 0 {
+                detail = "User action required."
+                symbol = SymbolCatalog.status.authenticationRequired
+                tone = .critical
+            } else if offline > 0 {
+                detail = "Cached device state may remain."
+                symbol = SymbolCatalog.status.connectivityOffline
+                tone = .warning
+            } else if unsupported > 0 {
+                detail = "Unsupported integrations cannot control devices."
+                symbol = SymbolCatalog.status.criticalUnsupported
+                tone = .critical
+            } else {
+                detail = "Open Integrations to continue."
+                symbol = SymbolCatalog.status.add
+                tone = degraded > 0 ? .warning : .neutral
+            }
         } else if degraded > 0 {
-            value = degraded == 1 ? "1 degraded" : "\(degraded) degraded"
-            detail = "Some capabilities may be uncertain."
+            var composedValue = countText(degraded, singular: "degraded", plural: "degraded")
+            let uncertainty = degradedUncertaintyText(healths: degradedHealths)
+            if let uncertainty {
+                composedValue += " · \(uncertainty)"
+            }
+            value = composedValue
+            detail = uncertainty == nil ? "Some capabilities may be uncertain." : nil
             symbol = SymbolCatalog.status.warningDegraded
             tone = .warning
-        } else if unsupported > 0 {
-            value = unsupported == 1 ? "1 unsupported" : "\(unsupported) unsupported"
-            detail = "Unsupported integrations cannot control devices."
-            symbol = SymbolCatalog.status.criticalUnsupported
-            tone = .critical
-        } else if notConfigured > 0 {
-            value = notConfigured == 1 ? "1 not set up" : "\(notConfigured) not set up"
-            detail = "Open Integrations to continue."
-            symbol = SymbolCatalog.status.add
-            tone = .neutral
         } else if authenticating > 0 {
             value = "Signing in…"
             detail = "Authentication is in progress."
@@ -1268,6 +1430,85 @@ enum ShellPresentationFactory {
             systemImageName: symbol.activeName,
             tone: tone
         )
+    }
+
+    /// Compact structured uncertainty text for degraded integrations. This
+    /// deliberately uses `affectedCapabilities` rather than copying adapter
+    /// messages into normal UI: backend messages can contain implementation
+    /// detail, while the capability list is stable product meaning. The names
+    /// intentionally adapt, rather than reuse verbatim, the title-case row
+    /// labels in `IntegrationHealthCopyMapper.displayName` so the capsule keeps
+    /// the owner-reviewed lowercase sentence fragments.
+    private static func degradedUncertaintyText(healths: [AdapterHealth]) -> String? {
+        var orderedCapabilities: [CapabilityKind] = []
+        for capability in CapabilityKind.allCases {
+            if healths.contains(where: { $0.affectedCapabilities.contains(capability) }) {
+                orderedCapabilities.append(capability)
+            }
+        }
+        guard !orderedCapabilities.isEmpty else { return nil }
+
+        // Ring motion and ding history are one product concept. Collapse them
+        // even when another degraded capability (for example camera media in
+        // Ring's native no-live-view baseline) is present, while preserving a
+        // partially degraded single event stream as its precise capability.
+        let hasCompleteEventHistoryDegradation = orderedCapabilities.contains(.motionEvents)
+            && orderedCapabilities.contains(.dingEvents)
+        var names: [String] = []
+        for capability in orderedCapabilities {
+            if hasCompleteEventHistoryDegradation {
+                if capability == .motionEvents {
+                    names.append("event history")
+                    continue
+                }
+                if capability == .dingEvents {
+                    continue
+                }
+            }
+            names.append(capabilityUncertaintyName(capability))
+        }
+
+        guard let first = names.first else { return nil }
+        if names.count == 1 {
+            return "\(first) uncertain"
+        }
+        if names.count == 2 {
+            return "\(names[0]) and \(names[1]) uncertain"
+        }
+        let leading = names.dropLast().joined(separator: ", ")
+        return "\(leading) and \(names[names.count - 1]) uncertain"
+    }
+
+    private static func capabilityUncertaintyName(_ capability: CapabilityKind) -> String {
+        switch capability {
+        case .power: return "power state"
+        case .brightness: return "brightness"
+        case .colorHSV: return "colour"
+        case .colorTemperature: return "colour temperature"
+        case .lightEffect: return "light effects"
+        case .thermostat: return "thermostat state"
+        case .heatingBoost: return "heating boost"
+        case .heatOnDemand: return "Heat on Demand"
+        case .hotWater: return "hot water"
+        case .camera: return "camera media"
+        case .motionSensor: return "motion sensing"
+        case .temperatureSensor: return "temperature readings"
+        case .humiditySensor: return "humidity readings"
+        case .motionEvents: return "motion history"
+        case .dingEvents: return "doorbell history"
+        case .battery: return "battery readings"
+        case .connectivity: return "connectivity"
+        case .energyMetering: return "energy readings"
+        case .contactSensor: return "contact state"
+        case .cameraLight: return "camera light"
+        case .siren: return "siren state"
+        }
+    }
+
+    private static func countText(_ count: Int, singular: String, plural: String) -> String {
+        // The count is always explicit, so invariant English participles such
+        // as “degraded” remain truthful. Nouns use their plural.
+        count == 1 ? "1 \(singular)" : "\(count) \(plural)"
     }
 
 }

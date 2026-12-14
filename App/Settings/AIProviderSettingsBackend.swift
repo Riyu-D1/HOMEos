@@ -15,8 +15,8 @@ protocol AIProviderSettingsBackend: Sendable {
     func setAIProviderAPIKey(_ apiKey: String?, for providerKind: AIProviderKind) async throws
 }
 
-/// Production bridge retained for the later shell-settings wiring PR. This
-/// file does not install the bridge into app startup or navigation.
+/// Production bridge used by the shell settings destination. Shell startup
+/// and navigation own when this destination is visible; writes remain explicit.
 struct HomeControllerAIProviderSettingsBackend: AIProviderSettingsBackend {
     let controller: HomeController
 
