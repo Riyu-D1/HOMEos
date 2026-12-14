@@ -41,7 +41,31 @@ final class HOMEosUITests: XCTestCase {
 
         XCTAssertGreaterThanOrEqual(sidebar.frame.width, 260)
         XCTAssertLessThanOrEqual(sidebar.frame.width, 280)
-        XCTAssertGreaterThanOrEqual(dashboard.frame.width, 748)
+        let tile = element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp")
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        if app.frame.width > app.frame.height {
+            // The dashboard accessibility identifier is deliberately attached
+            // to the whole surface and can be reported at scene width by the
+            // accessibility hierarchy. Derive the detail surface's leading
+            // edge from the first tile instead: tiles always start after the
+            // owner-required 20 pt detail margin. Width arithmetic still uses
+            // the real measured detail width rather than a device constant.
+            let detailLeadingEdge = tile.frame.minX - 20
+            let detailWidth = app.frame.width - detailLeadingEdge
+            XCTAssertGreaterThanOrEqual(
+                detailWidth,
+                748,
+                "Landscape detail width must preserve the owner's four-column minimum at 1024x768"
+            )
+            let contentWidth = detailWidth - 40
+            let expectedFourColumnWidth = (contentWidth - 36) / 4
+            XCTAssertEqual(
+                tile.frame.width,
+                expectedFourColumnWidth,
+                accuracy: 2,
+                "Landscape detail width \(detailWidth) must render four columns at the owner-required width (app=\(app.frame), sidebar=\(sidebar.frame), tile=\(tile.frame)), not fall back to the portrait cap"
+            )
+        }
     }
 
     func testSidebarFavouritesAndDeviceDetailOpenInSampleMode() throws {
