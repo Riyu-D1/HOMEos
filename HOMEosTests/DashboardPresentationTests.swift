@@ -304,6 +304,22 @@ struct DashboardPresentationTests {
         #expect(integrations?.emphasis == .warning)
     }
 
+    @Test func mixedBlockingAndDegradedIntegrationHealthKeepsBothStatesVisible() {
+        let health: [IntegrationID: AdapterHealth] = [
+            SampleHomeData.tapoIntegrationID: AdapterHealth(state: .offline),
+            SampleHomeData.hiveIntegrationID: AdapterHealth(state: .ready),
+            SampleHomeData.ringIntegrationID: AdapterHealth(
+                state: .degraded,
+                affectedCapabilities: [.motionEvents, .dingEvents]
+            )
+        ]
+        let presentation = presentation(adapterHealth: health)
+        let integrations = presentation.summaryCapsules.first { $0.kind == .integrationHealth }
+
+        #expect(integrations?.value == "1 needs attention · 1 degraded · event history uncertain")
+        #expect(integrations?.emphasis == .warning)
+    }
+
     @Test func degradedRingEventHistoryMakesSecurityAttentionUncertaintyExplicit() {
         var health = SampleHomeData.adapterHealth
         health[SampleHomeData.ringIntegrationID] = AdapterHealth(

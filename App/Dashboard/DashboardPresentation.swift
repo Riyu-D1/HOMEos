@@ -400,10 +400,21 @@ enum DashboardPresenter {
         let readyCount = healths.filter { $0.state == .ready }.count
 
         if blockingCount > 0 {
+            var value = countText(blockingCount, singular: "needs attention", plural: "need attention")
+            // A hard failure must not hide a concurrently degraded integration.
+            // Structured degraded-capability uncertainty remains visible even
+            // in mixed health states; the capsule is allowed to wrap rather
+            // than compressing critical truth away.
+            if degradedCount > 0 {
+                value += " · \(countText(degradedCount, singular: "degraded", plural: "degraded"))"
+                if let uncertainty = degradedUncertaintyText(healths: healths.filter { $0.state == .degraded }) {
+                    value += " · \(uncertainty)"
+                }
+            }
             return capsule(
                 .integrationHealth,
                 title: "Integrations",
-                value: countText(blockingCount, singular: "needs attention", plural: "need attention"),
+                value: value,
                 symbol: "puzzlepiece",
                 emphasis: .warning
             )
