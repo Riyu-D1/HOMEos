@@ -5,7 +5,7 @@
 **Target:** iPad mini 4 (A8, 2 GB RAM), iPadOS 15.8 maximum, deployment target iOS/iPadOS 15.0  
 **Primary behavioural references:** Home Assistant core commit `0d4b17d2527c431d554a4afa99515e45317500d4` and the exact integration dependency pins documented in `docs/research.md`
 
-This document is the implementation contract for the backend/core. It deliberately excludes the SwiftUI frontend. The frontend will consume the `HomeCore` facade and the contract in `docs/frontend-contract.md`.
+This document is the implementation contract for the backend/core, with a concise description of the now-implemented app shell in section 14A. The detailed backend/UI boundary remains `docs/frontend-contract.md`; the normative visual/interaction authority is `docs/design/design-system.md`.
 
 ---
 
@@ -42,11 +42,13 @@ This document is the implementation contract for the backend/core. It deliberate
 ```mermaid
 flowchart LR
     subgraph iPad["iPad mini 4 · iPadOS 15"]
-        UI["SwiftUI frontend\n(built later)"]
+        UI["SwiftUI app shell\n(dashboard, detail, Ask bar)"]
+        AC["HomeAppCore package\nmain-actor HomeStore"]
         HC["HomeCore Swift package\nfacade + adapters + persistence + AI"]
         KC["Keychain\n(credentials/tokens)"]
         DB[("SQLite\nGRDB cache/history/settings")]
-        UI <-->|HomeController API, AsyncStream| HC
+        UI <-->|value presentations + narrow actions| AC
+        AC <-->|HomeController API, AsyncStream| HC
         HC <-->|secrets only| KC
         HC <-->|non-secret state/history| DB
     end
@@ -90,14 +92,29 @@ Sources/
     Networking/          # HTTP/UDP abstractions, retry, timeout
     AI/                  # provider protocol, tools, confirmation pipeline
     HomeController.swift # public facade
+  HomeAppCore/
+                         # main-actor app model: HomeStore command pipeline,
+                         # app-local favourites, sorting/grouping, sample data
+  HomeCoreCLI/           # testable CLI implementation used by homecore-cli
   homecore-cli/
     Commands/            # test/debug commands for real-device validation
+App/                     # iPad SwiftUI app target (Xcode project, not SPM)
+  Shell/                 # dashboard, navigation, tiles, summary capsules, settings
+  DeviceDetail/          # capability detail surfaces and pill-slider controls
+  Activity/              # activity timeline projection
+  AskHome/               # Ask HOMEos command bar and confirmation flow
+  Integrations/          # integration list/detail/authentication UI
+  DesignSystem/          # serialized theme tokens, grid math, symbols, contrast
+  Diagnostics/           # advanced backend diagnostics surface
 Tests/
   HomeCoreTests/
     Fixtures/
       tapo/              # clearly labelled synthetic protocol fixtures
       hive/              # adapted MIT pyhive fixture data + attribution
       ring/              # adapted MIT ring-client-api fixture data + attribution
+  HomeAppCoreTests/      # app-model command/snapshot pipeline tests
+HOMEosTests/             # app-target unit tests (Swift Testing)
+HOMEosUITests/           # XCUIApplication shell/geometry tests on --sample-ui
 scripts/                 # IPA/CI/helper scripts
 docs/
 ```
@@ -237,6 +254,11 @@ public enum DeviceCommand: Codable, Sendable {
     case setHotWaterMode(HotWaterMode)
     case startHotWaterBoost(minutes: Int)
     case stopHotWaterBoost
+    case setHeatOnDemand(Bool)
+    case setLightEffect(name: String, brightness: Int?)
+    case clearLightEffect
+    case setCameraLight(Bool)
+    case setSiren(Bool)
 }
 ```
 
@@ -248,7 +270,7 @@ Every command returns `CommandResult` with:
 - integration-specific diagnostic code, if any;
 - no credential or raw secret material.
 
-Sensitive commands are not blocked at this layer; they are marked sensitive and intercepted deterministically in the AI/UI workflow before adapter execution. Examples: thermostat/hot-water changes, intercom unlock, siren/light security controls, bulk actions and destructive settings.
+Sensitive commands are not blocked at this layer; they are marked sensitive and intercepted deterministically in the AI/UI workflow before adapter execution. Examples: thermostat/hot-water changes, heating boost, Heat on Demand and siren on/off; bulk AI actions are gated by the approval pipeline even when individual commands are ordinary.
 
 ---
 
@@ -521,7 +543,7 @@ Heating/TRV and hot-water schedules are implemented as adapter-specific `HiveSch
 
 Writes are deliberately conservative: validate the complete week and heating temperature range, replace the whole week in one request, force a whole-home refresh and compare the stored week exactly because upstream pyhive warns Hive can echo success while ignoring schedule writes. A mismatch throws; callers must not treat the write as applied. Account-minute offsets remain local-time values annotated with the account timezone; temperature conversion stays at the Celsius/Fahrenheit wire boundary.
 
-Explicitly out of the first Hive capability scope: `nathermostat` (present in the fixture but absent from pinned HA's supported product map), Sense smoke/CO/glass/bark detection, siren/alarm control, standalone hub diagnostics, Hive actions and Heat on Demand. These must be added deliberately with accurate capability types rather than pretending they are motion, power or thermostat features.
+Explicitly out of the first Hive capability scope: `nathermostat` (present in the fixture but absent from pinned HA's supported product map), Sense smoke/CO/glass/bark detection, siren/alarm control, standalone hub diagnostics and Hive actions. These must be added deliberately with accurate capability types rather than pretending they are motion, power or thermostat features.
 
 ---
 
@@ -806,9 +828,59 @@ Implementation rules:
 
 ---
 
+## 14A. App shell architecture
+
+The iPad app target now implements the product shell on top of the facade. Three layers have deliberately different responsibilities:
+
+```mermaid
+flowchart TB
+    VIEWS["App/ SwiftUI views\nshell, detail, activity, Ask, integrations, settings"]
+    SM["HomeStoreShellModel (App)\ncaches ShellPresentationFactory output\n+ narrow ShellActions write surface"]
+    STORE["HomeStore (HomeAppCore)\n@MainActor command pipeline"]
+    COORD["Narrow coordinators\nintegrations, Ask, AI settings"]
+    HC["HomeController facade (HomeCore)"]
+    VIEWS -->|observes presentations,\nsends explicit actions| SM
+    VIEWS -->|explicit operations only| COORD
+    SM -->|reads snapshots, forwards writes| STORE
+    STORE --> HC
+    COORD --> HC
+```
+
+### Responsibilities
+
+- **HomeCore** owns all backend truth: adapters, persistence, credentials, the AI provider/confirmation pipeline, health and events. It stays free of SwiftUI/UIKit.
+- **HomeAppCore** (`HomeStore`) is the single main-actor application model. It subscribes to `eventStream()` before seeding initial snapshots, treats every event as an invalidation hint rather than a payload, coalesces bursts (trailing-edge, about 200 ms) and re-reads authoritative controller snapshots. It owns the write path: validation, duplicate prevention, sensitive-command gating, optimistic pending overlays with bounded timeout/rollback, and post-execution reconciliation against confirmed snapshots. App-local favourites are persisted in UserDefaults because HomeCore has no favourite model yet — a recorded contract gap, not backend state.
+- **The app shell** (`App/`) renders pure value presentations computed by `ShellPresentationFactory` on snapshot invalidation rather than inside every `body` evaluation, and reaches the backend only through the narrow `ShellActions`/coordinator surfaces. Views never receive adapters, persistence, credentials or provider objects.
+
+### Single write path
+
+There is exactly one `HomeStore` per running app, created once at startup against the one `HomeController`. Every device write — tile power toggles, detail controls, sensitive confirmations — enters through `HomeStore.submitCommand`; sensitive commands (thermostat/hot-water/boost/Heat-on-Demand/siren) produce a single-use `.confirmationRequired` request that only `approveSensitiveCommand(id:)` can execute, so confirmation UI is bound to the exact request shown. AI-approved execution uses the separate `executeExternallyApprovedCommand` path, which exists only for callers that already durably recorded user approval (the AI confirmation pipeline); it still routes through the same validation, duplicate prevention, pending presentation and error reconciliation, and never creates a second implicit confirmation.
+
+### AI proposal/confirmation flow in the app
+
+The Ask HOMEos bar is a one-shot command planner surface, not a chat feed. `AskHomeCoordinator` holds UI-local loading state only; each operation lazily constructs the configured `AIAssistantService` through `HomeController.makeConfiguredAIAssistantService(commandExecutor:)` so provider/key settings changes never leave a stale provider behind the bar. Sensitive or multi-command proposals surface as durable pending confirmations rendering the exact canonical command list for explicit approve/reject; restored pending confirmations are reloaded at dashboard appearance without contacting a provider. Provider API keys live only in Keychain behind `HomeController.setAIProviderAPIKey`; the app's settings surface sees occupancy booleans (`hasOpenAIAPIKey`/`hasAnthropicAPIKey`), never key bytes. User-configured custom endpoints must be complete HTTPS URLs without embedded credentials, because the configured key is sent to that endpoint as a bearer credential.
+
+### Secure credential boundaries in the app
+
+Integration authentication UI passes usernames/passwords/one-time codes/refresh tokens directly into the adapter authentication continuation through the integrations coordinator; secrets are persisted only by HomeCore behind `CredentialStore`/Keychain. App state, UserDefaults, the sample data and shell presentations carry no secrets. The exception-that-is-not-one is the app-local favourites store, which persists only opaque device IDs.
+
+### Integration and activity projection
+
+`IntegrationSettingsCoordinator` adapts `HomeController` integration/health snapshots for the settings UI and owns generation-safe reloading and authentication state; the shell invalidates it through the same authoritative store observations rather than copying adapter state around it. The activity timeline maps `HomeController.recentEvents(limit:)` durable history into precomputed rows (relative time and copy resolved at mapping time, no per-row timers); live-only invalidations (`.loadingStateChanged`, `.deviceUpdated`, `.deviceStateChanged`) are deliberately excluded from durable history presentation.
+
+### Sample mode truthfulness
+
+Launching with `--sample-ui` swaps only the shell presentation to a deterministic read-only sample snapshot used by UI tests, screenshots and layout validation. Sample mode does not imitate a backend: actions deliberately do nothing and identify themselves as read-only, the real `HomeController`/`HomeStore` still start underneath, and the diagnostics surface continues to show the live runtime. A production install never enters sample mode.
+
+### Diagnostics
+
+The original UIKit diagnostics controller remains in the app behind **Settings → Advanced → Diagnostics** (and as the automatic fallback if backend startup fails). It keeps the integration sign-in/refresh/sign-out, device list, event log, uptime/memory/battery/thermal counters and the `--self-test-and-exit` simulator smoke path used by `scripts/test-ios-simulator.sh`.
+
+---
+
 ## 15. CLI design
 
-`homecore-cli` exists to validate real devices before the UI. It is not the product UX.
+`homecore-cli` exists to validate real devices independently of the app UI. It is not the product UX.
 
 Implemented commands:
 
@@ -817,9 +889,11 @@ homecore-cli login <tapo|hive|ring> [--username USER]
 homecore-cli login ring --refresh-token
 homecore-cli list <tapo|hive|ring> [--json]
 homecore-cli control <tapo|hive|ring> <device-id-or-name> <command> [args] [--yes]
+homecore-cli schedule hive <device-id-or-name> [--json]
+homecore-cli schedule hive <device-id-or-name> --set-file PATH --yes
 ```
 
-Passwords, verification codes and refresh tokens are collected through hidden controlling-terminal prompts, never as process arguments. Event-tail, AI and adapter-specific media commands remain future validation additions rather than implemented CLI surface.
+Passwords, verification codes and refresh tokens are collected through hidden controlling-terminal prompts, never as process arguments. Schedule read/replace validation is implemented for Hive through `homecore-cli schedule`; event-tail and AI commands remain future validation additions rather than implemented CLI surface. Ring snapshot/recording helpers exist on the adapter API but are not exposed as CLI commands.
 
 Credentials come from interactive prompts or Keychain lookups. Integration passwords and tokens are never written to repository files.
 
@@ -893,5 +967,6 @@ The CLI must be used against the user's real devices before claiming live suppor
 4. Ring native adapter: auth/session/devices/history/media metadata and documented realtime/live-view limits.
 5. AI provider layer and deterministic confirmations.
 6. iOS build/IPA script/CI/progress and frontend contract documentation.
+7. App shell: design-system foundations, `HomeAppCore` app model, integrations/detail/activity/Ask components, landscape-first dashboard shell, settings wiring and truthful summary capsules — merged through PR #67; simulator-validated only, with accessibility polish, the visual-review harness and all physical-hardware validation still open at that point.
 
-No milestone is “done” merely because it compiles; progress docs must distinguish fixture-tested, live-tested and untested behaviour.
+No milestone is “done” merely because it compiles; progress docs must distinguish fixture-tested, live-tested and untested behaviour. Milestone 7 is implemented and merged but not yet validated on the physical iPad mini 4, so its performance/honesty budgets remain acceptance targets rather than verified results.

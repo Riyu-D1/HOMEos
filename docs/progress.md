@@ -1,12 +1,12 @@
 # HOMEos implementation progress
 
-Last updated: 2026-12-13
+Last updated: 2026-12-14
 
 This file is the honest verification log. It distinguishes code that merely exists, behaviour verified against synthetic fixtures/reference vectors, and behaviour verified against real devices or live accounts.
 
 ## Cloud session plan
 
-Ordered next steps for this cloud session:
+Historical record: the ordered plan for the 2026-12-11 backend cloud session, all long since executed. Current forward-looking state is in the frontend milestones section and in `docs/HANDOFF.md`.
 
 1. Reconcile the handoff with this cloud Mac's verified state and commit the correction (this section).
 2. Implement the native Ring baseline adapter and fixture/unit tests: OAuth/token lifecycle, session creation, device/capability mapping, history/event metadata, honest degraded state for push/live view in the native no-bridge baseline.
@@ -93,6 +93,36 @@ The successful live checks were discovery/list/state decoding, P100 power contro
 
 This is a narrow positive LAN verification only. Feature-specific writes beyond P100 power and L900 brightness—including colour, light-effect, energy-metering, hub/child-device and TRV paths—remain fixture-tested rather than live-verified, and iPad/local-network permission behaviour still needs physical validation. Hive live evidence remains limited to the deliberately invalid-login negative path, and Ring positive authentication/device behaviour remains fixture-only.
 
+## Frontend shell milestones — merged 2026-12-13/14
+
+The SwiftUI product frontend is no longer future work: the shell implementation and accessibility polish merged into `main` through PR #68 (merge commit `8eacacc`). GitHub Actions CI (`macos-build-test-ios` on `macos-26`: generated-project drift check, `swift build`, `swift test`, dynamically selected iPad-simulator `xcodebuild test` covering both `HOMEosTests` and `HOMEosUITests`, unsigned IPA build, simulator smoke test) passed on `main` for that head. Verification is simulator/unit/fixture based throughout: **no physical iPad mini 4, real iPadOS 15.8 runtime, TrollStore install or live-account frontend validation has been performed.** Entries in merge order:
+
+| PR | What merged | Verification evidence |
+|---|---|---|
+| #48 | Xcode app pipeline: committed XcodeGen-generated `HOMEos.xcodeproj` from `project.yml`, pinned hash-verified `scripts/install-xcodegen.sh`, generated-project drift check in CI, exact-size-aware `scripts/select-ipad-simulator.py`, generated app icon; restructured `App/` (still a diagnostics-only host at this point — the product shell arrives in #60) | CI workflow steps exist and pass on main; packaging/simulator smoke structural validation |
+| #49 | Design-system foundations in `App/DesignSystem/`: serialized theme tokens, tile fill policy, wallpaper treatment, symbol catalog, grid math, contrast verification, plus the `HOMEosTests` Swift Testing app-test target | App unit tests pin owner-mandated constants and measured contrast ratios |
+| #50 | `HomeAppCore` app-model package: main-actor `HomeStore` over `HomeController` — subscribe-before-seed ordering, invalidation coalescing, authoritative snapshot re-reads, single command write path with validation/duplicate prevention/sensitive gating/optimistic pending/timeout rollback, app-local favourites | `Tests/HomeAppCoreTests/` fake-adapter unit tests |
+| #51 | Xcode 16 synchronized folders for app/test source roots, so adding ordinary source files no longer regenerates the project | Generated-project drift check reproducibility hardening |
+| #52 | Reusable integrations settings and authentication UI: list/detail rows, add/refresh/sign-in flows, authentication continuation sheets, removal confirmation | `HOMEosTests` integration reducer/presentation/coordinator tests with fake backends |
+| #53 | Pending-command confirmation hardening: adapter verification claims honoured for no-op writes | `HomeAppCoreTests` command-pipeline tests |
+| #54, #57 | Reusable device-detail capability controls: pill slider, power/brightness/HSV/colour-temperature/thermostat/hot-water sections, sensitive-command proposals, Ring camera copy without fake live view, explicit pending accessibility state | `HOMEosTests` detail presentation/command-mapper/slider/HSV-conversion tests |
+| #56 | Reusable activity timeline (durable-history-only projection, precomputed rows, no per-row timers) and Ask HOMEos command-bar components with one-shot proposal/confirmation reducer logic | `HOMEosTests` activity/Ask presentation, reducer and coordinator tests |
+| #58 | Secure AI provider configuration backend boundary in HomeCore: occupancy-only configuration snapshots, Keychain-only key writes, HTTPS-only endpoint validation | HomeCore unit tests; no live provider contacted |
+| #60 | Landscape-first product shell: iPadOS-15-safe double-column navigation, compact sidebar, dashboard with room grouping/favourites/summary capsules, floating Ask bar, device detail sheets, `--sample-ui` deterministic read-only sample mode | `HOMEosUITests` geometry tests: compact sidebar width, four-column landscape grid at 1024×768 detail width, portrait cap |
+| #61 | Backend fix: Hive HSV colour writes without an explicit brightness now reuse the device's current brightness state instead of resetting it to 100 | HomeCore fixture tests |
+| #62 | Reusable AI provider settings surface (provider/model/endpoint editing, secure key entry that never echoes stored keys) | `HOMEosTests` AI settings reducer/coordinator tests |
+| #63 | AI command execution bridged through `HomeStore` so approved AI commands share validation, duplicate prevention, pending presentation and error reconciliation instead of bypassing the store | `HomeAppCoreTests` externally-approved-execution tests |
+| #64 | AI endpoint hardening: user-configured endpoints must be complete HTTPS URLs with a host and no embedded credentials/fragments | HomeCore unit tests |
+| #65 | Shell/component integration: reusable destinations wired into the shell, live Ask execution routed through HomeStore, portrait grid UI-test coverage | `HOMEosUITests` extended; CI green at merge |
+| #66 | AI provider settings wired into shell Settings under Ask HOMEos | App unit/UI tests; CI green at merge |
+| #67 | Truthful summary capsules: climate/lights/security/integration capsules report configured state, counts and degradation honestly rather than marketing realtime certainty | `HOMEosTests` presentation tests; CI green on main at the merge commit |
+| #68 | Accessibility and Dynamic Type polish: accessibility-size sidebar labels wrap/stack instead of truncating, Reduce-Motion-aware scrolling and press feedback, increased-contrast control fills, larger-text slider/room-jump behaviour and exact-size AX UI coverage | 243/243 SwiftPM tests, 380/380 hosted app tests and 8/8 exact-size simulator UI tests locally; PR CI green before merge |
+
+Open frontend work at this checkpoint, deliberately **not** claimed above:
+
+- **F9 visual-review/screenshot harness** is in progress locally; nothing visual-review-related is committed or verified.
+- No physical iPad validation of any frontend behaviour: performance budgets, SF Symbols on iPadOS 15.8, composited contrast, VoiceOver, local-network permission and TrollStore installation all remain open hardware gates.
+
 ## Verified locally
 
 | Area | Status | Evidence |
@@ -101,7 +131,7 @@ This is a narrow positive LAN verification only. Feature-specific writes beyond 
 | No-server/no-bridge cleanup | **94/94 tests pass on macOS after cleanup** | `IntegrationKind` is limited to Tapo/Hive/Ring; bridge configuration/auth/event/error cases and Node-bridge ignore rules are removed; architecture/contract no longer describe a HOMEos bridge or Home Assistant-server adapter |
 | HomeController lifecycle refinement | **103/103 tests pass on macOS at its reviewed head** | uniform adapter sign-out, integration removal, room rename/delete with device unassignment, persisted lifecycle/command events, live loading state, replacement-adapter shutdown, and Tapo/Hive start retry after missing credentials are fixed |
 | Facade concurrent loading state | scripted unit tested only | overlapping same-integration refreshes and same-device commands keep their public loading IDs occupied until the last operation finishes; manual refresh APIs are now explicit in the frontend contract |
-| Complete HomeCore test suite | **195 tests in 20 suites pass on this Mac** | `./scripts/test-local.sh` passes after Ring rate-limit backoff, concurrent facade loading, sanitized capture and Ring post-write suppression and parallel facade refresh, diagnostic-redaction, foreground lifecycle/start-retry, Tapo startup classification/fallback/recovery, bounded persistence-retention, adapter-health-deduplication, authentication-failure polling-suspension, bounded live-event-buffering, Tapo hub/power-strip child coverage, SMART list pagination and positive Tapo KLAP transport-fixture validation |
+| Complete Swift package test suite | **243 tests in 24 suites pass on this Mac** | `swift test` passes after Ring rate-limit backoff, concurrent facade loading, sanitized capture and Ring post-write suppression and parallel facade refresh, diagnostic-redaction, foreground lifecycle/start-retry, Tapo startup classification/fallback/recovery, bounded persistence-retention, adapter-health-deduplication, authentication-failure polling-suspension, bounded live-event-buffering, Tapo hub/power-strip child coverage, SMART list pagination, positive Tapo KLAP transport-fixture validation and the app-model command/favourites pipeline tests |
 | Hive SRP release-mode cost | release-build test verified on the cloud arm64 Mac, not on A8 | the focused Hive password-SRP test passes in **0.064 seconds** in a release build versus roughly 18 seconds in unoptimised debug test runs; this confirms the debug cost is dominated by optimisation level, but physical iPad mini 4/A8 release performance still requires measurement |
 | Tapo KLAP v1/v2 crypto | fixture/reference-vector tested | exact upstream-derived vectors for auth hashes, handshake digests, AES-CBC payloads, sequence/signature validation |
 | Tapo AES securePassthrough | scripted fixture tested | RSA-1024 SPKI handshake, fixed 314-byte handshake body/header, PKCS#1 decrypt, login, token URL, encrypted passthrough; fallback login remains available after transport-failure session reset |
@@ -143,14 +173,14 @@ This is a narrow positive LAN verification only. Feature-specific writes beyond 
 | Frontend contract/licensing documentation | documentation complete, not runtime evidence | `docs/frontend-contract.md` and `docs/licenses.md` now exist and describe implemented APIs/gaps/provenance |
 | Unsigned TrollStore IPA script | built and structurally validated locally | `scripts/build-unsigned-ipa.sh` produced `build/unsigned-ipa/HOMEos-unsigned.ipa`; arm64 executable reports minimum iOS 15.0; ad-hoc signature embeds TrollStore keychain/multicast entitlements; signature/entitlement checks now match captured tool output and print the actual evidence if validation fails |
 | iOS simulator smoke test | passed on an available modern iPad simulator | `scripts/test-ios-simulator.sh` installed/launched the smoke shell and observed `HOMEOS_SIMULATOR_TEST: PASS` for HomeCore startup, Keychain CRUD and Security RSA key generation |
-| iPad diagnostics app | implemented and simulator smoke/UI verified; physical validation pending | `App/Diagnostics/DiagnosticsViewController.swift`, hosted by the SwiftUI lifecycle shell in `App/HOMEosApp.swift`, exposes integration sign-in/refresh/sign-out, device state, safe one-touch controls, event log, uptime, current/peak memory, start/current/lowest battery, current/worst thermal state and command counters; `docs/trollstore-debug-install.md` gives exact TrollStore installation steps. No real account/device or physical iPad validation is claimed. |
+| iPad diagnostics app | implemented and simulator smoke/UI verified; physical validation pending | `App/Diagnostics/DiagnosticsViewController.swift`, now hosted inside the product shell behind Settings → Advanced → Diagnostics (and as the startup-failure fallback), exposes integration sign-in/refresh/sign-out, device state, safe one-touch controls, event log, uptime, current/peak memory, start/current/lowest battery, current/worst thermal state and command counters; `docs/trollstore-debug-install.md` gives exact TrollStore installation steps. No real account/device or physical iPad validation is claimed. |
 | Keychain/Security unit tests | pass on macOS | two focused Swift Testing tests cover Keychain CRUD/update/delete and Security RSA key generation |
 | AI assistant command flow | unit tested with scripted providers/HTTP responses | redacted opaque-reference snapshots, OpenAI-compatible/Anthropic request-response shapes, deterministic command parsing/validation, immediate normal commands, sensitive/bulk durable confirmations, approve/reject/expiry, persistence and event publication; no live model account has been contacted |
 | Foreground resume | unit tested | adapters are restarted before refresh after backgrounding |
 
 ## Backend definition-of-done audit — 2026-12-11
 
-This subsection is preserved as the 2026-12-11 audit snapshot; the 2026-12-13 Tapo CLI section above supersedes its Tapo live-validation statements.
+This subsection is preserved as the 2026-12-11 audit snapshot; the 2026-12-13 Tapo CLI section above supersedes its Tapo live-validation statements. Its merge/CI/visibility rows are likewise historical: the repository is now public, the stack and all later work merged into `main`, CI passes on `main`, and the frontend milestones section above is the current state.
 
 | Requirement | Honest status | Evidence/gap |
 |---|---|---|
@@ -210,8 +240,10 @@ The backend implementation therefore reaches the requested code/test/package mil
 
 ## Environment blockers
 
-- Local plain `swift test` fails before running tests with `no such module 'Testing'` because `xcode-select` points at Command Line Tools and the Xcode licence is not accepted. Use `./scripts/test-local.sh` locally; the final run passed 58 tests in 14 suites.
-- Local `xcodebuild`/iOS validation exits 69 until the Xcode licence is accepted with administrator privileges (`sudo xcodebuild -license`). `.github/workflows/ci.yml` now triggers on pull requests, manual dispatches and `main` pushes rather than duplicating push+pull_request jobs for every stacked-branch update. Earlier macOS jobs failed before startup with reported account payment/spending-limit restrictions; newer log fetches return `BlobNotFound`. The same command sequence passes from a clean local checkout, but no hosted CI build/test result is available yet.
+Historical record from the original local Mac, preserved for machines that reproduce the same state; none of this is current on the cloud/CI machines:
+
+- Local plain `swift test` failed before running tests with `no such module 'Testing'` because `xcode-select` pointed at Command Line Tools and the Xcode licence was not accepted. `./scripts/test-local.sh` remains the compatibility fallback for machines in that state.
+- Local `xcodebuild`/iOS validation exited 69 until the Xcode licence was accepted with administrator privileges (`sudo xcodebuild -license`). `.github/workflows/ci.yml` now triggers on pull requests, manual dispatches and `main` pushes rather than duplicating push+pull_request jobs for every stacked-branch update. The early hosted-CI failures (payment/spending-limit startup failures, later `BlobNotFound` log fetches) are resolved history: the repository is public and CI passes on `main`.
 - The Mac's system disk was nearly full during earlier implementation. HOMEos build artifacts were cleaned once with `swift package clean`; no user data was removed. Disk space is sufficient at the time of this update, but the broader disk issue still needs attention.
 
 ## Security and credential handling notes

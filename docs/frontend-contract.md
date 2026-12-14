@@ -1,8 +1,8 @@
 # HOMEos frontend contract
 
-Last updated: 2026-12-11
+Last updated: 2026-12-14
 
-This document is the exact backend contract for the later native SwiftUI phase. It describes what exists now, what the UI may call, and what the UI must not assume. It does not add UI requirements and it does not license use of a web view, server or bridge.
+This document is the exact backend contract for the native SwiftUI app. It describes what exists now, what the UI may call, and what the UI must not assume. It does not add UI requirements and it does not license use of a web view, server or bridge. The first shell implementation now exists in `App/` over the app-side `HomeAppCore` model package; this contract remains the boundary that implementation is held to.
 
 The backend target is iOS/iPadOS 15.0. HomeCore is Swift concurrency (`async`/`await` and `AsyncStream`) and contains no SwiftUI or UIKit types.
 
@@ -183,6 +183,16 @@ try await controller.deleteRoom(id: room.id)
 Room names are trimmed and cannot be empty. Deleting a room does not delete devices; it atomically unassigns them from that room. Multiple-home management is not implemented.
 
 Device room assignment is local HOMEos state. `HomeController` preserves it when adapters refresh full device state.
+
+### Favourites are app-local (contract gap)
+
+HomeCore has no favourite-device model and no synchronization contract. The owner-mandated Favourites section is therefore implemented as app-local state in the first shell milestone: `HomeStore` in the `HomeAppCore` package persists favourite device IDs through `UserDefaultsDeviceFavouritesStore` (UserDefaults key `homeos.favouriteDeviceIDs`). Consequences the UI must keep honest:
+
+- favourites are stored only in this app on this iPad; they do not sync to other devices, other installs or the backend;
+- only opaque device IDs are stored — never credentials or sensitive household data;
+- stale favourite IDs left behind by removed devices are tolerated and filtered out of presentation rather than treated as backend truth.
+
+If a durable cross-device favourite model is ever required, it must be added to HomeCore deliberately rather than improvised in app state.
 
 ---
 
@@ -536,12 +546,11 @@ Messages are intended to be redacted, but UI should present concise copy rather 
 
 Do not design UI that depends on these yet:
 
-- SwiftUI/frontend code itself;
 - conversational/multi-step AI memory, tool-calling loops and on-device inference;
 - multi-home management;
 - Ring realtime push, WebRTC live view or guaranteed missed-event collection while suspended;
 - background execution guarantees;
-- live-account/live-device validation results.
+- live-account/live-device validation results for Hive and Ring beyond the narrow verified paths recorded in `docs/progress.md`.
 
 These are product gaps, not hidden functionality.
 
