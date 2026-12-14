@@ -10,8 +10,8 @@ final class HOMEosUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launchSampleApp() -> XCUIApplication {
-        XCUIDevice.shared.orientation = .landscapeLeft
+    private func launchSampleApp(orientation: UIDeviceOrientation = .landscapeLeft) -> XCUIApplication {
+        XCUIDevice.shared.orientation = orientation
         let app = XCUIApplication()
         app.launchArguments = ["--sample-ui"]
         app.launch()
@@ -49,29 +49,55 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertLessThanOrEqual(sidebar.frame.width, 280)
         let tile = element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp")
         XCTAssertTrue(tile.waitForExistence(timeout: 5))
-        if app.frame.width > app.frame.height {
-            // The dashboard accessibility identifier is deliberately attached
-            // to the whole surface and can be reported at scene width by the
-            // accessibility hierarchy. Derive the detail surface's leading
-            // edge from the first tile instead: tiles always start after the
-            // owner-required 20 pt detail margin. Width arithmetic still uses
-            // the real measured detail width rather than a device constant.
-            let detailLeadingEdge = tile.frame.minX - 20
-            let detailWidth = app.frame.width - detailLeadingEdge
-            XCTAssertGreaterThanOrEqual(
-                detailWidth,
-                748,
-                "Landscape detail width must preserve the owner's four-column minimum at 1024x768"
-            )
-            let contentWidth = detailWidth - 40
-            let expectedFourColumnWidth = (contentWidth - 36) / 4
-            XCTAssertEqual(
-                tile.frame.width,
-                expectedFourColumnWidth,
-                accuracy: 2,
-                "Landscape detail width \(detailWidth) must render four columns at the owner-required width (app=\(app.frame), sidebar=\(sidebar.frame), tile=\(tile.frame)), not fall back to the portrait cap"
-            )
-        }
+        XCTAssertGreaterThan(app.frame.width, app.frame.height, "The landscape-first geometry test must actually launch in landscape")
+        // The dashboard accessibility identifier is deliberately attached
+        // to the whole surface and can be reported at scene width by the
+        // accessibility hierarchy. Derive the detail surface's leading
+        // edge from the first tile instead: tiles always start after the
+        // owner-required 20 pt detail margin. Width arithmetic still uses
+        // the real measured detail width rather than a device constant.
+        let detailLeadingEdge = tile.frame.minX - 20
+        let detailWidth = app.frame.width - detailLeadingEdge
+        XCTAssertGreaterThanOrEqual(
+            detailWidth,
+            748,
+            "Landscape detail width must preserve the owner's four-column minimum at 1024x768"
+        )
+        let contentWidth = detailWidth - 40
+        let expectedFourColumnWidth = (contentWidth - 36) / 4
+        XCTAssertEqual(
+            tile.frame.width,
+            expectedFourColumnWidth,
+            accuracy: 2,
+            "Landscape detail width \(detailWidth) must render four columns at the owner-required width (app=\(app.frame), sidebar=\(sidebar.frame), tile=\(tile.frame)), not fall back to the portrait cap"
+        )
+    }
+
+    func testPortraitDashboardRemainsUsableWithPortraitColumnCap() throws {
+        let app = launchSampleApp(orientation: .portrait)
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+        XCTAssertTrue(element(in: app, identifier: "askHome.commandBar").waitForExistence(timeout: 5))
+        XCTAssertLessThan(app.frame.width, app.frame.height, "The secondary portrait test must actually launch in portrait")
+
+        let tile = element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp")
+        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(tile.frame.minX, 0)
+        XCTAssertLessThanOrEqual(tile.frame.maxX, app.frame.width)
+
+        // Portrait is capped at three columns even though 768 pt could fit
+        // four minimum-width tiles. When the system keeps a compact portrait
+        // sidebar visible, the narrower detail truthfully reduces to two or
+        // one column by the same width arithmetic.
+        let detailLeadingEdge = tile.frame.minX - 20
+        let detailWidth = app.frame.width - detailLeadingEdge
+        let expectedColumns: CGFloat = detailWidth >= 568 ? 3 : (detailWidth >= 388 ? 2 : 1)
+        let expectedTileWidth = (detailWidth - 40 - ((expectedColumns - 1) * 12)) / expectedColumns
+        XCTAssertEqual(
+            tile.frame.width,
+            expectedTileWidth,
+            accuracy: 2,
+            "Portrait width \(detailWidth) must use the portrait column cap without horizontal overflow (app=\(app.frame), tile=\(tile.frame))"
+        )
     }
 
     func testSidebarFavouritesAndDeviceDetailOpenInSampleMode() throws {
