@@ -118,9 +118,15 @@ The SwiftUI product frontend is no longer future work: the shell implementation 
 | #67 | Truthful summary capsules: climate/lights/security/integration capsules report configured state, counts and degradation honestly rather than marketing realtime certainty | `HOMEosTests` presentation tests; CI green on main at the merge commit |
 | #68 | Accessibility and Dynamic Type polish: accessibility-size sidebar labels wrap/stack instead of truncating, Reduce-Motion-aware scrolling and press feedback, increased-contrast control fills, larger-text slider/room-jump behaviour and exact-size AX UI coverage | 243/243 SwiftPM tests, 380/380 hosted app tests and 8/8 exact-size simulator UI tests locally; PR CI green before merge |
 
+### F9 visual-review capture harness — local simulator verification
+
+The F9 harness is implemented by `HOMEosUITests/HOMEosVisualScreenshotTests.swift`, `scripts/capture-visual-screenshots.sh` and the dedicated `HOMEosVisualScreenshots` scheme. It is explicitly opt-in: the ordinary `HOMEos` scheme skips the capture class, while the script builds once, batches passes only by device-wide accessibility state, requires every exact test method to pass, exports result-bundle attachments, strips Xcode's UUID suffixes and enforces deterministic pass names, exact image counts, contiguous numbering, PNG format and exact landscape/portrait dimensions before reporting success.
+
+On 2026-12-14 the full harness completed locally on the exact-size iPad mini 5 device-type simulator (the same 1024×768-point size as the iPad mini 4 target): **14/14 capture passes passed and 34/34 expected PNGs exported**. Landscape images measured 2048×1536 px and portrait images 1536×2048 px. The matrix covers landscape/portrait light and dark dashboards plus detail sheets; the expanded landscape-light activity/integrations/Ring/settings/Ask-keyboard sequence; Increase Contrast, Reduce Transparency and their combination in both appearances; and AX1/AX3/AX5 large-text dashboard/tile-grid captures, including AX3 detail and portrait AX5. Artifacts remain ignored local review evidence under `build/visual-screenshots/artifacts/`; they are not committed baselines, pixel-regression approval, owner visual signoff, physical iPad mini 4 evidence or iPadOS 15.8 runtime validation.
+
 Open frontend work at this checkpoint, deliberately **not** claimed above:
 
-- **F9 visual-review/screenshot harness** is in progress locally; nothing visual-review-related is committed or verified.
+- Owner visual review of the generated F9 captures remains a human design-review step; the harness only produces evidence.
 - No physical iPad validation of any frontend behaviour: performance budgets, SF Symbols on iPadOS 15.8, composited contrast, VoiceOver, local-network permission and TrollStore installation all remain open hardware gates.
 
 ## Verified locally
