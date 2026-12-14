@@ -387,6 +387,127 @@ public actor HomeController {
         await publish(HomeEvent(kind: .integrationRemoved, integrationID: id, summary: "Integration removed: \(integration.displayName)"))
     }
 
+    /// Returns non-secret AI provider settings plus credential-occupancy
+    /// booleans. API key bytes are deliberately never exposed through this
+    /// snapshot; they remain inside `CredentialStore` until provider construction.
+    private func storedAIProviderSettings() async throws -> AIProviderSettings {
+        let values = try await persistence.settings(forKeys: [
+            AISettingsKeys.provider,
+            AISettingsKeys.openAIModel,
+            AISettingsKeys.openAIEndpoint,
+            AISettingsKeys.anthropicModel
+        ])
+        return AIProviderSettings(
+            providerKind: values[AISettingsKeys.provider].flatMap { AIProviderKind(rawValue: $0) },
+            openAIModel: values[AISettingsKeys.openAIModel],
+            openAIEndpoint: values[AISettingsKeys.openAIEndpoint],
+            anthropicModel: values[AISettingsKeys.anthropicModel]
+        ).normalized
+    }
+
+    public func aiProviderConfiguration() async throws -> AIProviderConfiguration {
+        let settings = try await storedAIProviderSettings()
+        return AIProviderConfiguration(
+            settings: settings,
+            hasOpenAIAPIKey: AIProviderConfigurationSupport.string(
+                fromSecretData: try await credentialStore.secret(for: AICredentialKeys.openAIAPIKey)
+            ) != nil,
+            hasAnthropicAPIKey: AIProviderConfigurationSupport.string(
+                fromSecretData: try await credentialStore.secret(for: AICredentialKeys.anthropicAPIKey)
+            ) != nil
+        )
+    }
+
+    /// Replaces the non-secret AI provider settings after input validation.
+    /// Blank model/endpoint values mean “use the provider default”. Custom
+    /// endpoints are validated before persistence and remain HTTPS-only.
+    public func updateAIProviderSettings(_ settings: AIProviderSettings) async throws {
+        let normalized = settings.normalized
+        if normalized.openAIEndpoint != nil {
+            do {
+                _ = try AIProviderConfigurationSupport.endpointURL(
+                    from: normalized.openAIEndpoint,
+                    default: AIProviderConfiguration.defaultOpenAIEndpoint
+                )
+            } catch let error as AIProviderConfigurationError {
+                guard case .invalidEndpoint(let message) = error else {
+                    throw HomeCoreError.commandRejected("Enter a valid HTTPS AI provider endpoint")
+                }
+                throw HomeCoreError.commandRejected(message)
+            } catch {
+                throw HomeCoreError.commandRejected("Enter a valid HTTPS AI provider endpoint")
+            }
+        }
+
+        try await persistence.setSettings([
+            AISettingsKeys.provider: normalized.providerKind?.rawValue,
+            AISettingsKeys.openAIModel: normalized.openAIModel,
+            AISettingsKeys.openAIEndpoint: normalized.openAIEndpoint,
+            AISettingsKeys.anthropicModel: normalized.anthropicModel
+        ])
+    }
+
+    /// Stores or clears one provider API key in the credential store. Passing
+    /// nil or a blank key clears the secret. Keys are treated as opaque bytes;
+    /// they are never written to SQLite, event payloads or diagnostics.
+    public func setAIProviderAPIKey(_ apiKey: String?, for providerKind: AIProviderKind) async throws {
+        let trimmed = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let secretData = trimmed.flatMap { $0.isEmpty ? nil : Data($0.utf8) }
+        let key: CredentialKey
+        switch providerKind {
+        case .openAICompatible:
+            key = AICredentialKeys.openAIAPIKey
+        case .anthropic:
+            key = AICredentialKeys.anthropicAPIKey
+        }
+        try await credentialStore.setSecret(secretData, for: key)
+    }
+
+    /// Constructs an AI service from the securely stored provider selection.
+    /// No provider object is retained by `HomeController`; the caller owns the
+    /// service lifetime and can recreate it after settings change.
+    public func makeConfiguredAIAssistantService(confirmationLifetime: TimeInterval = 300) async throws -> AIAssistantService {
+        let settings = try await storedAIProviderSettings()
+        guard let providerKind = settings.providerKind else {
+            throw HomeCoreError.notConfigured("Choose an AI provider before using Ask HOMEos")
+        }
+
+        let configuration = AIProviderConfiguration(settings: settings)
+
+        // Read only the selected provider's credential. Besides minimizing
+        // secret exposure, this prevents an unrelated unavailable/corrupt
+        // keychain item from blocking the configured provider.
+        let openAIAPIKey: String?
+        let anthropicAPIKey: String?
+        switch providerKind {
+        case .openAICompatible:
+            openAIAPIKey = AIProviderConfigurationSupport.string(
+                fromSecretData: try await credentialStore.secret(for: AICredentialKeys.openAIAPIKey)
+            )
+            anthropicAPIKey = nil
+        case .anthropic:
+            openAIAPIKey = nil
+            anthropicAPIKey = AIProviderConfigurationSupport.string(
+                fromSecretData: try await credentialStore.secret(for: AICredentialKeys.anthropicAPIKey)
+            )
+        }
+        let provider: any AICommandProvider
+        do {
+            provider = try AIProviderConfigurationSupport.makeProvider(
+                kind: providerKind,
+                configuration: configuration,
+                openAIAPIKey: openAIAPIKey,
+                anthropicAPIKey: anthropicAPIKey
+            )
+        } catch let error as AIProviderConfigurationError {
+            guard case .invalidEndpoint(let message) = error else {
+                throw HomeCoreError.notConfigured("Stored AI provider endpoint must be a valid HTTPS URL")
+            }
+            throw HomeCoreError.notConfigured(message)
+        }
+        return makeAIAssistantService(provider: provider, confirmationLifetime: confirmationLifetime)
+    }
+
     public func makeAIAssistantService(provider: any AICommandProvider, confirmationLifetime: TimeInterval = 300) -> AIAssistantService {
         AIAssistantService(controller: self, persistence: persistence, provider: provider, confirmationLifetime: confirmationLifetime)
     }
