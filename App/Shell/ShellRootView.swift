@@ -1,0 +1,210 @@
+import SwiftUI
+import HomeAppCore
+import HomeCore
+
+private struct ShellSelectedDevice: Identifiable, Hashable {
+    var id: DeviceID
+}
+
+/// iPadOS-15-safe product shell root: a double-column `NavigationView` with a
+/// compact sidebar. It deliberately uses neither `NavigationSplitView` nor
+/// `NavigationStack`, both unavailable on the iPadOS 15 deployment target.
+struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent: View>: View {
+    @ObservedObject var shellModel: ShellModel
+    let startupMessage: String?
+    let startupError: String?
+    let diagnosticsContent: DiagnosticsContent
+
+    @State private var selection: ShellDestination? = .dashboard
+    @State private var selectedDevice: ShellSelectedDevice?
+
+    var body: some View {
+        GeometryReader { rootGeometry in
+            // Measure the whole scene before `NavigationView` removes the
+            // sidebar width. At the owner-critical 1024×768 landscape size the
+            // detail column is only about 754 pt wide and is therefore slightly
+            // narrower than it is tall; measuring the detail itself would
+            // incorrectly apply the portrait three-column cap. Width-based
+            // column arithmetic still happens inside the dashboard, so this is
+            // only the interface-orientation cap, not a fixed device frame.
+            let gridOrientation: TileGridOrientation = rootGeometry.size.width < rootGeometry.size.height
+                ? .portrait
+                : .landscape
+            NavigationView {
+                sidebar(gridOrientation: gridOrientation)
+                detailView(for: selection ?? .dashboard, gridOrientation: gridOrientation)
+            }
+            .navigationViewStyle(DoubleColumnNavigationViewStyle())
+            .onChange(of: shellModel.presentation.sidebarRooms) { rooms in
+                selection = ShellNavigationPresentation.sanitizedSelection(
+                    selection,
+                    availableRooms: rooms
+                )
+            }
+            .sheet(item: $selectedDevice) { selected in
+                DeviceDetailSheetHost(
+                    shellModel: shellModel,
+                    deviceID: selected.id,
+                    dismiss: {
+                        selectedDevice = nil
+                    }
+                )
+            }
+        }
+    }
+
+    private func sidebar(gridOrientation: TileGridOrientation) -> some View {
+        List {
+            Section {
+                fixedDestinationLink(.dashboard, systemImage: "house.fill", gridOrientation: gridOrientation)
+                fixedDestinationLink(.favourites, systemImage: "star.fill", gridOrientation: gridOrientation)
+                fixedDestinationLink(.activity, systemImage: SymbolCatalog.status.staleHistoryDelayed.activeName, gridOrientation: gridOrientation)
+                fixedDestinationLink(.integrations, systemImage: SymbolCatalog.status.connectivityOnline.activeName, gridOrientation: gridOrientation)
+                fixedDestinationLink(.settings, systemImage: SymbolCatalog.status.settings.activeName, gridOrientation: gridOrientation)
+            }
+
+            Section("Rooms") {
+                if shellModel.presentation.sidebarRooms.isEmpty {
+                    Text("No rooms yet")
+                        .font(.callout)
+                        .foregroundColor(Theme.Colors.textSecondary.color)
+                        .accessibilityIdentifier("shell.sidebar.noRooms")
+                } else {
+                    ForEach(shellModel.presentation.sidebarRooms) { room in
+                        roomDestinationLink(room, gridOrientation: gridOrientation)
+                    }
+                }
+            }
+        }
+        .listStyle(SidebarListStyle())
+        .frame(width: ShellLayout.sidebarWidth)
+        .background(SidebarWidthConfigurator())
+        .navigationTitle("HOMEos")
+        .accessibilityIdentifier("shell.sidebar")
+    }
+
+    private func fixedDestinationLink(_ destination: ShellDestination, systemImage: String, gridOrientation: TileGridOrientation) -> some View {
+        NavigationLink(
+            destination: detailView(for: destination, gridOrientation: gridOrientation),
+            tag: destination,
+            selection: $selection
+        ) {
+            Label(destination.title, systemImage: systemImage)
+        }
+        .accessibilityIdentifier("shell.sidebar.fixed.\(destination.id)")
+    }
+
+    private func roomDestinationLink(_ room: SidebarRoomPresentation, gridOrientation: TileGridOrientation) -> some View {
+        let destination = ShellNavigationPresentation.destination(forRoomGroup: room.key)
+        return NavigationLink(
+            destination: detailView(for: destination, gridOrientation: gridOrientation),
+            tag: destination,
+            selection: $selection
+        ) {
+            Label {
+                HStack {
+                    Text(room.title)
+                        .lineLimit(1)
+                    Spacer(minLength: Theme.Spacing.headerToContent)
+                    Text(room.countText)
+                        .font(.footnote)
+                        .foregroundColor(Theme.Colors.textSecondary.color)
+                }
+            } icon: {
+                Image(systemName: "square.grid.2x2")
+            }
+        }
+        .accessibilityIdentifier("shell.sidebar.\(destination.id)")
+    }
+
+    @ViewBuilder
+    private func detailView(for destination: ShellDestination, gridOrientation: TileGridOrientation) -> some View {
+        switch ShellNavigationPresentation.detailKind(for: destination) {
+        case .dashboard(let focus):
+            DashboardView(
+                presentation: shellModel.presentation.dashboard,
+                focusRoom: focus,
+                gridOrientation: gridOrientation,
+                actions: shellModel.actions,
+                opensDetail: openDevice
+            )
+        case .favourites:
+            FavouritesView(
+                presentation: shellModel.presentation.favourites,
+                gridOrientation: gridOrientation,
+                actions: shellModel.actions,
+                opensDetail: openDevice
+            )
+        case .activity:
+            ActivityView(
+                rows: shellModel.presentation.activityRows,
+                emptyText: shellModel.presentation.activityEmptyText,
+                footerText: shellModel.presentation.activityFooterText
+            )
+        case .integrations:
+            IntegrationsView(
+                rows: shellModel.presentation.integrations,
+                diagnosticsContent: diagnosticsContent
+            )
+        case .settings:
+            SettingsView(
+                startupMessage: startupMessage,
+                startupError: startupError,
+                isSampleMode: shellModel.isSampleMode,
+                diagnosticsContent: diagnosticsContent
+            )
+        }
+    }
+
+    private func openDevice(_ deviceID: DeviceID) {
+        selectedDevice = ShellSelectedDevice(id: deviceID)
+    }
+}
+
+/// Sheet host keyed by device identity while continuing to observe the shell
+/// model. SwiftUI sheet content closures are not a reliable place to capture a
+/// one-off presentation value: pending/error/favourite changes must remain
+/// truthful while the sheet is open, so the observed model is the source.
+private struct DeviceDetailSheetHost<ShellModel: ShellPresentationProviding>: View {
+    @ObservedObject var shellModel: ShellModel
+    let deviceID: DeviceID
+    let dismiss: () -> Void
+
+    var body: some View {
+        if let detail = shellModel.presentation.detailsByDeviceID[deviceID] {
+            DeviceDetailSheet(detail: detail, actions: shellModel.actions)
+        } else {
+            VStack(spacing: Theme.Spacing.sectionSpacing) {
+                Spacer()
+                Text("This device is no longer available.")
+                    .font(.body)
+                    .foregroundColor(Theme.Colors.textPrimary.color)
+                    .multilineTextAlignment(.center)
+                Button("Done", action: dismiss)
+                    .buttonStyle(.shellSecondary)
+                Spacer()
+            }
+            .padding(Theme.Detail.outerPadding)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Theme.Colors.surface.color.ignoresSafeArea())
+        }
+    }
+}
+
+/// Observed production container. The nested shell model publishes cached,
+/// precomputed presentations; `ShellRootView` remains a value renderer.
+struct LiveShellRootContainer<DiagnosticsContent: View>: View {
+    @ObservedObject var shellModel: HomeStoreShellModel
+    let startupMessage: String?
+    let startupError: String?
+    let diagnosticsContent: DiagnosticsContent
+
+    var body: some View {
+        ShellRootView(
+            shellModel: shellModel,
+            startupMessage: startupMessage,
+            startupError: startupError,
+            diagnosticsContent: diagnosticsContent
+        )
+    }
+}

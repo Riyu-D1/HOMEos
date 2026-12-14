@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		864CEEB7D8568768A1C7063B /* HomeCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5C9FDF341557CBD4D13447FF /* HomeCore */; };
+		F098C9B97A9262D609DDF006 /* HomeAppCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2B312AA3E095488DD18D70BE /* HomeAppCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -85,6 +86,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				864CEEB7D8568768A1C7063B /* HomeCore in Frameworks */,
+				F098C9B97A9262D609DDF006 /* HomeAppCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -141,6 +143,7 @@
 			name = HOMEos;
 			packageProductDependencies = (
 				5C9FDF341557CBD4D13447FF /* HomeCore */,
+				2B312AA3E095488DD18D70BE /* HomeAppCore */,
 			);
 			productName = HOMEos;
 			productReference = 8B616D7EBBF1DEED9BE5C044 /* HOMEos.app */;
@@ -619,6 +622,11 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		2B312AA3E095488DD18D70BE /* HomeAppCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5F6C2182365DBF5DCB6DC594 /* XCLocalSwiftPackageReference "." */;
+			productName = HomeAppCore;
+		};
 		5C9FDF341557CBD4D13447FF /* HomeCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = 5F6C2182365DBF5DCB6DC594 /* XCLocalSwiftPackageReference "." */;

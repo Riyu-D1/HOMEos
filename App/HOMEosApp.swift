@@ -1,4 +1,5 @@
 import SwiftUI
+import HomeAppCore
 import HomeCore
 import Security
 import Darwin
@@ -11,14 +12,41 @@ struct HOMEosApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                Color("LaunchBackground")
-                    .ignoresSafeArea()
-                DiagnosticsView(
-                    controller: model.controller,
-                    startupMessage: model.startupMessage,
-                    startupError: model.startupError,
-                    isActive: scenePhase == .active
-                )
+                if let shellModel = model.shellModel {
+                    let diagnostics = DiagnosticsView(
+                        controller: model.controller,
+                        startupMessage: model.startupMessage,
+                        startupError: model.startupError,
+                        isActive: scenePhase == .active
+                    )
+                    if model.usesSampleUI {
+                        ShellRootView(
+                            shellModel: model.sampleShellModel,
+                            startupMessage: model.startupMessage,
+                            startupError: model.startupError,
+                            diagnosticsContent: diagnostics
+                        )
+                    } else {
+                        LiveShellRootContainer(
+                            shellModel: shellModel,
+                            startupMessage: model.startupMessage,
+                            startupError: model.startupError,
+                            diagnosticsContent: diagnostics
+                        )
+                    }
+                } else if model.startupError != nil {
+                    // Startup failure is exactly the advanced diagnostic case:
+                    // preserve the pre-shell diagnostic fallback instead of
+                    // trapping the user behind an unreachable Settings link.
+                    DiagnosticsView(
+                        controller: model.controller,
+                        startupMessage: model.startupMessage,
+                        startupError: model.startupError,
+                        isActive: scenePhase == .active
+                    )
+                } else {
+                    StartupView(startupError: model.startupError)
+                }
             }
             .onChange(of: scenePhase) { newPhase in
                 switch newPhase {
@@ -39,8 +67,13 @@ struct HOMEosApp: App {
 @MainActor
 final class HOMEosAppModel: ObservableObject {
     @Published private(set) var controller: HomeController?
+    @Published private(set) var store: HomeStore?
+    @Published private(set) var shellModel: HomeStoreShellModel?
     @Published private(set) var startupMessage: String?
     @Published private(set) var startupError: String?
+
+    let usesSampleUI = CommandLine.arguments.contains("--sample-ui")
+    lazy var sampleShellModel = SampleShellModel()
 
     private var startupTask: Task<Void, Never>?
     private var lifecycleTask: Task<Void, Never>?
@@ -67,11 +100,11 @@ final class HOMEosAppModel: ObservableObject {
         let previous = lifecycleTask
         lifecycleTask = Task { [weak self] in
             await previous?.value
-            guard let self, let controller = self.controller else { return }
+            guard let self, let store = self.store else { return }
             if foreground {
-                await controller.applicationDidEnterForeground()
+                await store.applicationDidEnterForeground()
             } else {
-                await controller.applicationDidEnterBackground()
+                await store.applicationDidEnterBackground()
             }
         }
     }
@@ -80,7 +113,19 @@ final class HOMEosAppModel: ObservableObject {
         do {
             let controller = try await HomeController.makeDefault()
             try await controller.start()
+
+            // Exactly one app-wide store is created against the one controller.
+            // `store.start()` subscribes before its initial authoritative reads;
+            // only after that ordering is established does the shell model copy
+            // snapshots for presentation.
+            let store = HomeStore(controller: controller)
+            await store.start()
+            let shellModel = HomeStoreShellModel(store: store)
+
             self.controller = controller
+            self.store = store
+            self.shellModel = shellModel
+
             enqueueLifecycleTransition(foreground: isInForeground)
             let initialLifecycleTask = lifecycleTask
             await initialLifecycleTask?.value
