@@ -33,6 +33,9 @@ enum AIProviderSupport {
         guard endpoint.scheme?.lowercased() == "https" else {
             throw AIProviderError.invalidResponse("AI provider endpoint must use HTTPS")
         }
+        guard endpoint.host?.isEmpty == false else {
+            throw AIProviderError.invalidResponse("AI provider endpoint must include a host")
+        }
     }
 
     static func userContent(prompt: String, snapshot: AIHomeSnapshot) throws -> String {

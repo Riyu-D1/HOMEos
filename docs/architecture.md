@@ -733,7 +733,7 @@ Providers are HTTPS-only clients. No on-device model or plaintext custom endpoin
 - `AnthropicAIProvider` for Anthropic messages text responses;
 - scripted providers for deterministic tests.
 
-Providers return one structured proposal containing a summary and concise command JSON. The first implementation is intentionally one-shot rather than a conversational/multi-step tool loop. Provider keys live in Keychain behind `AICredentialKeys`; models/endpoints are user-configurable non-secret settings behind `AISettingsKeys`.
+Providers return one structured proposal containing a summary and concise command JSON. The first implementation is intentionally one-shot rather than a conversational/multi-step tool loop. Provider keys live in Keychain behind `AICredentialKeys`; models and the OpenAI-compatible endpoint are user-configurable non-secret settings behind `AISettingsKeys`. `HomeController` exposes the narrow configuration boundary used by the app: safe occupancy-only configuration snapshots, validated non-secret settings updates, credential-store key writes, and `makeConfiguredAIAssistantService()` construction without leaking key bytes into app state.
 
 ### Redacted snapshot and command validation
 
