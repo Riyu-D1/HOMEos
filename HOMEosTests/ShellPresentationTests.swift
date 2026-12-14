@@ -45,13 +45,208 @@ struct ShellPresentationTests {
         #expect(lights.tone == .success)
 
         let security = try #require(presentation.dashboard.capsules.first { $0.kind == .securityCamera })
-        #expect(security.valueText == "No attention")
+        #expect(security.valueText == "No attention reported")
         #expect(security.detailText == "1 device")
-        #expect(security.tone == .success)
+        // Absence of reported attention is not positive proof of safety, so it
+        // remains neutral rather than success-green.
+        #expect(security.tone == .neutral)
 
         let integrations = try #require(presentation.dashboard.capsules.first { $0.kind == .integrations })
         #expect(integrations.valueText == "1 degraded")
         #expect(integrations.detailText == "Some capabilities may be uncertain.")
+        #expect(integrations.tone == .warning)
+    }
+
+    @Test func securitySummaryReportsOnlyFreshEvidenceBackedAttention() throws {
+        var snapshot = liveSampleSnapshot()
+        var devices = snapshot.devices
+        guard let doorbellIndex = devices.firstIndex(where: { $0.id == SampleHomeData.frontDoorbell.id }) else {
+            Issue.record("sample doorbell missing")
+            return
+        }
+        devices[doorbellIndex].state[.motionDetected] = .bool(true)
+        var uncertainContact = SampleHomeData.gardenSensorUnknown
+        uncertainContact.id = "sample.tapo:contact"
+        uncertainContact.capabilities = [.contactSensor(ContactSensorCapability())]
+        uncertainContact.state[.contactOpen] = .bool(true)
+        // This contact remains connectivity-unknown, so its cached open value
+        // must not become current security attention merely because it exists.
+        devices.append(uncertainContact)
+        snapshot.devices = devices
+
+        let security = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .securityCamera })
+        #expect(security.valueText == "1 device reporting motion · 1 unavailable")
+        #expect(security.tone == .warning)
+    }
+
+    @Test func securitySummaryReportsUnavailableCameraEvenWithoutPersistentAttentionSensor() throws {
+        var snapshot = liveSampleSnapshot()
+        var devices = snapshot.devices
+        guard let doorbellIndex = devices.firstIndex(where: { $0.id == SampleHomeData.frontDoorbell.id }) else {
+            Issue.record("sample doorbell missing")
+            return
+        }
+        devices[doorbellIndex].connectivity = .offline
+        snapshot.devices = devices
+
+        let security = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .securityCamera })
+        #expect(security.valueText == "1 unavailable")
+        #expect(security.tone == .warning)
+    }
+
+    @Test func securitySummaryDoesNotInventAttentionWhenPersistentStateIsMissing() throws {
+        var snapshot = liveSampleSnapshot()
+        var contactWithoutState = SampleHomeData.gardenSensorUnknown
+        contactWithoutState.id = "sample.tapo:contact"
+        contactWithoutState.capabilities = [.contactSensor(ContactSensorCapability())]
+        contactWithoutState.connectivity = .online
+        contactWithoutState.state[.contactOpen] = nil
+        snapshot.devices.append(contactWithoutState)
+
+        let security = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .securityCamera })
+        #expect(security.valueText == "1 state unknown")
+        #expect(security.tone == .warning)
+    }
+
+    @Test func degradedRingEventHistoryMakesSecurityAttentionUncertaintyExplicit() throws {
+        var snapshot = liveSampleSnapshot()
+        snapshot.adapterHealth[SampleHomeData.ringIntegrationID] = AdapterHealth(
+            state: .degraded,
+            message: "raw endpoint implementation detail must not be copied",
+            affectedCapabilities: [.motionEvents, .dingEvents]
+        )
+
+        let security = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .securityCamera })
+        #expect(security.valueText == "Event history uncertain")
+        #expect(security.tone == .warning)
+        #expect(!security.valueText.contains("endpoint"))
+        #expect(security.detailText?.contains("endpoint") != true)
+    }
+
+    @Test func degradedRingCameraMediaDoesNotHideSecurityEventHistoryUncertainty() throws {
+        var snapshot = liveSampleSnapshot()
+        snapshot.adapterHealth[SampleHomeData.ringIntegrationID] = AdapterHealth(
+            state: .degraded,
+            affectedCapabilities: [.camera, .motionEvents, .dingEvents]
+        )
+
+        let security = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .securityCamera })
+        #expect(security.valueText == "Event history uncertain")
+        #expect(security.tone == .warning)
+    }
+
+    @Test func degradedPersistentSecurityCapabilityMakesStateUncertaintyExplicit() throws {
+        var snapshot = liveSampleSnapshot()
+        var motionSensor = SampleHomeData.gardenSensorUnknown
+        motionSensor.id = "sample.tapo:motion-sensor"
+        motionSensor.capabilities = [.motionSensor(MotionSensorCapability())]
+        motionSensor.connectivity = .online
+        motionSensor.state[.motionDetected] = .bool(false)
+        snapshot.devices.append(motionSensor)
+        snapshot.adapterHealth[SampleHomeData.tapoIntegrationID] = AdapterHealth(
+            state: .degraded,
+            message: "raw endpoint implementation detail must not be copied",
+            affectedCapabilities: [.motionSensor]
+        )
+
+        let security = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .securityCamera })
+        #expect(security.valueText == "Security state uncertain")
+        #expect(security.tone == .warning)
+        #expect(!security.valueText.contains("endpoint"))
+    }
+
+    @Test func degradedIntegrationSummaryUsesStructuredAffectedCapabilitiesNotRawMessage() throws {
+        var snapshot = liveSampleSnapshot()
+        snapshot.adapterHealth[SampleHomeData.ringIntegrationID] = AdapterHealth(
+            state: .degraded,
+            message: "raw endpoint implementation detail must not be copied",
+            affectedCapabilities: [.motionEvents, .dingEvents]
+        )
+
+        let integrations = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .integrations })
+        #expect(integrations.valueText == "1 degraded · event history uncertain")
+        #expect(integrations.detailText == nil)
+        #expect(!integrations.valueText.contains("endpoint"))
+        #expect(integrations.tone == .warning)
+    }
+
+    @Test func degradedRingNativeBaselineCombinesCameraMediaAndEventHistoryUncertainty() throws {
+        var snapshot = liveSampleSnapshot()
+        snapshot.adapterHealth[SampleHomeData.ringIntegrationID] = AdapterHealth(
+            state: .degraded,
+            message: "raw endpoint implementation detail must not be copied",
+            affectedCapabilities: [.camera, .motionEvents, .dingEvents]
+        )
+
+        let integrations = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .integrations })
+        #expect(integrations.valueText == "1 degraded · camera media and event history uncertain")
+        #expect(!integrations.valueText.contains("endpoint"))
+        #expect(integrations.tone == .warning)
+    }
+
+    @Test func partialRingEventStreamDegradationKeepsPreciseCapabilityName() throws {
+        var snapshot = liveSampleSnapshot()
+        snapshot.adapterHealth[SampleHomeData.ringIntegrationID] = AdapterHealth(
+            state: .degraded,
+            affectedCapabilities: [.motionEvents]
+        )
+
+        let integrations = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .integrations })
+        #expect(integrations.valueText == "1 degraded · motion history uncertain")
+    }
+
+    @Test func singleSignInNeedKeepsSpecificCopyWhenNoConcurrentDegradationExists() throws {
+        var snapshot = liveSampleSnapshot()
+        snapshot.adapterHealth[SampleHomeData.tapoIntegrationID] = AdapterHealth(state: .needsAuthentication)
+        snapshot.adapterHealth[SampleHomeData.hiveIntegrationID] = AdapterHealth(state: .ready)
+        snapshot.adapterHealth[SampleHomeData.ringIntegrationID] = AdapterHealth(state: .ready)
+
+        let integrations = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .integrations })
+        #expect(integrations.valueText == "1 sign-in needed")
+        #expect(integrations.detailText == "User action required.")
+        #expect(integrations.tone == .critical)
+    }
+
+    @Test func mixedSignInNeedAndDegradedIntegrationHealthKeepsBothStatesVisible() throws {
+        var snapshot = liveSampleSnapshot()
+        snapshot.adapterHealth[SampleHomeData.tapoIntegrationID] = AdapterHealth(state: .needsAuthentication)
+        snapshot.adapterHealth[SampleHomeData.hiveIntegrationID] = AdapterHealth(state: .ready)
+        snapshot.adapterHealth[SampleHomeData.ringIntegrationID] = AdapterHealth(
+            state: .degraded,
+            affectedCapabilities: [.motionEvents, .dingEvents]
+        )
+
+        let integrations = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .integrations })
+        #expect(integrations.valueText == "1 needs attention · 1 degraded · event history uncertain")
+        #expect(integrations.detailText == "User action required.")
+        #expect(integrations.tone == .critical)
+    }
+
+    @Test func integrationHealthNeverCountsBlockingCachedStateAsReady() throws {
+        var snapshot = liveSampleSnapshot()
+        snapshot.adapterHealth = [
+            SampleHomeData.tapoIntegrationID: AdapterHealth(state: .offline),
+            SampleHomeData.hiveIntegrationID: AdapterHealth(state: .needsAuthentication),
+            SampleHomeData.ringIntegrationID: AdapterHealth(state: .ready)
+        ]
+
+        let integrations = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .integrations })
+        #expect(integrations.valueText == "2 need attention")
+        #expect(integrations.tone == .critical)
+    }
+
+    @Test func instanceLessAdapterHealthRemainsVisibleWhenIntegrationRowsAreAbsent() throws {
+        var snapshot = liveSampleSnapshot()
+        snapshot.integrations = []
+        snapshot.adapterHealth = [
+            SampleHomeData.ringIntegrationID: AdapterHealth(
+                state: .degraded,
+                affectedCapabilities: [.motionEvents, .dingEvents]
+            )
+        ]
+
+        let integrations = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .integrations })
+        #expect(integrations.valueText == "1 degraded · event history uncertain")
         #expect(integrations.tone == .warning)
     }
 
