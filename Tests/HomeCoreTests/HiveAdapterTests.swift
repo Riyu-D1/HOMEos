@@ -57,6 +57,21 @@ actor HiveFixtureCloud {
         setProductState(productID: productID, key: key, value: value)
     }
 
+    func removeProductStateValue(productID: String, key: String) {
+        guard var root = nodesResponse.objectValue,
+              var products = root["products"]?.arrayValue,
+              let index = products.firstIndex(where: { $0["id"]?.stringValue == productID }),
+              var product = products[index].objectValue,
+              var state = product["state"]?.objectValue else {
+            return
+        }
+        state.removeValue(forKey: key)
+        product["state"] = .object(state)
+        products[index] = .object(product)
+        root["products"] = .array(products)
+        nodesResponse = .object(root)
+    }
+
     func setDeviceOnline(deviceID: String, online: Bool) {
         guard var root = nodesResponse.objectValue,
               var devices = root["devices"]?.arrayValue,
@@ -182,6 +197,29 @@ struct HiveAdapterTests {
             pollInterval: pollInterval
         )
         return (adapter, client, store)
+    }
+
+    private func makeStartedColourLight(server: HiveFixtureCloud) async throws -> (HiveAdapter, ScriptedHTTPClient, Device) {
+        let (adapter, client, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let colourLight = try #require(devices.first { $0.nativeID == "light-colour-synthetic-1" })
+        return (adapter, client, colourLight)
+    }
+
+    private func colourLightPostBody(client: ScriptedHTTPClient) async throws -> JSONValue {
+        let post = try #require(await client.requests().last { $0.method == .post && $0.url.path == "/1.0/nodes/colourtuneablelight/light-colour-synthetic-1" })
+        return try JSONValue.decode(data: try #require(post.body))
+    }
+
+    private func expectExactHSVCommandBody(_ body: JSONValue, hue: Int, saturation: Int, value: String) {
+        #expect(body.objectValue == [
+            "colourMode": .string("COLOUR"),
+            "hue": .string(String(hue)),
+            "saturation": .string(String(saturation)),
+            "value": .string(value)
+        ])
+        #expect(body["brightness"] == nil)
     }
 
     private func rawSchedule(value: JSONValue, starts: [Int] = [300, 960]) -> JSONValue {
@@ -744,6 +782,59 @@ struct HiveAdapterTests {
         let post = try #require(await client.requests().last { $0.method == .post && $0.url.path == "/1.0/nodes/heating/heating-synthetic-1" })
         let body = try JSONValue.decode(data: try #require(post.body))
         #expect(body.objectValue == ["target": .string("68")])
+        await adapter.stop()
+    }
+
+    @Test func colorOnlyHSVCommandPreservesReportedValue() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setProductStateValue(productID: "light-colour-synthetic-1", key: "value", value: .number(60))
+        let (adapter, client, colourLight) = try await makeStartedColourLight(server: server)
+
+        _ = try await adapter.execute(.setColorHSV(hue: 120, saturation: 80, brightness: nil), on: colourLight.id)
+
+        let body = try await colourLightPostBody(client: client)
+        expectExactHSVCommandBody(body, hue: 120, saturation: 80, value: "60")
+        #expect(await server.productState(productID: "light-colour-synthetic-1", key: "value")?.stringValue == "60")
+        await adapter.stop()
+    }
+
+    @Test func explicitHSVBrightnessIsSentAsWireValue() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setProductStateValue(productID: "light-colour-synthetic-1", key: "value", value: .number(60))
+        let (adapter, client, colourLight) = try await makeStartedColourLight(server: server)
+
+        _ = try await adapter.execute(.setColorHSV(hue: 120, saturation: 80, brightness: 55), on: colourLight.id)
+
+        let body = try await colourLightPostBody(client: client)
+        expectExactHSVCommandBody(body, hue: 120, saturation: 80, value: "55")
+        #expect(await server.productState(productID: "light-colour-synthetic-1", key: "value")?.stringValue == "55")
+        await adapter.stop()
+    }
+
+    @Test func colorOnlyHSVCommandFallsBackToReportedBrightness() async throws {
+        let server = try HiveFixtureCloud()
+        await server.removeProductStateValue(productID: "light-colour-synthetic-1", key: "value")
+        let (adapter, client, colourLight) = try await makeStartedColourLight(server: server)
+
+        _ = try await adapter.execute(.setColorHSV(hue: 120, saturation: 80, brightness: nil), on: colourLight.id)
+
+        let body = try await colourLightPostBody(client: client)
+        expectExactHSVCommandBody(body, hue: 120, saturation: 80, value: "75")
+        #expect(await server.productState(productID: "light-colour-synthetic-1", key: "value")?.stringValue == "75")
+        await adapter.stop()
+    }
+
+    @Test func colorOnlyHSVCommandDefaultsWireValueTo100() async throws {
+        let server = try HiveFixtureCloud()
+        await server.removeProductStateValue(productID: "light-colour-synthetic-1", key: "value")
+        await server.removeProductStateValue(productID: "light-colour-synthetic-1", key: "brightness")
+        let (adapter, client, colourLight) = try await makeStartedColourLight(server: server)
+
+        _ = try await adapter.execute(.setColorHSV(hue: 120, saturation: 80, brightness: nil), on: colourLight.id)
+
+        let body = try await colourLightPostBody(client: client)
+        expectExactHSVCommandBody(body, hue: 120, saturation: 80, value: "100")
+        #expect(await server.productState(productID: "light-colour-synthetic-1", key: "value")?.stringValue == "100")
         await adapter.stop()
     }
 

@@ -81,8 +81,14 @@ enum AIProviderConfigurationError: Error, Equatable {
 enum AIProviderConfigurationSupport {
     static func endpointURL(from storedValue: String?, default defaultURL: URL) throws -> URL {
         guard let storedValue else { return defaultURL }
-        guard let url = URL(string: storedValue), url.host?.isEmpty == false else {
-            throw AIProviderConfigurationError.invalidEndpoint("AI provider endpoint must be a valid HTTPS URL")
+        guard !storedValue.contains(where: { $0.isWhitespace }),
+              let components = URLComponents(string: storedValue),
+              let url = components.url,
+              components.host?.isEmpty == false,
+              components.user == nil,
+              components.password == nil,
+              components.fragment == nil else {
+            throw AIProviderConfigurationError.invalidEndpoint("AI provider endpoint must be a valid HTTPS URL without embedded credentials or a fragment")
         }
         do {
             try AIProviderSupport.validateEndpoint(url)

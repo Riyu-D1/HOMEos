@@ -1,5 +1,12 @@
 import Foundation
 
+/// Narrow backend seam used by `AIAssistantService` after proposal validation,
+/// both for immediate commands and commands released by durable confirmation.
+/// Implementations must execute exactly one command and return its backend
+/// result; callers can use this to route execution through a presentation-level
+/// command pipeline without exposing AI provider credentials or proposal state.
+public typealias AICommandExecutor = @Sendable (DeviceCommand, DeviceID) async throws -> CommandResult
+
 public actor AIAssistantService {
     private let controller: HomeController
     private let persistence: PersistenceController
@@ -7,6 +14,7 @@ public actor AIAssistantService {
     private let confirmationLifetime: TimeInterval
     private let maximumCommandCount: Int
     private let dateProvider: @Sendable () -> Date
+    private let commandExecutor: AICommandExecutor
 
     public init(
         controller: HomeController,
@@ -14,7 +22,8 @@ public actor AIAssistantService {
         provider: any AICommandProvider,
         confirmationLifetime: TimeInterval = 300,
         maximumCommandCount: Int = 10,
-        dateProvider: @escaping @Sendable () -> Date = Date.init
+        dateProvider: @escaping @Sendable () -> Date = Date.init,
+        commandExecutor: AICommandExecutor? = nil
     ) {
         self.controller = controller
         self.persistence = persistence
@@ -22,6 +31,9 @@ public actor AIAssistantService {
         self.confirmationLifetime = confirmationLifetime
         self.maximumCommandCount = maximumCommandCount
         self.dateProvider = dateProvider
+        self.commandExecutor = commandExecutor ?? { [controller] command, deviceID in
+            try await controller.execute(command, on: deviceID)
+        }
     }
 
     public func propose(prompt: String) async throws -> AICommandProposalOutcome {
@@ -124,7 +136,7 @@ public actor AIAssistantService {
     private func execute(_ actions: [AIAction]) async throws -> [CommandResult] {
         var results: [CommandResult] = []
         for action in actions {
-            let result = try await controller.execute(action.command, on: action.deviceID)
+            let result = try await commandExecutor(action.command, action.deviceID)
             results.append(result)
             if result.status == .rejected {
                 throw HomeCoreError.commandRejected(result.message ?? "AI command was rejected")

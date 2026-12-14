@@ -598,11 +598,19 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         case .setBrightness(let percent):
             return ["status": "ON", "brightness": String(percent)]
         case .setColorHSV(let hue, let saturation, let brightness):
+            let value: String
+            if let brightness {
+                value = String(brightness)
+            } else {
+                value = statePercentageString(context.product["state"]?["value"])
+                    ?? statePercentageString(context.product["state"]?["brightness"])
+                    ?? "100"
+            }
             return [
                 "colourMode": "COLOUR",
                 "hue": String(hue),
                 "saturation": String(saturation),
-                "value": String(brightness ?? 100)
+                "value": value
             ]
         case .setColorTemperature(let kelvin, let brightness):
             guard brightness == nil else {
@@ -645,6 +653,13 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         default:
             throw CommandValidationError.unsupportedCapability(command.capabilityKind)
         }
+    }
+
+    private func statePercentageString(_ value: JSONValue?) -> String? {
+        if let intValue = value?.intValue {
+            return String(intValue)
+        }
+        return value?.stringValue
     }
 
     private func boostIsActive(_ product: JSONValue) -> Bool {

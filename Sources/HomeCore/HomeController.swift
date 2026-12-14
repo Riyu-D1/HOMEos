@@ -465,8 +465,13 @@ public actor HomeController {
 
     /// Constructs an AI service from the securely stored provider selection.
     /// No provider object is retained by `HomeController`; the caller owns the
-    /// service lifetime and can recreate it after settings change.
-    public func makeConfiguredAIAssistantService(confirmationLifetime: TimeInterval = 300) async throws -> AIAssistantService {
+    /// service lifetime and can recreate it after settings change. The optional
+    /// executor is only the final device-command backend seam; it plays no part in
+    /// credential storage or provider construction.
+    public func makeConfiguredAIAssistantService(
+        confirmationLifetime: TimeInterval = 300,
+        commandExecutor: AICommandExecutor? = nil
+    ) async throws -> AIAssistantService {
         let settings = try await storedAIProviderSettings()
         guard let providerKind = settings.providerKind else {
             throw HomeCoreError.notConfigured("Choose an AI provider before using Ask HOMEos")
@@ -505,11 +510,29 @@ public actor HomeController {
             }
             throw HomeCoreError.notConfigured(message)
         }
-        return makeAIAssistantService(provider: provider, confirmationLifetime: confirmationLifetime)
+        return makeAIAssistantService(
+            provider: provider,
+            confirmationLifetime: confirmationLifetime,
+            commandExecutor: commandExecutor
+        )
     }
 
-    public func makeAIAssistantService(provider: any AICommandProvider, confirmationLifetime: TimeInterval = 300) -> AIAssistantService {
-        AIAssistantService(controller: self, persistence: persistence, provider: provider, confirmationLifetime: confirmationLifetime)
+    /// Constructs an AI service around an explicit provider. When `commandExecutor`
+    /// is nil, execution retains the historical direct `HomeController.execute` path;
+    /// callers can inject a narrow pipeline executor without changing provider or
+    /// credential handling.
+    public func makeAIAssistantService(
+        provider: any AICommandProvider,
+        confirmationLifetime: TimeInterval = 300,
+        commandExecutor: AICommandExecutor? = nil
+    ) -> AIAssistantService {
+        AIAssistantService(
+            controller: self,
+            persistence: persistence,
+            provider: provider,
+            confirmationLifetime: confirmationLifetime,
+            commandExecutor: commandExecutor
+        )
     }
 
     public func eventStream() async -> AsyncStream<HomeEvent> {
