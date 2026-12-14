@@ -166,6 +166,9 @@ public struct HomeCoreCLI: Sendable {
             case "schedule":
                 try requireExactPositionals(parsed, count: 3)
                 return try await schedule(kind: try integrationKind(parsed.positional[1]), deviceQuery: parsed.positional[2], parsed: parsed)
+            case "holiday":
+                try requireExactPositionals(parsed, count: 2)
+                return try await holiday(kind: try integrationKind(parsed.positional[1]), json: parsed.flags.contains("json"))
             case "help":
                 io.write(Self.usage)
                 return 0
@@ -318,6 +321,46 @@ public struct HomeCoreCLI: Sendable {
         return 0
     }
 
+    private func holiday(kind: IntegrationKind, json: Bool) async throws -> Int {
+        guard kind == .hive else { throw CLIError.usage("holiday is currently supported only for hive") }
+        let adapter = try makeAdapter(kind)
+        guard let hiveAdapter = adapter as? any HiveHolidayModeAdapter else {
+            throw CLIError.unsupportedIntegration(kind.rawValue)
+        }
+        try await adapter.start()
+        let mode = try await hiveAdapter.holidayMode()
+
+        if json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .custom { date, dateEncoder in
+                var container = dateEncoder.singleValueContainer()
+                try container.encode(self.iso8601Text(date))
+            }
+            io.write(String(decoding: try encoder.encode(mode), as: UTF8.self))
+        } else {
+            io.write([
+                "status=\(mode.status.rawValue)",
+                "enabled=\(mode.enabled)",
+                "active=\(mode.active)",
+                "start=\(mode.startsAt.map(iso8601Text) ?? "unknown")",
+                "end=\(mode.endsAt.map(iso8601Text) ?? "unknown")",
+                "temperature=\(mode.temperatureCelsius.map { trimmedScheduleNumber($0) + "C" } ?? "unknown")"
+            ].joined(separator: "\t"))
+        }
+        return 0
+    }
+
+    private func iso8601Text(_ date: Date) -> String {
+        fractionalISO8601Formatter().string(from: date)
+    }
+
+    private func fractionalISO8601Formatter() -> ISO8601DateFormatter {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }
+
     private func makeAdapter(_ kind: IntegrationKind) throws -> any IntegrationAdapter {
         try adapterFactory(kind, credentialStore)
     }
@@ -453,6 +496,7 @@ public struct HomeCoreCLI: Sendable {
       homecore-cli control <tapo|hive|ring> <device-id-or-name> <command> [args] [--yes]
       homecore-cli schedule hive <device-id-or-name> [--json]
       homecore-cli schedule hive <device-id-or-name> --set-file PATH --yes
+      homecore-cli holiday hive [--json]
 
     Commands:
       power on|off
@@ -466,7 +510,7 @@ public struct HomeCoreCLI: Sendable {
       camera-light on|off
       siren on|off
 
-    Passwords, verification codes and refresh tokens are always entered at hidden prompts so they do not appear in process arguments. Thermostat, Heat-on-Demand, hot-water, siren and schedule-write commands require --yes. Schedule files use the JSON form emitted by `schedule ... --json`.
+    Passwords, verification codes and refresh tokens are always entered at hidden prompts so they do not appear in process arguments. Thermostat, Heat-on-Demand, hot-water, siren and schedule-write commands require --yes. Schedule files use the JSON form emitted by `schedule ... --json`. `holiday hive` is read-only; Hive holiday-mode writes are not exposed through this CLI.
 
     Set HOMECORE_CAPTURE_DIR to a directory outside the repository to record sanitized HTTP evidence in http-capture.jsonl for live-account debugging. The wrapper redacts credentials, tokens, emails, identifiers, serials, locations and binary media before writing, and the directory/file are user-only on macOS; review captures before sharing or converting them into fixtures.
     """

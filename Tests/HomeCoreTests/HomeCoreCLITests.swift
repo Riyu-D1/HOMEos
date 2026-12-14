@@ -50,6 +50,7 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     private(set) var capturedOneTimeCode: String?
     private let heatingScheduleFixture: HiveWeeklySchedule?
     private let hotWaterScheduleFixture: HiveWeeklySchedule?
+    private let holidayModeFixture: HiveHolidayMode?
     private(set) var replacedHeatingSchedules: [HiveWeeklySchedule] = []
     private(set) var replacedHotWaterSchedules: [HiveWeeklySchedule] = []
     var initialContinuation: AuthenticationContinuation
@@ -59,7 +60,8 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         devices: [Device],
         initialContinuation: AuthenticationContinuation = .authenticated,
         heatingSchedule: HiveWeeklySchedule? = nil,
-        hotWaterSchedule: HiveWeeklySchedule? = nil
+        hotWaterSchedule: HiveWeeklySchedule? = nil,
+        holidayMode: HiveHolidayMode? = nil
     ) {
         self.kind = kind
         integrationID = IntegrationID(rawValue: "\(kind.rawValue).test")
@@ -67,6 +69,7 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         self.initialContinuation = initialContinuation
         heatingScheduleFixture = heatingSchedule
         hotWaterScheduleFixture = hotWaterSchedule
+        holidayModeFixture = holidayMode
     }
 
     func start() async throws {
@@ -137,9 +140,22 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     func replaceHotWaterSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws {
         replacedHotWaterSchedules.append(schedule)
     }
+
+    func holidayMode() async throws -> HiveHolidayMode {
+        guard let holidayModeFixture else { throw HomeCoreError.unsupported("No holiday-mode fixture") }
+        return holidayModeFixture
+    }
+
+    func scheduleHolidayMode(startsAt: Date, endsAt: Date, temperatureCelsius: Double) async throws {
+        throw HomeCoreError.unsupported("The CLI test adapter does not write holiday mode")
+    }
+
+    func cancelHolidayMode() async throws {
+        throw HomeCoreError.unsupported("The CLI test adapter does not write holiday mode")
+    }
 }
 
-extension FakeCLIAdapter: HiveSchedulingAdapter {}
+extension FakeCLIAdapter: HiveSchedulingAdapter, HiveHolidayModeAdapter {}
 
 struct HomeCoreCLITests {
     private func fixtureDevice(capabilities: [Capability] = [.power(PowerCapability())]) -> Device {
@@ -283,6 +299,57 @@ struct HomeCoreCLITests {
         #expect(acceptedCode == 0)
         #expect(await adapter.replacedHeatingSchedules == [schedule])
         #expect(recorder.output.contains("completed"))
+    }
+
+    @Test func hiveHolidayReadPrintsTruthfulTextState() async throws {
+        let mode = try HiveHolidayMode.scheduled(
+            startsAt: Date(timeIntervalSince1970: 1_783_006_500),
+            endsAt: Date(timeIntervalSince1970: 1_783_296_000),
+            temperatureCelsius: 12
+        )
+        let adapter = FakeCLIAdapter(kind: .hive, devices: [], holidayMode: mode)
+        let recorder = CLIRecorder()
+
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["holiday", "hive"])
+
+        #expect(code == 0)
+        #expect(await adapter.startCount == 1)
+        #expect(recorder.output.contains("status=scheduled"))
+        #expect(recorder.output.contains("enabled=true"))
+        #expect(recorder.output.contains("active=false"))
+        #expect(recorder.output.contains("temperature=12C"))
+        #expect(!recorder.output.contains("start=unknown"))
+    }
+
+    @Test func hiveHolidayReadCanEmitCanonicalJSON() async throws {
+        let mode = try HiveHolidayMode.scheduled(
+            startsAt: Date(timeIntervalSince1970: 1_783_006_500.123),
+            endsAt: Date(timeIntervalSince1970: 1_783_296_000.456),
+            temperatureCelsius: 12.5
+        )
+        let adapter = FakeCLIAdapter(kind: .hive, devices: [], holidayMode: mode)
+        let recorder = CLIRecorder()
+
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["holiday", "hive", "--json"])
+
+        #expect(code == 0)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { valueDecoder in
+            let container = try valueDecoder.singleValueContainer()
+            let text = try container.decode(String.self)
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            guard let date = formatter.date(from: text) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid fractional ISO-8601 date")
+            }
+            return date
+        }
+        let decoded = try decoder.decode(HiveHolidayMode.self, from: Data(recorder.output.utf8))
+        #expect(decoded.enabled == mode.enabled)
+        #expect(decoded.active == mode.active)
+        #expect(decoded.temperatureCelsius == mode.temperatureCelsius)
+        #expect(abs((decoded.startsAt ?? .distantPast).timeIntervalSince1970 - (mode.startsAt ?? .distantPast).timeIntervalSince1970) < 0.0005)
+        #expect(abs((decoded.endsAt ?? .distantPast).timeIntervalSince1970 - (mode.endsAt ?? .distantPast).timeIntervalSince1970) < 0.0005)
     }
 
     @Test func controlRejectsDuplicateDeviceNamesInsteadOfChoosingOne() async {
