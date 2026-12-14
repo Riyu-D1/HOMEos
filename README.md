@@ -1,14 +1,14 @@
 # HOMEos
 
-Native smart-home controller core and diagnostics app for an iPad mini 4 running iPadOS 15.
+Native smart-home controller for an iPad mini 4 running iPadOS 15: a SwiftUI product shell over a direct-control backend core, with no server or bridge.
 
-This repository contains the backend/core Swift package, integration research, architecture documentation, the `homecore-cli` validation harness, an unsigned TrollStore diagnostics app, fixtures, scripts, and progress logs. The product UI is intentionally out of scope for this phase; the SwiftUI app shell is only a lifecycle owner and host for the native diagnostics controller used to exercise backend login, device control, events, packaging, startup, Keychain and Security.framework behaviour.
+This repository contains the backend/core Swift package (`HomeCore`), the app-side model package (`HomeAppCore`), the iPad app itself (a SwiftUI dashboard/shell plus an advanced diagnostics surface), integration research, architecture documentation, the `homecore-cli` validation harness, fixtures, scripts, and progress logs. The app boots the live product shell by default: a capability-driven device dashboard with room grouping, favourites, activity timeline, integration management, sensitive-command confirmations, and the Ask HOMEos command bar. The original plain diagnostics controller remains available behind **Settings → Advanced → Diagnostics** for backend validation. Physical iPad mini 4/TrollStore validation has not yet been performed; see `docs/progress.md` for the honest verification log.
 
 The original product brief is preserved in `docs/brief/`.
 
 ## Xcode app project
 
-`HOMEos.xcodeproj` is generated with XcodeGen from `project.yml` and is committed so normal builds and CI do not need XcodeGen installed. The `HOMEos` target is an iPad-only SwiftUI app with iOS/iPadOS 15.0 as its deployment target. It depends on the local `HomeCore` Swift package in this repository and hosts the diagnostics UI in `App/`.
+`HOMEos.xcodeproj` is generated with XcodeGen from `project.yml` and is committed so normal builds and CI do not need XcodeGen installed. The `HOMEos` target is an iPad-only SwiftUI app with iOS/iPadOS 15.0 as its deployment target. It depends on the local `HomeCore`/`HomeAppCore` Swift packages in this repository. The app source in `App/` implements the product shell (`App/Shell/`, `App/DeviceDetail/`, `App/Activity/`, `App/AskHome/`, `App/Integrations/`, `App/Settings/`), the design-system foundations (`App/DesignSystem/`), and the diagnostics surface (`App/Diagnostics/`). Launching with the `--sample-ui` argument swaps the live dashboard for a deterministic read-only sample snapshot used by UI tests and layout validation; the real backend still runs underneath and diagnostics remains live.
 
 To open or run the app locally:
 
@@ -71,7 +71,7 @@ xcodebuild build \
   CODE_SIGNING_ALLOWED=NO
 ```
 
-UI tests, choosing an available iPad simulator dynamically:
+UI tests, choosing an iPad simulator dynamically. `scripts/select-ipad-simulator.py` prefers the exact iPad mini 5 device type (the same 1024×768 point size as the iPad mini 4 target) on the newest available runtime, creating a `HOMEos iPad mini 5 size` simulator if none exists, and falls back to any available iPad only when that type is unavailable:
 
 ```bash
 xcodebuild test \

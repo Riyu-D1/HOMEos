@@ -1,6 +1,6 @@
 # HOMEos design system groundwork
 
-Status: **first implementation-ready draft; initial foundations implemented**. This file remains the normative groundwork: it does not itself contain `Theme.swift`, app components or assets, but the design-system foundations serialized from it now exist in the app target under `App/DesignSystem/` (theme tokens, tile fill policy, background treatment, symbol catalog, grid math and contrast verification). Product dashboard, navigation and detail screens are still to be built on those foundations. Values here are scoped to native SwiftUI on iPadOS 15.0–15.8.x and the iPad mini 4 (A8, 2 GB RAM, 1024×768-point landscape / 768×1024-point portrait logical display).
+Status: **normative groundwork; first shell implementation merged**. This file remains the design authority. The design-system foundations serialized from it exist in the app target under `App/DesignSystem/` (theme tokens, tile fill policy, background treatment, symbol catalog, grid math and contrast verification), and the product shell built on them now exists: dashboard/navigation in `App/Shell/`, capability detail surfaces in `App/DeviceDetail/`, the activity timeline in `App/Activity/`, the Ask HOMEos bar in `App/AskHome/`, and integration/settings surfaces in `App/Integrations/` and `App/Settings/`. That implementation is simulator-validated only; the physical-hardware validation gates in section 14 (SF Symbols on iPadOS 15.8, composited contrast measurement, AX-size prototyping, A8 performance profiling, VoiceOver/input combinations) remain open, Accessibility polish is merged through PR #68, including simulator evidence for one-column AX-size layout without horizontal overflow; only the F9 visual-review harness remains in flight as this status is written. Values here are scoped to native SwiftUI on iPadOS 15.0–15.8.x and the iPad mini 4 (A8, 2 GB RAM, 1024×768-point landscape / 768×1024-point portrait logical display).
 
 ## 1. Design intent
 
@@ -387,7 +387,7 @@ Reduced Motion:
 
 ## 12. A8 performance budget
 
-These are acceptance targets for the later frontend, not evidence of current performance. Measure them in a Release build on the physical iPad mini 4; a modern simulator is not proof.
+These are acceptance targets for the frontend, not evidence of current performance. Measure them in a Release build on the physical iPad mini 4; a modern simulator is not proof.
 
 | Area | Budget / rule |
 | --- | --- |
