@@ -1,5 +1,6 @@
 import SwiftUI
 import HomeCore
+import UIKit
 
 /// Floating one-shot Ask HOMEos command bar.
 ///
@@ -15,6 +16,7 @@ struct AskHomeCommandBar: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.sizeCategory) private var sizeCategory
+    @AccessibilityFocusState private var accessibilityFocus: AskHomeAccessibilityFocusPart?
     @State private var promptEditorHeight = AskHomeBarMetrics.inputMinimumHeight
 
     /// Native iPadOS-15-safe Increase Contrast environment value.
@@ -54,6 +56,9 @@ struct AskHomeCommandBar: View {
         .measureAskHomeBarHeight()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("askHome.commandBar")
+        .onChange(of: coordinator.phase) { phase in
+            handleAccessibilityPhaseChange(phase)
+        }
     }
 
     // MARK: - Command entry
@@ -83,6 +88,7 @@ struct AskHomeCommandBar: View {
                 // inside this greedy overlay on iPadOS 15. The editor measures
                 // its wrapped text and reports a bounded height explicitly.
                 .frame(height: promptEditorHeight)
+                .accessibilityFocused($accessibilityFocus, equals: .promptEditor)
 
                 if coordinator.prompt.isEmpty {
                     Text("Ask HOMEos to control devices")
@@ -205,6 +211,8 @@ struct AskHomeCommandBar: View {
                     .font(.headline)
                     .foregroundColor(Theme.Colors.textPrimary.color)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityFocused($accessibilityFocus, equals: .confirmationPanel)
                 Spacer(minLength: Theme.Spacing.headerToContent)
                 if let queueText = presentation.queueText {
                     Text(queueText)
@@ -236,7 +244,7 @@ struct AskHomeCommandBar: View {
             HStack(spacing: Theme.Spacing.headerToContent) {
                 Image(systemName: SymbolCatalog.status.staleHistoryDelayed.activeName)
                     .font(.footnote)
-                    .foregroundColor(presentation.expiryText == "Expired" ? Theme.StateColors.warning.color : Theme.Colors.textSecondary.color)
+                    .foregroundColor(presentation.isExpired ? Theme.StateColors.warning.color : Theme.Colors.textSecondary.color)
                     .accessibilityHidden(true)
                 Text(presentation.expiryText)
                     .font(.footnote)
@@ -388,6 +396,8 @@ struct AskHomeCommandBar: View {
                         .font(.headline)
                         .foregroundColor(Theme.Colors.textPrimary.color)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityFocused($accessibilityFocus, equals: .outcomePanel)
                     Text(completion.detail)
                         .font(.footnote)
                         .foregroundColor(Theme.Colors.textSecondary.color)
@@ -489,6 +499,8 @@ struct AskHomeCommandBar: View {
                         .font(.headline)
                         .foregroundColor(Theme.Colors.textPrimary.color)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .accessibilityFocused($accessibilityFocus, equals: .outcomePanel)
                     Text(failure.message)
                         .font(.body)
                         .foregroundColor(Theme.Colors.textSecondary.color)
@@ -541,6 +553,33 @@ struct AskHomeCommandBar: View {
                     actions()
                 }
             }
+        }
+    }
+
+    // MARK: - Assistive phase transitions
+
+    private func handleAccessibilityPhaseChange(_ phase: AskHomePhase) {
+        if let announcement = AskHomeAccessibility.announcementText(for: phase) {
+            // Announce only busy/progress transitions. Structural confirmation
+            // and outcome transitions move focus instead, avoiding duplicate
+            // speech for the same state change.
+            DispatchQueue.main.async {
+                UIAccessibility.post(notification: .announcement, argument: announcement)
+            }
+        }
+
+        guard AskHomeAccessibility.shouldMoveFocus(for: phase),
+              let focusPart = AskHomeAccessibility.focusPart(for: phase) else { return }
+
+        // The destination heading is inserted by this same view update. Defer
+        // one runloop turn so SwiftUI can materialize it. Resetting an equal
+        // stale value makes a second outcome/confirmation focusable even when
+        // it uses the same coarse panel identity as the previous one.
+        if accessibilityFocus == focusPart {
+            accessibilityFocus = nil
+        }
+        DispatchQueue.main.async {
+            accessibilityFocus = focusPart
         }
     }
 
@@ -615,7 +654,7 @@ private struct AskHomeBarActionButton: View {
                 )
                 .foregroundColor(prominent ? Theme.Colors.surface.color : Theme.Colors.textPrimary.color)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.shellActionFeedback(prominent: prominent))
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.55)
         .accessibilityLabel(accessibilityLabel)

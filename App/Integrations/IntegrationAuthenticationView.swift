@@ -169,7 +169,7 @@ struct IntegrationAuthenticationView: View {
                 }
             }
 
-            if state.phase.acceptsOneTimeCodeSubmission {
+            if state.phase.showsOneTimeCodeEntry {
                 VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
                     Text("Verification code")
                         .font(.headline)
@@ -178,6 +178,7 @@ struct IntegrationAuthenticationView: View {
                         .textContentType(.oneTimeCode)
                         .textFieldStyle(.roundedBorder)
                         .frame(minHeight: Theme.HitTarget.minimum)
+                        .disabled(!state.phase.acceptsOneTimeCodeSubmission)
                         .accessibilityLabel("\(state.integrationName) verification code")
                         .accessibilityIdentifier("integrations.authentication.oneTimeCode")
                 }
@@ -381,6 +382,7 @@ private struct AuthenticationMethodChooser: View {
             Text("Sign-in method")
                 .font(.headline)
                 .foregroundColor(Theme.Colors.textPrimary.color)
+                .accessibilityAddTraits(.isHeader)
             ForEach(state.supportedMethods, id: \.self) { method in
                 Button {
                     onSelectMethod(method)

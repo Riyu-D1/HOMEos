@@ -143,6 +143,22 @@ struct AskHomePresentationTests {
         #expect(AskHomeReducer.expiryText(expiresAt: now.addingTimeInterval(-1), now: now) == "Expired")
     }
 
+    @Test func confirmationPresentationCarriesSemanticExpiryStateSeparatelyFromCopy() {
+        let active = AskHomeReducer.confirmationPresentation(
+            confirmation(commands: [action(command: .setPower(false))], expiryOffset: 300),
+            now: now
+        )
+        #expect(active.expiryText.hasPrefix("Expires at "))
+        #expect(active.isExpired == false)
+
+        let expired = AskHomeReducer.confirmationPresentation(
+            confirmation(commands: [action(command: .setPower(false))], expiryOffset: -1),
+            now: now
+        )
+        #expect(expired.expiryText == "Expired")
+        #expect(expired.isExpired)
+    }
+
     @Test func exactActionRowsAreRedactedButNotTruncated() {
         let longRoom = String(repeating: "Very long room name ", count: 12).trimmingCharacters(in: .whitespaces)
         let action = action(device: "Kitchen  Lamp", room: longRoom, command: .setPower(false))

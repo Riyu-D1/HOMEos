@@ -611,6 +611,7 @@ private struct AIProviderSettingsSection<Content: View>: View {
                 .font(.title3)
                 .fontWeight(.semibold)
                 .foregroundColor(Theme.Colors.textPrimary.color)
+                .accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
                 content
             }

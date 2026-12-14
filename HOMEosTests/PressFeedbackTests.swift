@@ -36,6 +36,13 @@ struct PressFeedbackTests {
         #expect(PressFeedbackScale.resolve(isPressed: false, reduceMotion: true) == 1)
     }
 
+    @Test func compactActionOpacityMatchesEstablishedPressedFeedback() {
+        #expect(PressFeedbackOpacity.resolve(isPressed: true, prominent: true) == 0.78)
+        #expect(PressFeedbackOpacity.resolve(isPressed: true, prominent: false) == 0.72)
+        #expect(PressFeedbackOpacity.resolve(isPressed: false, prominent: true) == 1)
+        #expect(PressFeedbackOpacity.resolve(isPressed: false, prominent: false) == 1)
+    }
+
     @Test func scaleIsNeverATransformativeDisplacement() {
         // The press scale is subtle feedback, not large-scale movement: it
         // stays within 2% of identity in every combination.

@@ -134,6 +134,9 @@ struct AskHomeConfirmationPresentation: Equatable, Sendable {
     var modelSummary: String
     var reasonText: String
     var expiryText: String
+    /// Semantic expiry state carried separately from display copy. Views must
+    /// never reverse-engineer state by comparing localized/user-facing text.
+    var isExpired: Bool
     var actions: [AskHomeActionPresentation]
     var isBulk: Bool
     var includesSensitiveActions: Bool
@@ -354,6 +357,7 @@ enum AskHomeReducer {
             modelSummary: SafeDisplayText.concise(confirmation.summary, maximumLength: 180),
             reasonText: confirmationReasonText(actionCount: confirmation.commands.count, isBulk: isBulk, includesSensitiveActions: includesSensitive),
             expiryText: expiryText(expiresAt: confirmation.expiresAt, now: now),
+            isExpired: confirmation.expiresAt <= now,
             actions: actions,
             isBulk: isBulk,
             includesSensitiveActions: includesSensitive,

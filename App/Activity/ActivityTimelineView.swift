@@ -320,6 +320,7 @@ private struct ActivityActionButton: View {
             )
             .foregroundColor(prominent ? Theme.Colors.surface.color : Theme.Colors.textPrimary.color)
         }
+        .buttonStyle(.shellActionFeedback(prominent: prominent))
         .accessibilityLabel(title)
     }
 }
