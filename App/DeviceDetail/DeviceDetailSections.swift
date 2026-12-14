@@ -1,4 +1,5 @@
 import SwiftUI
+import HomeAppCore
 import HomeCore
 
 /// Shared read-only row rendering. Rows are values produced by
@@ -56,6 +57,8 @@ struct DeviceDetailSectionView: View {
     let formatters: DeviceDetailFormatters
     let now: Date
     let onPropose: (DeviceCommandProposal) -> Void
+    var automation: DeviceAutomationViewState = DeviceAutomationViewState()
+    var onAutomationIntent: (DeviceAutomationIntent) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
@@ -75,6 +78,7 @@ struct DeviceDetailSectionView: View {
             DeviceDetailPendingFeedback(capabilityKind: plan.kind, executionState: executionState)
         }
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shell.detail.section.\(plan.kind.rawValue)")
     }
 
     @ViewBuilder
@@ -191,6 +195,13 @@ struct DeviceDetailSectionView: View {
                 makeCommand: { .setSiren($0) },
                 onPropose: onPropose
             )
+        case .deviceSchedule, .countdownTimer, .awayMode:
+            DeviceAutomationSectionContent(
+                kind: plan.kind,
+                automation: automation,
+                now: now,
+                onIntent: onAutomationIntent
+            )
         case .camera, .motionSensor, .temperatureSensor, .humiditySensor, .motionEvents,
              .dingEvents, .battery, .connectivity, .energyMetering, .contactSensor:
             let rows = DeviceDetailPresentation.readOnlyRows(
@@ -246,6 +257,12 @@ struct DeviceDetailSectionView: View {
             return DeviceStateReader.bool(device, .cameraLightOn) == true
         case .siren:
             return DeviceStateReader.bool(device, .sirenActive) == true
+        case .deviceSchedule:
+            return automation.snapshot?.schedule?.rules.contains(where: \.isEnabled) == true
+        case .countdownTimer:
+            return automation.snapshot?.countdown?.rules.contains(where: \.isEnabled) == true
+        case .awayMode:
+            return automation.snapshot?.awayMode?.rules.contains(where: \.isEnabled) == true
         }
     }
 }

@@ -82,6 +82,40 @@ struct TapoDeviceMapperTests {
         #expect(device.metadata["tapo.effect.FX2"] == "Synthetic")
     }
 
+    @Test func automationMarkerCapabilitiesFollowReportedComponents() throws {
+        let info = try json(#"""
+        {
+          "device_id": "synthetic-device-id",
+          "type": "SMART.TAPOPLUG",
+          "model": "P100",
+          "nickname": "VGVzdCBQbHVn",
+          "device_on": true
+        }
+        """#)
+        func makeDevice(components: [String: Int]) throws -> Device {
+            try TapoDeviceMapper.device(from: TapoDeviceSnapshot(
+                integrationID: "tapo-test",
+                endpoint: endpoint(),
+                info: info,
+                components: components,
+                lightEffectRules: nil,
+                energyUsage: nil
+            ))
+        }
+
+        let full = try makeDevice(components: [
+            "device": 1, "schedule": 2, "countdown": 2, "antitheft": 1
+        ])
+        #expect(full.supports(.deviceSchedule))
+        #expect(full.supports(.countdownTimer))
+        #expect(full.supports(.awayMode))
+
+        let bare = try makeDevice(components: ["device": 1])
+        #expect(!bare.supports(.deviceSchedule))
+        #expect(!bare.supports(.countdownTimer))
+        #expect(!bare.supports(.awayMode))
+    }
+
     @Test func activeLightEffectBrightnessOverridesPlainBrightnessState() throws {
         let info = try json(#"""
         {

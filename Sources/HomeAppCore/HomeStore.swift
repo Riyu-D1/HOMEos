@@ -269,6 +269,27 @@ public final class HomeStore: ObservableObject {
         )
     }
 
+    // MARK: - Device-local automation
+
+    /// Resolves the current automation-controlling adapter for a device.
+    /// Resolution happens fresh at every call so adapter replacement after
+    /// reauthentication never leaves automation writes going to a stale
+    /// object. This mirrors the documented adapter-specific helper boundary
+    /// used for Hive schedules and Ring media: automation rule lists are
+    /// richer than single-value commands and are not facade-routed.
+    public func automationAdapter(for deviceID: DeviceID) async throws -> any DeviceAutomationControllingAdapter {
+        guard let device = devices.first(where: { $0.id == deviceID }) else {
+            throw HomeCoreError.deviceUnavailable("Unknown device \(deviceID.rawValue)")
+        }
+        guard let adapter = await controller.adapter(id: device.integrationID) else {
+            throw HomeCoreError.notConfigured("No adapter registered for \(device.integrationID.rawValue)")
+        }
+        guard let automationAdapter = adapter as? any DeviceAutomationControllingAdapter else {
+            throw HomeCoreError.unsupported("\(device.name) does not support device-local automation")
+        }
+        return automationAdapter
+    }
+
     // MARK: - Command submission
 
     /// Validates and submits a non-blocking command request. Sensitive commands never

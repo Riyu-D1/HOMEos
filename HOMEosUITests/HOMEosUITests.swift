@@ -238,6 +238,78 @@ final class HOMEosUITests: XCTestCase {
     }
 
 
+
+    func testDeviceDetailAutomationSectionsRenderInSampleMode() throws {
+        let app = launchSampleApp()
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+
+        element(in: app, identifier: "shell.tile.detail.sample.tapo:kitchen-lamp").tap()
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
+
+        // The kitchen lamp sample carries all three automation capabilities, so
+        // the capability-driven planner must surface all three sections.
+        XCTAssertTrue(element(in: app, identifier: "shell.detail.section.deviceSchedule").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "shell.detail.section.countdownTimer").exists)
+        XCTAssertTrue(element(in: app, identifier: "shell.detail.section.awayMode").exists)
+
+        // Sample rules load on demand: the two enabled clock-time rows render
+        // their precomputed presentation copy.
+        XCTAssertTrue(app.staticTexts["07:00"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Weekdays · Turn on"].exists)
+        XCTAssertTrue(app.staticTexts["23:30"].exists)
+        XCTAssertTrue(app.staticTexts["Every day · Turn off"].exists)
+
+        attachScreenshot(named: "automation-detail-schedules", app: app)
+
+        // Writes in sample mode fail closed with the honest read-only copy,
+        // exactly like device commands.
+        let addSchedule = element(in: app, identifier: "automation.schedule.add")
+        XCTAssertTrue(addSchedule.waitForExistence(timeout: 5))
+        assertMinimumHitTarget(addSchedule, "Add schedule button")
+    }
+
+    func testDeviceDetailAutomationReadOnlySampleAlert() throws {
+        let app = launchSampleApp()
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+
+        element(in: app, identifier: "shell.tile.detail.sample.tapo:kitchen-lamp").tap()
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["07:00"].waitForExistence(timeout: 10))
+
+        // Toggling a schedule rule in sample mode surfaces the read-only truth
+        // rather than pretending to write.
+        let scheduleToggle = element(in: app, identifier: "automation.schedule.toggle.sample-schedule-morning")
+        XCTAssertTrue(scheduleToggle.waitForExistence(timeout: 5))
+        scheduleToggle.tap()
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "read-only")).firstMatch.waitForExistence(timeout: 5))
+        app.buttons["OK"].tap()
+    }
+
+    func testDeviceDetailCountdownAndAwaySectionsRenderInSampleMode() throws {
+        let app = launchSampleApp(orientation: .portrait)
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+
+        element(in: app, identifier: "shell.tile.detail.sample.tapo:kitchen-lamp").tap()
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "shell.detail.section.countdownTimer").waitForExistence(timeout: 5))
+
+        // The kitchen lamp countdown list is empty in the sample: honest empty
+        // copy plus an arm affordance, never a fake timer.
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "No active timer")).firstMatch.waitForExistence(timeout: 10))
+
+        // The away-mode section renders its sample window rule.
+        XCTAssertTrue(element(in: app, identifier: "shell.detail.section.awayMode").exists)
+
+        attachScreenshot(named: "automation-detail-portrait", app: app)
+    }
+
+    private func attachScreenshot(named name: String, app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testSidebarActivityAndIntegrationsOpenInSampleMode() throws {
         let app = launchSampleApp()
         XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))

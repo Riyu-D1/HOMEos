@@ -74,6 +74,20 @@ enum TapoDeviceMapper {
             capabilities.append(.energyMetering(EnergyMeteringCapability(measurementKeys: ["currentPowerWatts", "todayEnergyKWh", "monthEnergyKWh"])))
         }
 
+        // Device-local automation marker capabilities. Presence of the SMART
+        // component is the honest signal: the rule lists themselves are read
+        // on demand through the automation adapter helpers, not polled as
+        // device state.
+        if snapshot.components["schedule"] != nil {
+            capabilities.append(.deviceSchedule(DeviceScheduleCapability()))
+        }
+        if snapshot.components["countdown"] != nil {
+            capabilities.append(.countdownTimer(CountdownTimerCapability()))
+        }
+        if snapshot.components["antitheft"] != nil {
+            capabilities.append(.awayMode(AwayModeCapability()))
+        }
+
         let isThermostat = category == "subg.trv" || snapshot.components["temp_control"] != nil
         if isThermostat {
             let minimum = info["min_control_temp"]?.doubleValue.map { temperatureToCelsius($0, unit: temperatureUnit) } ?? 5

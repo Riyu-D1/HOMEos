@@ -52,6 +52,23 @@ struct DeviceDetailSheet: View {
     @Environment(\.presentationMode) private var presentationMode
     @Environment(\.sizeCategory) private var sizeCategory
     @State private var activeAlert: DeviceDetailSheetAlert?
+    @StateObject private var automationModel: DeviceAutomationModel
+
+    init(detail: ShellDeviceDetailPresentation, actions: ShellActions) {
+        self.detail = detail
+        self.actions = actions
+        // The model is sheet-scoped: automation rules are read on demand for
+        // this device only and are never part of polling state. The resolver
+        // goes back through ShellActions every time so reauthentication can
+        // never strand writes on a replaced adapter.
+        let deviceID = detail.id
+        _automationModel = StateObject(wrappedValue: DeviceAutomationModel(
+            deviceID: deviceID,
+            resolveAdapter: { id in
+                try await actions.automationAdapter(for: id)
+            }
+        ))
+    }
 
     private static let favouriteFootnote = "Favourites are stored only in this app on this iPad. They do not sync to other devices."
 
@@ -68,6 +85,10 @@ struct DeviceDetailSheet: View {
                 onPropose: { proposal in
                     submitProposal(proposal)
                 },
+                automation: automationModel.viewState,
+                onAutomationIntent: { intent in
+                    submitAutomationIntent(intent)
+                },
                 onRetryFailure: detail.commandFailure?.canRetry == true ? {
                     retryCommandFailure()
                 } : nil,
@@ -81,9 +102,35 @@ struct DeviceDetailSheet: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shell.detail")
         .alert(item: $activeAlert, content: makeAlert)
+        .onAppear {
+            loadAutomationIfSupported()
+        }
         .onDisappear {
+            automationModel.cancel()
             cancelUnconfirmedSensitiveRequest()
         }
+    }
+
+    private func loadAutomationIfSupported() {
+        let automationKinds: Set<CapabilityKind> = [.deviceSchedule, .countdownTimer, .awayMode]
+        guard detail.device.capabilities.contains(where: { automationKinds.contains($0.kind) }) else {
+            return
+        }
+        automationModel.load()
+    }
+
+    private func submitAutomationIntent(_ intent: DeviceAutomationIntent) {
+        // Refresh is a read and stays available in sample mode; writes are
+        // blocked with the same explicit read-only answer as other controls.
+        if case .refresh = intent {
+            automationModel.perform(intent)
+            return
+        }
+        guard !actions.isReadOnly else {
+            activeAlert = .sampleReadOnly
+            return
+        }
+        automationModel.perform(intent)
     }
 
     private var chrome: some View {

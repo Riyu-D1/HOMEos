@@ -147,6 +147,9 @@ enum IntegrationHealthCopyMapper {
         case .contactSensor: return "Contact sensors"
         case .cameraLight: return "Camera lights"
         case .siren: return "Sirens"
+        case .deviceSchedule: return "Schedules"
+        case .countdownTimer: return "Timers"
+        case .awayMode: return "Away mode"
         }
     }
 

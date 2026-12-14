@@ -1,4 +1,5 @@
 import SwiftUI
+import HomeAppCore
 import HomeCore
 
 /// Reusable capability-driven device-detail surface.
@@ -23,6 +24,12 @@ struct DeviceDetailView: View {
     let formatters: DeviceDetailFormatters
     let now: Date
     let onPropose: (DeviceCommandProposal) -> Void
+    /// On-demand device-local automation state (schedules, timers, away mode).
+    /// Sections for those capabilities render only their capability-gated
+    /// slice of this one snapshot. The value is shell-agnostic input exactly
+    /// like `executionState`; intents flow out through `onAutomationIntent`.
+    let automation: DeviceAutomationViewState
+    let onAutomationIntent: (DeviceAutomationIntent) -> Void
     /// Shell-owned recovery affordances for the already-redacted failure copy.
     /// They are callbacks rather than backend access, preserving the component's
     /// shell-agnostic proposal/execution-state contract. A nil retry means the
@@ -41,6 +48,8 @@ struct DeviceDetailView: View {
         formatters: DeviceDetailFormatters = .default,
         now: Date = Date(),
         onPropose: @escaping (DeviceCommandProposal) -> Void,
+        automation: DeviceAutomationViewState = DeviceAutomationViewState(),
+        onAutomationIntent: @escaping (DeviceAutomationIntent) -> Void = { _ in },
         onRetryFailure: (() -> Void)? = nil,
         onDismissFailure: (() -> Void)? = nil
     ) {
@@ -52,6 +61,8 @@ struct DeviceDetailView: View {
         self.formatters = formatters
         self.now = now
         self.onPropose = onPropose
+        self.automation = automation
+        self.onAutomationIntent = onAutomationIntent
         self.onRetryFailure = onRetryFailure
         self.onDismissFailure = onDismissFailure
     }
@@ -84,7 +95,9 @@ struct DeviceDetailView: View {
                             executionState: executionState,
                             formatters: formatters,
                             now: now,
-                            onPropose: onPropose
+                            onPropose: onPropose,
+                            automation: automation,
+                            onAutomationIntent: onAutomationIntent
                         )
                     }
                 }
