@@ -105,7 +105,7 @@ struct SummaryCapsulesView: View {
         LazyVGrid(
             columns: useSingleColumn
                 ? [GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: Theme.Spacing.tileSpacing, alignment: .top)]
-                : [GridItem(.adaptive(minimum: 170, maximum: .infinity), spacing: Theme.Spacing.tileSpacing, alignment: .top)],
+                : [GridItem(.adaptive(minimum: Theme.Tile.minimumWidth, maximum: .infinity), spacing: Theme.Spacing.tileSpacing, alignment: .top)],
             spacing: Theme.Spacing.tileSpacing
         ) {
             ForEach(capsules) { capsule in
