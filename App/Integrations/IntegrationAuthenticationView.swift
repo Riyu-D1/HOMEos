@@ -169,7 +169,7 @@ struct IntegrationAuthenticationView: View {
                 }
             }
 
-            if state.phase.showsOneTimeCodeEntry {
+            if state.phase.acceptsOneTimeCodeSubmission {
                 VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
                     Text("Verification code")
                         .font(.headline)
@@ -178,7 +178,6 @@ struct IntegrationAuthenticationView: View {
                         .textContentType(.oneTimeCode)
                         .textFieldStyle(.roundedBorder)
                         .frame(minHeight: Theme.HitTarget.minimum)
-                        .disabled(!state.phase.acceptsOneTimeCodeSubmission)
                         .accessibilityLabel("\(state.integrationName) verification code")
                         .accessibilityIdentifier("integrations.authentication.oneTimeCode")
                 }

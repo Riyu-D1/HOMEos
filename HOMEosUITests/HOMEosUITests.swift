@@ -180,6 +180,12 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(summaryFrame.minX, 0)
         XCTAssertLessThanOrEqual(summaryFrame.maxX, app.frame.width)
 
+        let commandBar = element(in: app, identifier: "askHome.commandBar")
+        XCTAssertTrue(commandBar.waitForExistence(timeout: 5))
+        let commandBarFrame = waitForSettledFrame(of: commandBar)
+        XCTAssertGreaterThanOrEqual(commandBarFrame.minX, 0)
+        XCTAssertLessThanOrEqual(commandBarFrame.maxX, app.frame.width)
+
         element(in: app, identifier: "shell.sidebar.fixed.favourites").tap()
         XCTAssertTrue(element(in: app, identifier: "shell.favourites").waitForExistence(timeout: 5))
         let tile = element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp")
@@ -199,12 +205,6 @@ final class HOMEosUITests: XCTestCase {
             accuracy: 2,
             "Accessibility text size must use the single-column width without horizontal overflow (app=\(app.frame), tile=\(tileFrame))"
         )
-
-        let commandBar = element(in: app, identifier: "askHome.commandBar")
-        XCTAssertTrue(commandBar.waitForExistence(timeout: 5))
-        let commandBarFrame = waitForSettledFrame(of: commandBar)
-        XCTAssertGreaterThanOrEqual(commandBarFrame.minX, 0)
-        XCTAssertLessThanOrEqual(commandBarFrame.maxX, app.frame.width)
     }
 
     func testSidebarFavouritesAndDeviceDetailOpenInSampleMode() throws {

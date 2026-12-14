@@ -252,6 +252,7 @@ struct PillSlider: View {
     private func dragGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { gesture in
+                guard !isDisabled else { return }
                 model.updateDirectManipulation(
                     fraction: PillSliderModel.dragFraction(
                         locationX: gesture.location.x,
@@ -262,6 +263,7 @@ struct PillSlider: View {
                 )
             }
             .onEnded { _ in
+                guard !isDisabled else { return }
                 commit(model.endDirectManipulation())
             }
     }

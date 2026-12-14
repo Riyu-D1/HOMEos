@@ -133,7 +133,7 @@ struct DashboardView: View {
             guard announcesJump, lastAnnouncedScrollTarget != targetID else { return }
             lastAnnouncedScrollTarget = targetID
             UIAccessibility.post(
-                notification: .layoutChanged,
+                notification: .announcement,
                 argument: DashboardAccessibility.roomJumpAnnouncement(
                     focusRoom: focusRoom,
                     presentation: presentation
