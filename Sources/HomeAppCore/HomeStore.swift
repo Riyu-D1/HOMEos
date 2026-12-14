@@ -309,7 +309,9 @@ public final class HomeStore: ObservableObject {
     /// execution; validation and availability failures also populate
     /// `commandErrors` exactly as ordinary submission does. Duplicate rejection does
     /// not overwrite the existing pending command or its error state, again matching
-    /// ordinary submission.
+    /// ordinary submission. For sequential AI batches this deliberately means a
+    /// later write to the same device capability is rejected while an earlier write
+    /// remains unconfirmed instead of bypassing the store's safety invariant.
     public func executeExternallyApprovedCommand(_ command: DeviceCommand, on deviceID: DeviceID) async throws -> CommandResult {
         let preparation = prepareCommandSubmission(command, on: deviceID, requiresSensitiveConfirmation: false)
         switch preparation {
@@ -487,11 +489,11 @@ public final class HomeStore: ObservableObject {
     }
 
     private func waitForExecutionResult(_ task: Task<CommandResult, Error>) async throws -> CommandResult {
-        try await withTaskCancellationHandler(operation: {
-            try await task.value
-        }, onCancel: {
-            task.cancel()
-        })
+        // Once approval has started a backend write, cancellation of the caller's
+        // await must not cancel that write's bookkeeping. The command may already
+        // have reached the device; letting the execution task finish allows the
+        // normal refresh/confirmation/timeout pipeline to reconcile the truth.
+        try await task.value
     }
 
     private func handleExecutionResult(_ result: CommandResult, pendingID: UUID, key: PendingCommandKey) async {

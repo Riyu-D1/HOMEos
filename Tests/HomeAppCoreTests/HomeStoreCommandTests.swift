@@ -676,6 +676,45 @@ struct HomeStoreCommandTests {
         #expect(store.commandErrors[key]?.kind == .timedOut)
     }
 
+    @Test func cancellationOfExternalAwaitDoesNotCancelExecutionOrPipelineReconciliation() async throws {
+        let device = makePowerDevice(nativeID: "external-cancelled-await-power", power: false)
+        let environment = try await makeSeededController(devices: [device])
+        await environment.adapter.setBehavior(.hold)
+        let testDefaults = makeTestUserDefaults()
+        defer { cleanupTestUserDefaults(testDefaults.defaults, suiteName: testDefaults.suiteName) }
+        let store = HomeStore(
+            controller: environment.controller,
+            favouritesPersistence: UserDefaultsDeviceFavouritesStore(userDefaults: testDefaults.defaults),
+            pendingTimeout: 1.0,
+            invalidationCoalescingInterval: 0.03
+        )
+        defer { store.stop() }
+        await store.start()
+
+        let key = PendingCommandKey(deviceID: device.id, control: .power)
+        let executionTask = Task {
+            try await store.executeExternallyApprovedCommand(.setPower(true), on: device.id)
+        }
+        let executionStarted = await waitUntil(timeout: 1.0) {
+            await environment.adapter.executionCallCount() == 1
+        }
+        #expect(executionStarted)
+        #expect(store.pendingCommands[key] != nil)
+
+        executionTask.cancel()
+        await environment.adapter.releaseHeldExecution()
+        let result = try await executionTask.value
+        #expect(result.status == .completed)
+
+        let confirmed = await waitUntil(timeout: 1.0) {
+            store.pendingCommands.isEmpty
+                && store.devices.first?.state[.power]?.boolValue == true
+        }
+        #expect(confirmed)
+        #expect(store.commandErrors.isEmpty)
+        #expect(await environment.adapter.executionCallCount() == 1)
+    }
+
     @Test func externallyApprovedValidationAndAvailabilityFailuresDoNotExecuteButPopulateStructuredErrors() async throws {
         let device = makePowerDevice(
             nativeID: "external-invalid-brightness",
