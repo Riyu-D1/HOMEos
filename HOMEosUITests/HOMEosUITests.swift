@@ -31,7 +31,12 @@ final class HOMEosUITests: XCTestCase {
         let app = launchSampleApp()
         let dashboard = element(in: app, identifier: "shell.dashboard")
         XCTAssertTrue(dashboard.waitForExistence(timeout: 20))
-        let sidebar = app.collectionViews["shell.sidebar"]
+        // iPadOS 15 backs SwiftUI List with UITableView while newer runtimes
+        // use UICollectionView. The product must not depend on that private
+        // backing choice, so the geometry assertion accepts either harness.
+        let collectionSidebar = app.collectionViews["shell.sidebar"]
+        let tableSidebar = app.tables["shell.sidebar"]
+        let sidebar = collectionSidebar.exists ? collectionSidebar : tableSidebar
         XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
 
         XCTAssertGreaterThanOrEqual(sidebar.frame.width, 260)
