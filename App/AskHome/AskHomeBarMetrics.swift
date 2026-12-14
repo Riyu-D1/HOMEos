@@ -30,25 +30,6 @@ enum AskHomeBarMetrics {
     /// transient overlap with final-row tile hit targets.
     static let fallbackReservedBottomInset: CGFloat = 80
 
-    /// Geometric overlap between a keyboard end frame and a container view in
-    /// the same coordinate space. Off-screen, floating-away or zero rectangles
-    /// produce zero; overlap is clamped to the container height.
-    static func keyboardOverlap(frameEnd: CGRect, containerBounds: CGRect) -> CGFloat {
-        guard !frameEnd.isNull, !frameEnd.isEmpty, !containerBounds.isEmpty else { return 0 }
-        guard containerBounds.intersects(frameEnd) else { return 0 }
-        let top = max(frameEnd.minY, containerBounds.minY)
-        let overlap = containerBounds.maxY - top
-        return min(containerBounds.height, max(0, overlap))
-    }
-
-    /// Bottom padding that keeps the bar clear of the keyboard using only
-    /// iPadOS-15-safe keyboard frame notifications. The home-indicator safe
-    /// area already occupies part of the raw keyboard overlap, so it is
-    /// subtracted before adding the baseline visual gap.
-    static func bottomPadding(keyboardOverlapHeight: CGFloat, bottomSafeAreaInset: CGFloat) -> CGFloat {
-        baseBottomPadding + max(0, keyboardOverlapHeight - max(0, bottomSafeAreaInset))
-    }
-
     /// Exact measured overlay footprint, with a conservative collapsed fallback
     /// before measurement arrives. The value already includes bottom padding.
     static func reservedBottomInset(measuredHeight: CGFloat) -> CGFloat {

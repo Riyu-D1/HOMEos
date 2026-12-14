@@ -11,15 +11,31 @@ final class ShellActions {
     private let submitHandler: (DeviceCommand, DeviceID) -> CommandSubmissionOutcome?
     private let toggleFavouriteHandler: (DeviceID) -> Bool
     private let clearErrorHandler: (PendingCommandKey) -> Void
+    private let approveSensitiveHandler: (UUID) -> CommandSubmissionOutcome?
+    private let cancelSensitiveHandler: (UUID) -> Bool
+    private let refreshActivityHandler: () -> Void
+
+    /// True only for the deterministic sample model. Views use this to answer
+    /// a user interaction with explicit read-only copy instead of silently
+    /// swallowing a proposal or pretending that a write succeeded.
+    let isReadOnly: Bool
 
     init(
         submit: @escaping (DeviceCommand, DeviceID) -> CommandSubmissionOutcome?,
         toggleFavourite: @escaping (DeviceID) -> Bool,
-        clearError: @escaping (PendingCommandKey) -> Void
+        clearError: @escaping (PendingCommandKey) -> Void,
+        approveSensitive: @escaping (UUID) -> CommandSubmissionOutcome? = { _ in nil },
+        cancelSensitive: @escaping (UUID) -> Bool = { _ in false },
+        refreshActivity: @escaping () -> Void = {},
+        isReadOnly: Bool = false
     ) {
         self.submitHandler = submit
         self.toggleFavouriteHandler = toggleFavourite
         self.clearErrorHandler = clearError
+        self.approveSensitiveHandler = approveSensitive
+        self.cancelSensitiveHandler = cancelSensitive
+        self.refreshActivityHandler = refreshActivity
+        self.isReadOnly = isReadOnly
     }
 
     convenience init(store: HomeStore) {
@@ -32,6 +48,17 @@ final class ShellActions {
             },
             clearError: { key in
                 store.clearCommandError(for: key)
+            },
+            approveSensitive: { id in
+                store.approveSensitiveCommand(id: id)
+            },
+            cancelSensitive: { id in
+                store.cancelSensitiveCommand(id: id)
+            },
+            refreshActivity: {
+                Task {
+                    await store.refreshAll()
+                }
             }
         )
     }
@@ -40,7 +67,8 @@ final class ShellActions {
         ShellActions(
             submit: { _, _ in nil },
             toggleFavourite: { _ in false },
-            clearError: { _ in }
+            clearError: { _ in },
+            isReadOnly: true
         )
     }
 
@@ -56,6 +84,27 @@ final class ShellActions {
 
     func clearCommandError(for key: PendingCommandKey) {
         clearErrorHandler(key)
+    }
+
+    /// Approves exactly one sensitive-command request previously produced by
+    /// HomeStore's central `.confirmationRequired` outcome. There is no detail-
+    /// view or adapter shortcut around this method.
+    @discardableResult
+    func approveSensitiveCommand(id: UUID) -> CommandSubmissionOutcome? {
+        approveSensitiveHandler(id)
+    }
+
+    /// Cancels exactly one unapproved sensitive-command request. Cancellation
+    /// is explicit and never executes the command.
+    @discardableResult
+    func cancelSensitiveCommand(id: UUID) -> Bool {
+        cancelSensitiveHandler(id)
+    }
+
+    /// Explicit user-requested snapshot refresh. The closure owns task hopping
+    /// so the reusable activity view remains synchronous and timer-free.
+    func refreshActivity() {
+        refreshActivityHandler()
     }
 }
 

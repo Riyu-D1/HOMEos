@@ -1,19 +1,23 @@
 import Foundation
 import HomeCore
 
+/// Deterministic sample-mode error. It is deliberately distinct from transport
+/// and backend failures so the reducer can explain that nothing was attempted.
+struct AskHomeReadOnlySampleError: Error, Equatable, Sendable {}
+
 /// Narrow app-side operation surface for the one-shot Ask HOMEos backend.
-///
-/// A later shell PR can adapt `AIAssistantService` into these closures. Tests
-/// inject fakes; this component never constructs or contacts a live provider.
+/// Live shell operations construct the configured service lazily per operation;
+/// tests and deterministic sample mode inject truthful fakes. The component
+/// itself never constructs a provider or owns credential access.
 struct AskHomeOperations: Sendable {
     var propose: @Sendable (String) async throws -> AICommandProposalOutcome
     var approve: @Sendable (UUID) async throws -> [CommandResult]
     var reject: @Sendable (UUID) async throws -> Void
     var pendingConfirmations: @Sendable () async throws -> [AIPendingConfirmation]
 
-    /// Thin adapter a later shell integration can use after it has already
-    /// constructed and credential-configured an `AIAssistantService`. This
-    /// initializer itself performs no provider, network or credential access.
+    /// Thin adapter used after the configured `AIAssistantService` has been
+    /// constructed. This initializer itself performs no provider, network or
+    /// credential access.
     init(service: AIAssistantService) {
         self.init(
             propose: { prompt in
@@ -41,6 +45,50 @@ struct AskHomeOperations: Sendable {
         self.approve = approve
         self.reject = reject
         self.pendingConfirmations = pendingConfirmations
+    }
+
+    /// Live shell operations. HomeController is asked to build the configured
+    /// provider service inside each operation, so changing provider/key settings
+    /// does not leave a stale provider object behind the command bar.
+    static func live(controller: HomeController) -> AskHomeOperations {
+        AskHomeOperations(
+            propose: { prompt in
+                let service = try await controller.makeConfiguredAIAssistantService()
+                return try await AskHomeOperations(service: service).propose(prompt)
+            },
+            approve: { id in
+                let service = try await controller.makeConfiguredAIAssistantService()
+                return try await AskHomeOperations(service: service).approve(id)
+            },
+            reject: { id in
+                let service = try await controller.makeConfiguredAIAssistantService()
+                try await AskHomeOperations(service: service).reject(id)
+            },
+            pendingConfirmations: {
+                let service = try await controller.makeConfiguredAIAssistantService()
+                return try await AskHomeOperations(service: service).pendingConfirmations()
+            }
+        )
+    }
+
+    /// Truthful deterministic sample operations. They do not contact any
+    /// provider, do not execute commands and do not invent a successful result.
+    static func readOnlySample() -> AskHomeOperations {
+        let error = AskHomeReadOnlySampleError()
+        return AskHomeOperations(
+            propose: { _ in
+                throw error
+            },
+            approve: { _ in
+                throw error
+            },
+            reject: { _ in
+                throw error
+            },
+            pendingConfirmations: {
+                []
+            }
+        )
     }
 }
 
@@ -142,6 +190,7 @@ enum AskHomeFailureKind: String, Equatable, Sendable {
     case approvalValidationFailed
     case rejectionFailed
     case pendingRestoreFailed
+    case readOnlySample
     case unknown
 }
 
@@ -558,6 +607,15 @@ enum AskHomeReducer {
     ) -> AskHomeFailure {
         if let confirmation, confirmation.expiresAt <= now, context == .approve || context == .reject {
             return expiredFailure()
+        }
+
+        if error is AskHomeReadOnlySampleError {
+            return AskHomeFailure(
+                kind: .readOnlySample,
+                title: "Sample UI is read-only",
+                message: "Ask HOMEos is shown here only to validate the shell layout. No AI provider was contacted and no device command was sent.",
+                action: nil
+            )
         }
 
         if error is CommandValidationError || error is AICommandParseError {

@@ -1,8 +1,10 @@
 import SwiftUI
 
 /// Publishes the total measured footprint of the floating Ask HOMEos bar,
-/// including keyboard-avoidance bottom padding. A shell can consume this key
-/// directly or use the overlay modifier below.
+/// including its normal baseline bottom padding. Keyboard avoidance itself is
+/// supplied by the system keyboard safe area and is intentionally not included
+/// in this measurement. A shell can consume this key directly or use the
+/// overlay modifier below.
 struct AskHomeBarHeightPreferenceKey: PreferenceKey {
     static var defaultValue: CGFloat { AskHomeBarMetrics.fallbackReservedBottomInset }
 
@@ -54,6 +56,10 @@ private struct AskHomeCommandBarOverlayModifier: ViewModifier {
     @State private var measuredHeight = AskHomeBarMetrics.fallbackReservedBottomInset
 
     func body(content: Content) -> some View {
+        // The measured height is intentionally only the compact rendered bar
+        // plus its normal baseline gap. Keyboard avoidance is supplied by
+        // SwiftUI's keyboard safe area, so this inset cannot enter a
+        // keyboard-driven resize feedback loop.
         content
             .padding(.bottom, AskHomeBarMetrics.reservedBottomInset(measuredHeight: measuredHeight))
             .overlay(alignment: .bottom) {

@@ -2,267 +2,213 @@ import SwiftUI
 import HomeAppCore
 import HomeCore
 
-/// Transitional iPadOS-15-safe detail sheet. It intentionally provides only
-/// truthful status/capability context, quick power and app-local favourites;
-/// the rich capability control cards belong to the parallel F5 feature.
+/// Confirmation copy captured at proposal time and bound to the exact central
+/// HomeStore sensitive-request ID returned for that proposal. The copy fields
+/// are copied verbatim from `DeviceCommandProposal`; HomeStore remains the
+/// execution authority and does not need to own presentation copy.
+struct ShellSensitiveCommandConfirmation: Identifiable, Equatable {
+    var requestID: UUID
+    var title: String
+    var message: String
+    var actionTitle: String
+
+    var id: UUID { requestID }
+
+    static func make(
+        request: SensitiveCommandRequest,
+        proposal: DeviceCommandProposal
+    ) -> ShellSensitiveCommandConfirmation {
+        ShellSensitiveCommandConfirmation(
+            requestID: request.id,
+            title: proposal.confirmationTitle ?? proposal.summary,
+            message: proposal.confirmationMessage ?? proposal.consequence ?? proposal.summary,
+            actionTitle: proposal.confirmationActionTitle ?? "Confirm"
+        )
+    }
+}
+
+enum DeviceDetailSheetAlert: Identifiable {
+    case sensitive(ShellSensitiveCommandConfirmation)
+    case sampleReadOnly
+
+    var id: String {
+        switch self {
+        case .sensitive(let confirmation):
+            return "sensitive.\(confirmation.requestID.uuidString)"
+        case .sampleReadOnly:
+            return "sample-read-only"
+        }
+    }
+}
+
+/// iPadOS-15-safe shell host for the reusable F5 detail surface. The shell owns
+/// sheet chrome, favourites, central sensitive-command confirmation and error
+/// recovery; the embedded `DeviceDetailView` owns capability rendering and emits
+/// committed proposals only.
 struct DeviceDetailSheet: View {
     let detail: ShellDeviceDetailPresentation
     let actions: ShellActions
 
     @Environment(\.presentationMode) private var presentationMode
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.sizeCategory) private var sizeCategory
+    @State private var activeAlert: DeviceDetailSheetAlert?
 
-    private var appearance: ThemeAppearance {
-        ThemeAppearance(colorScheme: colorScheme)
-    }
-
-    private var accentColor: Color {
-        let accent: Theme.CategoryAccent
-        switch detail.tile.accentCategory {
-        case .lights: accent = Theme.Accents.lights
-        case .climateHeating: accent = Theme.Accents.climateHeating
-        case .climateCooling: accent = Theme.Accents.climateCooling
-        case .securityCamera: accent = Theme.Accents.securityCamera
-        case .plugs: accent = Theme.Accents.plugs
-        case .neutral: accent = Theme.Accents.neutral
-        }
-        return TileFillPolicy.resolveAccent(accent, state: detail.tile.visualState, appearance: appearance).color
-    }
+    private static let favouriteFootnote = "Favourites are stored only in this app on this iPad. They do not sync to other devices."
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Detail.controlGroupSpacing) {
-                HStack {
-                    Spacer()
-                    Button("Done") {
-                        presentationMode.wrappedValue.dismiss()
-                    }
-                    .buttonStyle(.shellSecondary)
-                    .accessibilityIdentifier("shell.detail.done")
+        VStack(spacing: 0) {
+            chrome
+            DeviceDetailView(
+                device: detail.device,
+                roomName: detail.roomName,
+                integrationKind: detail.integrationKind,
+                events: detail.events,
+                executionState: detail.executionState,
+                now: detail.now,
+                onPropose: { proposal in
+                    submitProposal(proposal)
+                },
+                onRetryFailure: detail.commandFailure?.canRetry == true ? {
+                    retryCommandFailure()
+                } : nil,
+                onDismissFailure: detail.commandFailure == nil ? nil : {
+                    dismissCommandFailure()
                 }
-
-                HStack(alignment: .top, spacing: Theme.Spacing.controlRow) {
-                    Image(spec: detail.tile.symbolSpec, isActive: detail.tile.visualState.presentsActive)
-                        .symbolRenderingMode(detail.tile.symbolSpec.renderingGuidance.renderingMode)
-                        .font(.system(size: Theme.Detail.symbolSize))
-                        .foregroundColor(accentColor)
-                        .frame(width: Theme.HitTarget.minimum, alignment: .center)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(detail.tile.device.name)
-                            .font(.title2.weight(.semibold))
-                            .foregroundColor(Theme.Colors.textPrimary.color)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let primaryValueText = detail.primaryValueText {
-                            Text(primaryValueText)
-                                .font(.largeTitle.weight(.semibold))
-                                .foregroundColor(Theme.Colors.textPrimary.color)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityIdentifier("shell.detail.primaryValue")
-                        }
-                        Text(detail.tile.stateText)
-                            .font(.callout)
-                            .foregroundColor(Theme.Colors.textSecondary.color)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("shell.detail.header")
-
-                if case .pending(let requestedActive) = detail.tile.visualState {
-                    TilePendingOverlay(
-                        turningOn: requestedActive,
-                        foreground: Theme.Colors.textSecondary.resolve(
-                            for: appearance,
-                            increaseContrast: false
-                        )
-                    )
-                    .accessibilityHidden(true)
-                }
-
-                if let error = detail.tile.commandError, let presentation = detail.tile.commandErrorPresentation {
-                    CommandErrorNotice(
-                        presentation: presentation,
-                        retry: presentation.canRetry ? {
-                            _ = actions.submitCommand(error.command, on: error.deviceID)
-                        } : nil,
-                        dismiss: {
-                            actions.clearCommandError(for: error.key)
-                        }
-                    )
-                }
-
-                DetailSectionView(title: "Status") {
-                    DetailTextRow(title: "Availability", value: detail.availabilityExplanation)
-                    DetailTextRow(title: "Last update", value: detail.lastUpdatedText)
-                    if let room = detail.tile.roomName {
-                        DetailTextRow(title: "Room", value: room)
-                    } else {
-                        DetailTextRow(title: "Room", value: "Unassigned")
-                    }
-                }
-
-                if let power = detail.powerControl {
-                    DetailSectionView(title: "Power") {
-                        Button(power.title) {
-                            if let outcome = actions.submitCommand(power.command, on: detail.id),
-                               case .duplicate(_) = outcome {
-                                // HomeStore already exposed the existing
-                                // pending command; no duplicate is submitted.
-                                return
-                            }
-                        }
-                        .buttonStyle(.shellPrimary)
-                        .disabled(!power.isEnabled || detail.tile.isPending)
-                        .accessibilityIdentifier("shell.detail.power.\(detail.id.rawValue)")
-                        if let disabledExplanation = power.disabledExplanation, !power.isEnabled {
-                            Text(disabledExplanation)
-                                .font(.callout)
-                                .foregroundColor(Theme.Colors.textSecondary.color)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        if detail.tile.isPending {
-                            Text("Command sent. The confirmed state will appear when the next authoritative snapshot confirms it.")
-                                .font(.footnote)
-                                .foregroundColor(Theme.Colors.textSecondary.color)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                }
-
-                DetailSectionView(title: "Favourite") {
-                    Button(detail.favouriteButtonTitle) {
-                        _ = actions.toggleFavourite(detail.id)
-                    }
-                    .buttonStyle(.shellSecondary)
-                    .disabled(detail.sampleNotice != nil)
-                    .accessibilityIdentifier("shell.detail.favourite.\(detail.id.rawValue)")
-                    Text(detail.favouriteFootnote)
-                        .font(.footnote)
-                        .foregroundColor(Theme.Colors.textSecondary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if let sampleNotice = detail.sampleNotice {
-                        Text(sampleNotice)
-                            .font(.footnote)
-                            .foregroundColor(Theme.StateColors.warning.color)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                DetailSectionView(title: "Capabilities") {
-                    ForEach(detail.capabilityRows) { row in
-                        HStack(alignment: .top, spacing: Theme.Spacing.controlRow) {
-                            Image(systemName: row.symbolName)
-                                .symbolRenderingMode(.monochrome)
-                                .foregroundColor(Theme.Colors.textSecondary.color)
-                                .frame(width: 24)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(row.title)
-                                    .font(.headline)
-                                    .foregroundColor(Theme.Colors.textPrimary.color)
-                                if let value = row.valueText {
-                                    Text(value)
-                                        .font(.callout)
-                                        .foregroundColor(Theme.Colors.textSecondary.color)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                }
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .accessibilityElement(children: .combine)
-                    }
-                }
-
-                DetailSectionView(title: "Integration") {
-                    DetailTextRow(title: detail.integrationTitle, value: detail.integrationHealthText)
-                }
-            }
-            .padding(Theme.Detail.outerPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            )
         }
-        .background(DetailSheetBackground())
-        .accessibilityIdentifier("shell.detail")
-    }
-}
-
-/// Detail sheets may use the owner-approved regular material. Reduce
-/// Transparency and native Increase Contrast replace it with the opaque
-/// surface token rather than relying on translucency for separation.
-private struct DetailSheetBackground: View {
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-
-    private var useOpaqueSurface: Bool {
-        if reduceTransparency { return true }
-        switch colorSchemeContrast {
-        case .increased: return true
-        case .standard: return false
-        @unknown default: return false
-        }
-    }
-
-    var body: some View {
-        Group {
-            if useOpaqueSurface {
-                Theme.Colors.surface.color
-            } else {
-                Rectangle()
-                    .fill(.regularMaterial)
-            }
-        }
-        .ignoresSafeArea()
-    }
-}
-
-private struct DetailSectionView<Content: View>: View {
-    let title: String
-    let content: Content
-
-    init(title: String, @ViewBuilder content: () -> Content) {
-        self.title = title
-        self.content = content()
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
-            Text(title)
-                .font(.title3.weight(.semibold))
-                .foregroundColor(Theme.Colors.textPrimary.color)
-                .accessibilityAddTraits(.isHeader)
-            content
-        }
-        .padding(Theme.Detail.outerPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
-                .fill(Theme.Colors.tileOffFallback.color)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
-                .strokeBorder(Theme.Colors.separator.color, lineWidth: Theme.Border.hairlineWidth)
-        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.Colors.surface.color.ignoresSafeArea())
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shell.detail")
+        .alert(item: $activeAlert, content: makeAlert)
+        .onDisappear {
+            cancelUnconfirmedSensitiveRequest()
+        }
     }
-}
 
-private struct DetailTextRow: View {
-    let title: String
-    let value: String
+    private var chrome: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
+            if TileGridLayout.isAccessibilityTextSize(sizeCategory) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.adjacentControlSeparation) {
+                    doneButton
+                    favouriteButton
+                }
+            } else {
+                HStack(alignment: .top, spacing: Theme.Spacing.controlRow) {
+                    favouriteButton
+                    Spacer(minLength: Theme.Spacing.controlRow)
+                    doneButton
+                }
+            }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.headline)
-                .foregroundColor(Theme.Colors.textPrimary.color)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(value)
-                .font(.callout)
+            Text(Self.favouriteFootnote)
+                .font(.footnote)
                 .foregroundColor(Theme.Colors.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if let sampleNotice = detail.sampleNotice {
+                Text(sampleNotice)
+                    .font(.footnote)
+                    .foregroundColor(Theme.StateColors.warning.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("shell.detail.sampleNotice")
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .padding(.horizontal, Theme.Detail.outerPadding)
+        .padding(.top, Theme.Spacing.controlRow)
+        .padding(.bottom, Theme.Spacing.headerToContent)
+        .background(Theme.Colors.surface.color)
+    }
+
+    private var doneButton: some View {
+        Button("Done") {
+            presentationMode.wrappedValue.dismiss()
+        }
+        .buttonStyle(.shellSecondary)
+        .accessibilityIdentifier("shell.detail.done")
+    }
+
+    private var favouriteButton: some View {
+        Button(detail.isFavourite ? "Remove favourite" : "Add favourite") {
+            guard !actions.isReadOnly else {
+                activeAlert = .sampleReadOnly
+                return
+            }
+            _ = actions.toggleFavourite(detail.id)
+        }
+        .buttonStyle(.shellSecondary)
+        .accessibilityIdentifier("shell.detail.favourite.\(detail.id.rawValue)")
+    }
+
+    private func submitProposal(_ proposal: DeviceCommandProposal) {
+        guard !actions.isReadOnly else {
+            activeAlert = .sampleReadOnly
+            return
+        }
+        guard let outcome = actions.submitCommand(proposal.command, on: proposal.deviceID) else {
+            // A nil outcome is the read-only action contract. Live shell actions
+            // always return HomeStore's structured outcome.
+            activeAlert = .sampleReadOnly
+            return
+        }
+        presentConfirmationIfRequired(outcome: outcome, proposal: proposal)
+    }
+
+    private func retryCommandFailure() {
+        guard let failure = detail.commandFailure else { return }
+        let proposal = DeviceCommandProposalFactory.make(
+            device: detail.device,
+            command: failure.error.command
+        )
+        submitProposal(proposal)
+    }
+
+    private func dismissCommandFailure() {
+        guard let failure = detail.commandFailure else { return }
+        actions.clearCommandError(for: failure.error.key)
+    }
+
+    private func presentConfirmationIfRequired(
+        outcome: CommandSubmissionOutcome,
+        proposal: DeviceCommandProposal
+    ) {
+        guard case .confirmationRequired(let request) = outcome else { return }
+        activeAlert = .sensitive(
+            ShellSensitiveCommandConfirmation.make(request: request, proposal: proposal)
+        )
+    }
+
+    private func makeAlert(_ alert: DeviceDetailSheetAlert) -> Alert {
+        switch alert {
+        case .sensitive(let confirmation):
+            return Alert(
+                title: Text(confirmation.title),
+                message: Text(confirmation.message),
+                primaryButton: .default(Text(confirmation.actionTitle)) {
+                    activeAlert = nil
+                    _ = actions.approveSensitiveCommand(id: confirmation.requestID)
+                },
+                secondaryButton: .cancel(Text("Cancel")) {
+                    activeAlert = nil
+                    _ = actions.cancelSensitiveCommand(id: confirmation.requestID)
+                }
+            )
+        case .sampleReadOnly:
+            let notice = detail.sampleNotice ?? "Sample device data is read-only."
+            return Alert(
+                title: Text("Sample data is read-only"),
+                message: Text("\(notice) No device command or favourite change was made."),
+                dismissButton: .default(Text("OK"))
+            )
+        }
+    }
+
+    /// A sheet swipe or Done dismissal must never leave an unseen sensitive
+    /// request able to execute later. Cancellation is the safe non-destructive
+    /// interpretation: the user did not approve the exact visible action.
+    private func cancelUnconfirmedSensitiveRequest() {
+        guard case .sensitive(let confirmation) = activeAlert else { return }
+        activeAlert = nil
+        _ = actions.cancelSensitiveCommand(id: confirmation.requestID)
     }
 }

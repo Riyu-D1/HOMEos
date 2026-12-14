@@ -1,5 +1,10 @@
 import XCTest
 
+
+private enum AskHomeUITestMetrics {
+    static let minimumHitTarget: CGFloat = 44
+}
+
 final class HOMEosUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -24,6 +29,7 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
         XCTAssertTrue(element(in: app, identifier: "shell.sidebar").exists)
         XCTAssertTrue(element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "askHome.commandBar").waitForExistence(timeout: 5))
     }
 
 
@@ -80,6 +86,14 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Kitchen Lamp"].exists)
         XCTAssertTrue(app.staticTexts["Favourites are stored only in this app on this iPad. They do not sync to other devices."].exists)
+        XCTAssertTrue(app.staticTexts["Sample device data is read-only in this shell build."].exists)
+
+        let turnOff = app.buttons["Kitchen Lamp, turn off"]
+        XCTAssertTrue(turnOff.waitForExistence(timeout: 5))
+        turnOff.tap()
+        XCTAssertTrue(app.staticTexts["Sample data is read-only"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "No device command or favourite change was made")).firstMatch.exists)
+        app.buttons["OK"].tap()
         element(in: app, identifier: "shell.detail.done").tap()
     }
 
@@ -93,7 +107,40 @@ final class HOMEosUITests: XCTestCase {
 
         element(in: app, identifier: "shell.sidebar.fixed.integrations").tap()
         XCTAssertTrue(element(in: app, identifier: "shell.integrations").waitForExistence(timeout: 5))
-        XCTAssertTrue(element(in: app, identifier: "shell.integrations.row.ring").exists)
+        XCTAssertTrue(element(in: app, identifier: "shell.integrations.sampleNotice").exists)
+        let ringRow = element(in: app, identifier: "integrations.row.sample.ring")
+        XCTAssertTrue(ringRow.waitForExistence(timeout: 5))
+        ringRow.tap()
+        XCTAssertTrue(element(in: app, identifier: "integrations.detail.sample.ring").waitForExistence(timeout: 5))
+    }
+
+    func testAskHomeCommandBarReportsReadOnlySampleTruthfully() throws {
+        let app = launchSampleApp()
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+        let commandBar = element(in: app, identifier: "askHome.commandBar")
+        XCTAssertTrue(commandBar.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(commandBar.frame.height, 96, "The collapsed Ask bar must remain compact in landscape")
+
+        let prompt = app.textViews["Ask HOMEos command"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(prompt.frame.width, 300, "The prompt must have a real visible width in compact landscape")
+        XCTAssertGreaterThanOrEqual(prompt.frame.height, AskHomeUITestMetrics.minimumHitTarget)
+        prompt.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        let keyboardTop = app.keyboards.firstMatch.frame.minY
+        XCTAssertLessThanOrEqual(commandBar.frame.maxY, keyboardTop + 2, "Keyboard avoidance must keep the compact bar above the software keyboard")
+        prompt.typeText("Turn off Kitchen Lamp")
+
+        let send = app.buttons["Send one-shot command"]
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(send.frame.minX, 0)
+        XCTAssertGreaterThanOrEqual(send.frame.minY, 0)
+        XCTAssertLessThanOrEqual(send.frame.maxX, app.frame.width)
+        XCTAssertLessThanOrEqual(send.frame.maxY, app.frame.height)
+        send.tap()
+
+        XCTAssertTrue(app.staticTexts["Sample UI is read-only"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "No AI provider was contacted and no device command was sent")).firstMatch.exists)
     }
 
     func testSettingsKeepsDiagnosticsReachable() throws {

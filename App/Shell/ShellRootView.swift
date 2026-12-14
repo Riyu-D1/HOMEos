@@ -13,10 +13,13 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
     @ObservedObject var shellModel: ShellModel
     let startupMessage: String?
     let startupError: String?
+    let integrationSettingsCoordinator: IntegrationSettingsCoordinator?
+    let askHomeCoordinator: AskHomeCoordinator
     let diagnosticsContent: DiagnosticsContent
 
     @State private var selection: ShellDestination? = .dashboard
     @State private var selectedDevice: ShellSelectedDevice?
+    @State private var didAttemptInitialAskRestore = false
 
     var body: some View {
         GeometryReader { rootGeometry in
@@ -128,6 +131,20 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                 actions: shellModel.actions,
                 opensDetail: openDevice
             )
+            // The merged overlay measures the exact rendered bar and reserves
+            // that bottom inset itself. Dashboard content no longer carries a
+            // hand-maintained seam or a second copy of Ask UI state.
+            .askHomeCommandBarOverlay(
+                coordinator: askHomeCoordinator,
+                onShowActivity: {
+                    selection = .activity
+                }
+            )
+            .onAppear {
+                guard !didAttemptInitialAskRestore else { return }
+                didAttemptInitialAskRestore = true
+                _ = askHomeCoordinator.restorePendingConfirmations()
+            }
         case .favourites:
             FavouritesView(
                 presentation: shellModel.presentation.favourites,
@@ -136,16 +153,29 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                 opensDetail: openDevice
             )
         case .activity:
-            ActivityView(
-                rows: shellModel.presentation.activityRows,
-                emptyText: shellModel.presentation.activityEmptyText,
-                footerText: shellModel.presentation.activityFooterText
+            ShellActivityView(
+                model: shellModel.presentation.activityTimeline,
+                retryAction: shellModel.isSampleMode ? nil : {
+                    shellModel.actions.refreshActivity()
+                },
+                addIntegrationAction: {
+                    selection = .integrations
+                }
             )
         case .integrations:
-            IntegrationsView(
-                rows: shellModel.presentation.integrations,
-                diagnosticsContent: diagnosticsContent
-            )
+            if let integrationSettingsCoordinator {
+                LiveShellIntegrationsView(
+                    coordinator: integrationSettingsCoordinator,
+                    invalidationInput: shellModel.presentation.integrationInvalidationInput,
+                    diagnosticsContent: diagnosticsContent
+                )
+            } else {
+                SampleShellIntegrationsView(
+                    state: shellModel.presentation.readOnlyIntegrationListState
+                        ?? IntegrationListViewState(rows: [], availableKinds: []),
+                    diagnosticsContent: diagnosticsContent
+                )
+            }
         case .settings:
             SettingsView(
                 startupMessage: startupMessage,
@@ -197,6 +227,8 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
     @ObservedObject var shellModel: HomeStoreShellModel
     let startupMessage: String?
     let startupError: String?
+    let integrationSettingsCoordinator: IntegrationSettingsCoordinator
+    let askHomeCoordinator: AskHomeCoordinator
     let diagnosticsContent: DiagnosticsContent
 
     var body: some View {
@@ -204,6 +236,8 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
             shellModel: shellModel,
             startupMessage: startupMessage,
             startupError: startupError,
+            integrationSettingsCoordinator: integrationSettingsCoordinator,
+            askHomeCoordinator: askHomeCoordinator,
             diagnosticsContent: diagnosticsContent
         )
     }

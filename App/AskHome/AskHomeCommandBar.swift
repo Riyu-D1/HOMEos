@@ -12,10 +12,10 @@ struct AskHomeCommandBar: View {
     @ObservedObject var coordinator: AskHomeCoordinator
     var onShowActivity: (() -> Void)?
 
-    @StateObject private var keyboardObserver = AskHomeKeyboardObserver()
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.sizeCategory) private var sizeCategory
+    @State private var promptEditorHeight = AskHomeBarMetrics.inputMinimumHeight
 
     /// Native iPadOS-15-safe Increase Contrast environment value.
     private var increaseContrast: Bool {
@@ -35,12 +35,7 @@ struct AskHomeCommandBar: View {
     }
 
     var body: some View {
-        let bottomPadding = AskHomeBarMetrics.bottomPadding(
-            keyboardOverlapHeight: keyboardObserver.overlapHeight,
-            bottomSafeAreaInset: keyboardObserver.bottomSafeAreaInset
-        )
-
-        return VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
             statePanel
             if showsInput {
                 inputRow
@@ -51,8 +46,14 @@ struct AskHomeCommandBar: View {
         .background(barBackground)
         .overlay(barBorder)
         .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
-        .padding(.bottom, bottomPadding)
+        .padding(.bottom, AskHomeBarMetrics.baseBottomPadding)
+        // Only the compact rendered bar and its normal baseline gap reserve
+        // dashboard space. iPadOS 15 already supplies keyboard avoidance through
+        // the keyboard safe area; adding a second geometric offset here double-
+        // lifts the bar above the visible window in landscape.
         .measureAskHomeBarHeight()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("askHome.commandBar")
     }
 
     // MARK: - Command entry
@@ -70,14 +71,18 @@ struct AskHomeCommandBar: View {
                     isEnabled: !coordinator.isBusy,
                     accessibilityLabel: "Ask HOMEos command",
                     accessibilityHint: "Type a one-shot device command. Press Return or Send.",
+                    onHeightChange: { measuredHeight in
+                        guard abs(promptEditorHeight - measuredHeight) > 0.5 else { return }
+                        promptEditorHeight = measuredHeight
+                    },
                     onReturnKey: {
                         _ = coordinator.submitPrompt()
                     }
                 )
-                .frame(
-                    minHeight: AskHomeBarMetrics.inputMinimumHeight,
-                    maxHeight: AskHomeBarMetrics.promptMaximumHeight
-                )
+                // UIViewRepresentable intrinsic heights are not reliable enough
+                // inside this greedy overlay on iPadOS 15. The editor measures
+                // its wrapped text and reports a bounded height explicitly.
+                .frame(height: promptEditorHeight)
 
                 if coordinator.prompt.isEmpty {
                     Text("Ask HOMEos to control devices")
@@ -91,6 +96,12 @@ struct AskHomeCommandBar: View {
                         .accessibilityHidden(true)
                 }
             }
+            // Give the multiline editor the flexible portion of the row before
+            // UIKit content sizing can propose an unwrapped width. Without this
+            // constraint the Send button can be laid out beyond the compact
+            // landscape detail width even though it remains in the accessibility
+            // tree.
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
                     .fill(Theme.Colors.surface.color)
