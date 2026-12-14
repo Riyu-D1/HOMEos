@@ -361,6 +361,30 @@ struct AskHomeCoordinatorTests {
         #expect(failure.message.contains("sk-testsecret123456") == false)
     }
 
+    @Test func readOnlySampleOperationsFailTruthfullyWithoutProviderOrExecution() async throws {
+        let operations = AskHomeOperations.readOnlySample()
+
+        do {
+            _ = try await operations.propose("turn off the lamp")
+            Issue.record("Expected the read-only sample proposal to fail")
+        } catch {
+            #expect(error is AskHomeReadOnlySampleError)
+            let failure = AskHomeReducer.failure(for: error, context: .propose, now: now)
+            #expect(failure.kind == .readOnlySample)
+            #expect(failure.title == "Sample UI is read-only")
+            #expect(failure.message.contains("No AI provider was contacted"))
+            #expect(failure.message.contains("no device command was sent"))
+        }
+
+        do {
+            _ = try await operations.approve(UUID())
+            Issue.record("Expected the read-only sample approval to fail")
+        } catch {
+            #expect(error is AskHomeReadOnlySampleError)
+        }
+        #expect(try await operations.pendingConfirmations().isEmpty)
+    }
+
     // MARK: Pending confirmation restoration
 
     @Test func restorePendingConfirmationsUsesFakeOperationAndChoosesNearestExpiry() async {

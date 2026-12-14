@@ -67,7 +67,7 @@ struct DashboardView: View {
                     }
                     .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
                     .padding(.top, Theme.Spacing.horizontalScreenMargin)
-                    .padding(.bottom, ShellLayout.askBarReservedBottomInset + Theme.Spacing.sectionSpacing)
+                    .padding(.bottom, Theme.Spacing.sectionSpacing)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .background(Theme.Wallpaper.linearGradient.ignoresSafeArea())
@@ -123,7 +123,7 @@ struct FavouritesView: View {
                 }
                 .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
                 .padding(.top, Theme.Spacing.horizontalScreenMargin)
-                .padding(.bottom, ShellLayout.askBarReservedBottomInset + Theme.Spacing.sectionSpacing)
+                .padding(.bottom, Theme.Spacing.sectionSpacing)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(Theme.Wallpaper.linearGradient.ignoresSafeArea())

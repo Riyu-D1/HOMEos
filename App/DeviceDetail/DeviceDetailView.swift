@@ -23,6 +23,12 @@ struct DeviceDetailView: View {
     let formatters: DeviceDetailFormatters
     let now: Date
     let onPropose: (DeviceCommandProposal) -> Void
+    /// Shell-owned recovery affordances for the already-redacted failure copy.
+    /// They are callbacks rather than backend access, preserving the component's
+    /// shell-agnostic proposal/execution-state contract. A nil retry means the
+    /// structured failure is not retryable.
+    let onRetryFailure: (() -> Void)?
+    let onDismissFailure: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -34,7 +40,9 @@ struct DeviceDetailView: View {
         executionState: DeviceDetailExecutionState = .idle,
         formatters: DeviceDetailFormatters = .default,
         now: Date = Date(),
-        onPropose: @escaping (DeviceCommandProposal) -> Void
+        onPropose: @escaping (DeviceCommandProposal) -> Void,
+        onRetryFailure: (() -> Void)? = nil,
+        onDismissFailure: (() -> Void)? = nil
     ) {
         self.device = device
         self.roomName = roomName
@@ -44,6 +52,8 @@ struct DeviceDetailView: View {
         self.formatters = formatters
         self.now = now
         self.onPropose = onPropose
+        self.onRetryFailure = onRetryFailure
+        self.onDismissFailure = onDismissFailure
     }
 
     private var sections: [DeviceDetailSectionPlan] {
@@ -56,7 +66,11 @@ struct DeviceDetailView: View {
                 header
                 availabilityBanner
                 if let failureCopy = executionState.failureCopy {
-                    CommandFailureCopy(copy: failureCopy)
+                    CommandFailureCopy(
+                        copy: failureCopy,
+                        retry: onRetryFailure,
+                        dismiss: onDismissFailure
+                    )
                 }
                 if sections.isEmpty {
                     emptyCapabilitiesCopy

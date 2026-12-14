@@ -1,10 +1,8 @@
 import Testing
-import CoreGraphics
 @testable import HOMEos
 
 /// Pure layout-contract tests proving the floating command bar publishes a
-/// conservative bottom inset and uses deterministic iPadOS-15-safe keyboard
-/// geometry rather than covering final-row tile hit targets.
+/// conservative bottom inset rather than covering final-row tile hit targets.
 struct AskHomeBarMetricsTests {
 
     @Test func collapsedFallbackCoversMinimumHitTargetPaddingAndBottomGap() {
@@ -32,31 +30,5 @@ struct AskHomeBarMetricsTests {
         #expect(AskHomeBarMetrics.reservedBottomInset(measuredHeight: 44) == 80)
         #expect(AskHomeBarMetrics.reservedBottomInset(measuredHeight: 80.1) == 81)
         #expect(AskHomeBarMetrics.reservedBottomInset(measuredHeight: 240.2) == 241)
-    }
-
-    @Test func keyboardOverlapUsesPureIntersectionGeometry() {
-        let container = CGRect(x: 0, y: 0, width: 768, height: 1024)
-        #expect(AskHomeBarMetrics.keyboardOverlap(
-            frameEnd: CGRect(x: 0, y: 700, width: 768, height: 324),
-            containerBounds: container
-        ) == 324)
-        #expect(AskHomeBarMetrics.keyboardOverlap(
-            frameEnd: CGRect(x: 0, y: 1_100, width: 768, height: 324),
-            containerBounds: container
-        ) == 0)
-        #expect(AskHomeBarMetrics.keyboardOverlap(
-            frameEnd: CGRect(x: 0, y: -100, width: 768, height: 2_000),
-            containerBounds: container
-        ) == 1_024)
-        #expect(AskHomeBarMetrics.keyboardOverlap(frameEnd: .zero, containerBounds: container) == 0)
-    }
-
-    @Test func keyboardBottomPaddingSubtractsBottomSafeAreaAndKeepsBaselineGap() {
-        #expect(AskHomeBarMetrics.bottomPadding(keyboardOverlapHeight: 0, bottomSafeAreaInset: 20) == 8)
-        #expect(AskHomeBarMetrics.bottomPadding(keyboardOverlapHeight: 100, bottomSafeAreaInset: 20) == 88)
-        #expect(AskHomeBarMetrics.bottomPadding(keyboardOverlapHeight: 100, bottomSafeAreaInset: 0) == 108)
-        // If overlap is entirely inside the home-indicator area, only the
-        // baseline visual gap remains; the keyboard is not covering content.
-        #expect(AskHomeBarMetrics.bottomPadding(keyboardOverlapHeight: 10, bottomSafeAreaInset: 20) == 8)
     }
 }

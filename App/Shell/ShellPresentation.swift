@@ -288,66 +288,44 @@ struct DashboardPresentation: Equatable {
 
 // MARK: - Detail presentation
 
-struct CapabilityRowPresentation: Identifiable, Equatable {
-    var kind: CapabilityKind
-    var title: String
-    var valueText: String?
-    var symbolName: String
+/// Latest structured command failure selected for a detail surface. The stored
+/// error remains available for retry/dismiss routing, while `copy` is concise
+/// shell-owned user copy that never includes adapter/backend error text.
+struct ShellDeviceCommandFailurePresentation: Identifiable, Equatable {
+    var error: CommandErrorState
+    var copy: String
+    var canRetry: Bool
 
-    var id: CapabilityKind { kind }
+    var id: UUID { error.id }
 }
 
-struct DetailPowerControlPresentation: Equatable {
-    var command: DeviceCommand
-    var title: String
-    var isEnabled: Bool
-    var disabledExplanation: String?
-}
-
+/// Canonical inputs required by the reusable F5 detail component plus the
+/// small amount of shell chrome state (favourite/sample/error routing) that the
+/// shell owns around it. No adapter object, controller or mutable backend
+/// reference crosses this boundary.
 struct ShellDeviceDetailPresentation: Identifiable, Equatable {
-    var tile: DeviceTilePresentation
-    /// Optional genuinely primary reading (currently a confirmed current
-    /// temperature). It is nil when no such reading exists or when state is
-    /// not current enough to deserve large-title prominence.
-    var primaryValueText: String?
-    var capabilityRows: [CapabilityRowPresentation]
-    var availabilityExplanation: String
-    var lastUpdatedText: String
-    var integrationTitle: String
-    var integrationHealthText: String
-    var powerControl: DetailPowerControlPresentation?
-    var favouriteButtonTitle: String
-    var favouriteFootnote: String
+    var device: Device
+    var roomName: String?
+    var integrationKind: IntegrationKind?
+    var events: [DeviceDetailEvent]
+    var executionState: DeviceDetailExecutionState
+    var commandFailure: ShellDeviceCommandFailurePresentation?
+    var isFavourite: Bool
     var sampleNotice: String?
+    var now: Date
 
-    var id: DeviceID { tile.id }
+    var id: DeviceID { device.id }
 }
 
 // MARK: - Activity and integration presentation
 
-struct ShellActivityRowPresentation: Identifiable, Equatable {
-    var eventID: UUID
-    var kindTitle: String
-    var summary: String
-    var timestampText: String
-    var symbolName: String
-    var tone: SummaryTone
-
-    var id: UUID { eventID }
-}
-
-struct IntegrationRowPresentation: Identifiable, Equatable {
-    var kind: IntegrationKind
-    var title: String
-    var stateTitle: String
-    var detailText: String
-    var healthState: AdapterHealthState
-    var isRefreshing: Bool
-    var isConfigured: Bool
-    var symbolName: String
-    var tone: SummaryTone
-
-    var id: String { kind.rawValue }
+/// The narrow snapshot fields that can invalidate the live integrations
+/// coordinator. It is not itself integration UI copy; the reusable coordinator
+/// remains responsible for its own truthfully reloaded snapshots.
+struct ShellIntegrationInvalidationInput: Equatable {
+    var integrations: [IntegrationInstance]
+    var adapterHealth: [IntegrationID: AdapterHealth]
+    var refreshingIntegrationIDs: Set<IntegrationID>
 }
 
 // MARK: - Complete shell presentation
@@ -358,50 +336,13 @@ struct ShellPresentation: Equatable {
     var sidebarRooms: [SidebarRoomPresentation]
     var dashboard: DashboardPresentation
     var favourites: DeviceSectionPresentation
-    var activityRows: [ShellActivityRowPresentation]
-    var activityEmptyText: String
-    var activityFooterText: String
-    var integrations: [IntegrationRowPresentation]
+    var activityTimeline: ActivityTimelineModel
+    var integrationInvalidationInput: ShellIntegrationInvalidationInput
+    /// Non-nil only in deterministic sample mode. Its action availability has
+    /// already been reduced to read-only values; live integrations never use
+    /// this static state and instead belong to the live coordinator.
+    var readOnlyIntegrationListState: IntegrationListViewState?
     var detailsByDeviceID: [DeviceID: ShellDeviceDetailPresentation]
-}
-
-// MARK: - Formatting
-
-enum ShellTimeFormatter {
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .none
-        formatter.timeStyle = .short
-        return formatter
-    }()
-
-    private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .none
-        return formatter
-    }()
-
-    /// Coarse, static timestamp text. It is computed when a snapshot is
-    /// rebuilt; rows do not own timers or continuously updating relative text.
-    static func coarseTimestamp(for date: Date, now: Date) -> String {
-        let interval = max(0, now.timeIntervalSince(date))
-        if interval < 45 { return "just now" }
-        if interval < 90 { return "1 min ago" }
-
-        let minutes = Int((interval / 60).rounded())
-        if minutes < 60 { return "\(minutes) min ago" }
-        if interval < 90 * 60 { return "1 hr ago" }
-
-        let hours = Int((interval / 3_600).rounded())
-        if hours < 24 { return "\(hours) hr ago" }
-        if interval < 36 * 3_600 { return "yesterday" }
-        return dateFormatter.string(from: date)
-    }
-
-    static func timeOfDay(for date: Date) -> String {
-        timeFormatter.string(from: date)
-    }
 }
 
 // MARK: - Presentation factory
@@ -474,9 +415,8 @@ enum ShellPresentationFactory {
             )
         }
 
-        let details = Dictionary(uniqueKeysWithValues: snapshot.devices.compactMap { device -> (DeviceID, ShellDeviceDetailPresentation)? in
-            guard let tile = tilesByID[device.id] else { return nil }
-            return (device.id, makeDetailPresentation(device: device, tile: tile, snapshot: snapshot))
+        let details = Dictionary(uniqueKeysWithValues: snapshot.devices.map { device in
+            (device.id, makeDetailPresentation(device: device, snapshot: snapshot))
         })
 
         return ShellPresentation(
@@ -491,10 +431,20 @@ enum ShellPresentationFactory {
                 sampleNotice: snapshot.mode.isReadOnlySample ? sampleModeNotice : nil
             ),
             favourites: favouriteSection,
-            activityRows: makeActivityRows(snapshot: snapshot),
-            activityEmptyText: "No activity yet. Commands, integration changes and delayed Ring history will appear here when HOMEos records them.",
-            activityFooterText: "Recent recorded activity. Periodically refreshed states and Ring history entries can be delayed; this list is not realtime.",
-            integrations: makeIntegrationRows(snapshot: snapshot),
+            // Activity mapping is part of snapshot invalidation: the timeline
+            // receives this immutable model and owns neither a stream nor timers.
+            activityTimeline: ActivityPresentationMapper.makeModel(
+                events: activityEventsForPresentation(snapshot: snapshot),
+                referenceDate: snapshot.generatedAt
+            ),
+            integrationInvalidationInput: ShellIntegrationInvalidationInput(
+                integrations: snapshot.integrations,
+                adapterHealth: snapshot.adapterHealth,
+                refreshingIntegrationIDs: snapshot.loadingState.refreshingIntegrationIDs
+            ),
+            readOnlyIntegrationListState: snapshot.mode.isReadOnlySample
+                ? makeReadOnlyIntegrationListState(snapshot: snapshot)
+                : nil,
             detailsByDeviceID: details
         )
     }
@@ -508,12 +458,12 @@ enum ShellPresentationFactory {
     private static func dashboardEmptyText(snapshot: ShellSnapshot) -> String? {
         guard snapshot.devices.isEmpty else { return nil }
         if snapshot.integrations.isEmpty {
-            return "No devices yet. Sign in to an integration from Integrations or Diagnostics; HOMEos will only show capabilities the integration actually reports."
+            return "No devices yet. Sign in to an integration from Integrations; HOMEos will only show capabilities the integration actually reports."
         }
         if snapshot.loadingState.isBusy {
             return "No devices are reported yet. HOMEos is checking configured integrations; cached or confirmed devices will appear here without claiming continuous realtime state."
         }
-        return "No devices are currently reported by the configured integrations. Check integration health in Integrations or Diagnostics."
+        return "No devices are currently reported by the configured integrations. Check integration health in Integrations."
     }
 
     private static func emptyRoomText(title: String, isUnassigned: Bool, onlyFavouritesRemain: Bool) -> String {
@@ -894,206 +844,241 @@ enum ShellPresentationFactory {
         return "change"
     }
 
+    // MARK: Activity copy normalization
+
+    /// The reusable activity mapper deliberately renders immutable row copy;
+    /// the shell is therefore responsible for turning backend event structure
+    /// into user-facing text before mapping. In particular, raw adapter health
+    /// summaries contain implementation identifiers such as `ring.main`, and
+    /// diagnostic payloads are advanced UI data rather than normal activity copy.
+    private static func activityEventsForPresentation(snapshot: ShellSnapshot) -> [HomeEvent] {
+        snapshot.recentActivity.map { event in
+            var copy = event
+            copy.summary = activitySummary(event: event, snapshot: snapshot)
+            return copy
+        }
+    }
+
+    private static func activitySummary(event: HomeEvent, snapshot: ShellSnapshot) -> String {
+        func deviceName() -> String? {
+            guard let deviceID = event.deviceID else { return nil }
+            return snapshot.devices.first { $0.id == deviceID }?.name
+        }
+        func integrationName() -> String {
+            guard let integrationID = event.integrationID else { return "Integration" }
+            if let integration = snapshot.integrations.first(where: { $0.id == integrationID }) {
+                return integration.displayName
+            }
+            switch integrationID.rawValue {
+            case "tapo.main": return "Tapo"
+            case "hive.main": return "Hive"
+            case "ring.main": return "Ring"
+            default: return "Integration"
+            }
+        }
+
+        switch event.kind {
+        case .adapterHealthChanged:
+            let state = event.payload["state"]?.stringValue
+                .flatMap(AdapterHealthState.init(rawValue:))
+            if let state {
+                switch state {
+                case .notConfigured: return "\(integrationName()) is not set up."
+                case .authenticating: return "\(integrationName()) is signing in."
+                case .needsAuthentication: return "\(integrationName()) needs sign-in."
+                case .ready: return "\(integrationName()) is ready."
+                case .degraded: return "\(integrationName()) is degraded."
+                case .offline: return "\(integrationName()) is offline."
+                case .unsupported: return "\(integrationName()) is unsupported."
+                }
+            }
+            return "\(integrationName()) health changed."
+        case .commandAccepted:
+            if let name = deviceName() {
+                return "Command sent for \(name)."
+            }
+            return "Command sent."
+        case .commandCompleted:
+            if let name = deviceName() {
+                return "Command completed for \(name)."
+            }
+            return "Command completed."
+        case .commandFailed:
+            if let name = deviceName() {
+                return "A command for \(name) did not complete. Retry from the device tile or check Diagnostics."
+            }
+            return "A command did not complete. Retry from the device tile or check Diagnostics."
+        case .ringMotion:
+            if let name = deviceName() {
+                return "Motion detected by \(name)."
+            }
+            return "Ring motion detected."
+        case .ringDing:
+            if let name = deviceName() {
+                return "Doorbell pressed at \(name)."
+            }
+            return "Ring doorbell pressed."
+        case .diagnostic:
+            return "Diagnostic information was recorded. Technical detail is in Diagnostics."
+        default:
+            // Integration, room and device user-visible names are already safe
+            // entity copy. AI confirmation summaries are user/proposal summaries
+            // rather than raw adapter errors.
+            return event.summary
+        }
+    }
+
     // MARK: Detail factory
 
     private static func makeDetailPresentation(
         device: Device,
-        tile: DeviceTilePresentation,
         snapshot: ShellSnapshot
     ) -> ShellDeviceDetailPresentation {
         let integration = snapshot.integrations.first { $0.id == device.integrationID }
-        let health = snapshot.adapterHealth[device.integrationID] ?? integration?.health ?? .notConfigured
-        let integrationTitle = integration?.displayName ?? device.integrationID.rawValue
-        let powerControl = detailPowerControl(device: device, tile: tile, snapshot: snapshot)
+        let failure = detailCommandFailure(device: device, snapshot: snapshot)
+        let pending = detailPendingCommand(device: device, snapshot: snapshot)
+        let executionState: DeviceDetailExecutionState
+        if let pending {
+            // The reusable detail contract is deliberately singular. When an
+            // external/AI path somehow has more than one pending control for a
+            // device, the oldest deterministic request is represented and the
+            // controls remain conservatively disabled rather than competing
+            // with unconfirmed backend work.
+            executionState = DeviceDetailExecutionState(
+                isExecuting: true,
+                pendingCommand: pending.command
+            )
+        } else {
+            executionState = DeviceDetailExecutionState(
+                isExecuting: false,
+                failureCopy: failure?.copy
+            )
+        }
+
         return ShellDeviceDetailPresentation(
-            tile: tile,
-            primaryValueText: detailPrimaryValueText(device: device, tile: tile),
-            capabilityRows: capabilityRows(for: device),
-            availabilityExplanation: availabilityExplanation(device: device, tile: tile, health: health),
-            lastUpdatedText: lastUpdatedText(device: device, now: snapshot.generatedAt),
-            integrationTitle: integrationTitle,
-            integrationHealthText: integrationStateTitle(health.state),
-            powerControl: powerControl,
-            favouriteButtonTitle: tile.isFavourite ? "Remove favourite" : "Add favourite",
-            favouriteFootnote: "Favourites are stored only in this app on this iPad. They do not sync to other devices.",
-            sampleNotice: snapshot.mode.isReadOnlySample ? "Sample device data is read-only in this shell build." : nil
+            device: device,
+            roomName: device.roomID.flatMap { roomID in
+                snapshot.rooms.first { $0.id == roomID }?.name
+            },
+            integrationKind: integration?.kind ?? DeviceDetailPresentation.resolvedIntegrationKind(device: device, explicit: nil),
+            events: detailEvents(for: device, snapshot: snapshot),
+            executionState: executionState,
+            commandFailure: failure,
+            isFavourite: snapshot.favouriteDeviceIDs.contains(device.id),
+            sampleNotice: snapshot.mode.isReadOnlySample ? "Sample device data is read-only in this shell build." : nil,
+            now: snapshot.generatedAt
         )
     }
 
-    private static func detailPrimaryValueText(device: Device, tile: DeviceTilePresentation) -> String? {
-        guard tile.availability == .current,
-              device.supports(.thermostat) || device.supports(.temperatureSensor),
-              let temperature = device.state[.temperatureCelsius]?.doubleValue else {
-            return nil
-        }
-        return formatCelsius(temperature)
-    }
-
-    private static func detailPowerControl(
-        device: Device,
-        tile: DeviceTilePresentation,
-        snapshot: ShellSnapshot
-    ) -> DetailPowerControlPresentation? {
-        guard hasWritablePower(device) else { return nil }
-        let currentPower = device.state[.power]?.boolValue ?? false
-        let command = DeviceCommand.setPower(!currentPower)
-        let title = tile.isPending
-            ? TilePendingPresentation.pendingPowerLabel(turningOn: tile.pendingRequestedPower ?? !currentPower)
-            : (currentPower ? "Turn off" : "Turn on")
-
-        if case .power = tile.bodyAction {
-            return DetailPowerControlPresentation(command: command, title: title, isEnabled: true, disabledExplanation: nil)
-        }
-
-        let explanation: String
-        if tile.bodyAction == .detail(.pendingCommand) {
-            explanation = "A power change is already being sent. The result is not confirmed yet."
-        } else if snapshot.mode.isReadOnlySample {
-            explanation = "Sample device data is read-only."
-        } else {
-            switch tile.availability {
-            case .offline:
-                explanation = "Power control is unavailable while the device or integration is offline."
-            case .stale:
-                explanation = "Power control is unavailable because the state may be stale."
-            case .unknown:
-                explanation = "Power control is unavailable because the current state is unknown."
-            case .unsupported:
-                explanation = "Power control is unavailable for this unsupported integration."
-            case .current:
-                explanation = "Power control is unavailable."
+    private static func detailEvents(for device: Device, snapshot: ShellSnapshot) -> [DeviceDetailEvent] {
+        snapshot.recentActivity.compactMap { event in
+            guard event.deviceID == device.id else { return nil }
+            let kind: DeviceDetailEvent.Kind
+            switch event.kind {
+            case .ringMotion:
+                kind = .motion
+            case .ringDing:
+                kind = .ding
+            default:
+                return nil
             }
-        }
-        return DetailPowerControlPresentation(command: command, title: title, isEnabled: false, disabledExplanation: explanation)
-    }
-
-    private static func availabilityExplanation(device: Device, tile: DeviceTilePresentation, health: AdapterHealth) -> String {
-        if device.capabilities.isEmpty {
-            return "This device doesn’t expose a currently modelled HOMEos capability."
-        }
-        switch tile.availability {
-        case .unsupported:
-            return "This integration or feature is unsupported."
-        case .offline:
-            if health.state == .needsAuthentication {
-                return "Sign in is required before HOMEos can confirm or control this device."
-            }
-            if health.state == .notConfigured {
-                return "The integration is not set up, so this cached device cannot be confirmed or controlled."
-            }
-            return "The device is offline or unreachable. Last-known values are not current state."
-        case .stale:
-            return "The state may be stale. It is not presented as currently confirmed."
-        case .unknown:
-            return "HOMEos does not know the current state for this device."
-        case .current:
-            return "Current confirmed state. Periodic refreshes can still have a short delay."
-        }
-    }
-
-    private static func lastUpdatedText(device: Device, now: Date) -> String {
-        let coarse = ShellTimeFormatter.coarseTimestamp(for: device.state.updatedAt, now: now)
-        let exact = ShellTimeFormatter.timeOfDay(for: device.state.updatedAt)
-        if device.state.isStale {
-            return "Last updated \(coarse) at \(exact) · may be stale"
-        }
-        return "Last updated \(coarse) at \(exact)"
-    }
-
-    private static func capabilityRows(for device: Device) -> [CapabilityRowPresentation] {
-        if device.capabilities.isEmpty {
-            return [CapabilityRowPresentation(
-                kind: .connectivity,
-                title: "No modelled capabilities",
-                valueText: "HOMEos does not expose invented controls for this device.",
-                symbolName: SymbolCatalog.status.unknownFallback.activeName
-            )]
-        }
-        return device.capabilities.map { capability in
-            let spec = SymbolCatalog.spec(for: capability.kind)
-            var valueText = capabilityValueText(capability)
-            var symbolName = spec.activeName
-            if capability.kind == .battery, let percent = device.state[.batteryPercent]?.intValue {
-                // A static full-battery glyph would falsely imply a full
-                // battery. Use the legacy iPadOS-15 level-aware glyph and the
-                // explicit confirmed/last-updated percentage instead.
-                symbolName = SymbolCatalog.batterySymbolName(percent: percent)
-                valueText = "Battery \(percent)%"
-            }
-            return CapabilityRowPresentation(
-                kind: capability.kind,
-                title: capabilityTitle(capability.kind),
-                valueText: valueText,
-                symbolName: symbolName
+            return DeviceDetailEvent(
+                id: event.id.uuidString,
+                kind: kind,
+                occurredAt: event.occurredAt,
+                summary: event.summary
             )
         }
     }
 
-    private static func capabilityTitle(_ kind: CapabilityKind) -> String {
-        switch kind {
-        case .power: return "Power"
-        case .brightness: return "Brightness"
-        case .colorHSV: return "Colour"
-        case .colorTemperature: return "Colour temperature"
-        case .lightEffect: return "Light effects"
-        case .thermostat: return "Thermostat"
-        case .heatingBoost: return "Heating boost"
-        case .heatOnDemand: return "Heat on Demand"
-        case .hotWater: return "Hot water"
-        case .camera: return "Camera"
-        case .motionSensor: return "Motion sensor"
-        case .temperatureSensor: return "Temperature sensor"
-        case .humiditySensor: return "Humidity sensor"
-        case .motionEvents: return "Motion events"
-        case .dingEvents: return "Doorbell events"
-        case .battery: return "Battery"
-        case .connectivity: return "Connectivity"
-        case .energyMetering: return "Energy metering"
-        case .contactSensor: return "Contact sensor"
-        case .cameraLight: return "Camera light"
-        case .siren: return "Siren"
+    private static func detailPendingCommand(device: Device, snapshot: ShellSnapshot) -> PendingCommand? {
+        snapshot.pendingCommands.values
+            .filter { $0.deviceID == device.id }
+            .sorted { lhs, rhs in
+                if lhs.startedAt != rhs.startedAt {
+                    return lhs.startedAt < rhs.startedAt
+                }
+                let lhsOrder = detailControlOrder(lhs.control)
+                let rhsOrder = detailControlOrder(rhs.control)
+                if lhsOrder != rhsOrder { return lhsOrder < rhsOrder }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }
+            .first
+    }
+
+    private static func detailCommandFailure(
+        device: Device,
+        snapshot: ShellSnapshot
+    ) -> ShellDeviceCommandFailurePresentation? {
+        snapshot.commandErrors.values
+            .filter { $0.deviceID == device.id }
+            .sorted { lhs, rhs in
+                if lhs.occurredAt != rhs.occurredAt {
+                    return lhs.occurredAt > rhs.occurredAt
+                }
+                let lhsOrder = detailControlOrder(lhs.control)
+                let rhsOrder = detailControlOrder(rhs.control)
+                if lhsOrder != rhsOrder { return lhsOrder < rhsOrder }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }
+            .first
+            .map { error in
+                ShellDeviceCommandFailurePresentation(
+                    error: error,
+                    copy: detailFailureCopy(for: error, device: device),
+                    canRetry: error.action != .adjustCommand
+                )
+            }
+    }
+
+    private static func detailControlOrder(_ kind: CapabilityKind) -> Int {
+        DeviceDetailSectionPlanner.sectionOrder.firstIndex(of: kind) ?? DeviceDetailSectionPlanner.sectionOrder.count
+    }
+
+    /// Shell-owned failure copy derived only from the structured failure kind,
+    /// recovery action and canonical command/device copy. `CommandErrorState.detail`
+    /// is diagnostic data and is deliberately never interpolated here.
+    static func detailFailureCopy(for error: CommandErrorState, device: Device) -> String {
+        let proposal = DeviceCommandProposalFactory.make(device: device, command: error.command)
+        let exactRequest = proposal.summary
+        switch error.kind {
+        case .unsupportedCapability:
+            return "\(device.name) doesn’t support “\(exactRequest)”. Nothing was sent."
+        case .invalidValue:
+            return "“\(exactRequest)” isn’t valid for \(device.name). Nothing was sent."
+        case .deviceUnavailable:
+            return "\(device.name) is unavailable. Check the device or integration, then try “\(exactRequest)” again."
+        case .rejected:
+            return "\(device.name) rejected “\(exactRequest)”. Check the device or integration before trying again."
+        case .failed:
+            return "Couldn’t complete “\(exactRequest)”. Try again."
+        case .timedOut:
+            return "HOMEos couldn’t confirm “\(exactRequest)”. Check the device state before trying again."
         }
     }
 
-    private static func capabilityValueText(_ capability: Capability) -> String? {
-        switch capability {
-        case .power(let power):
-            return power.isWritable ? "Writable power control" : "Read-only power state"
-        case .brightness(let brightness):
-            return "\(brightness.minimumPercent)–\(brightness.maximumPercent)%"
-        case .colorHSV(let color):
-            return "Hue up to \(color.maximumHueDegrees)°"
-        case .colorTemperature(let range):
-            return "\(range.minimumKelvin)–\(range.maximumKelvin) K"
-        case .lightEffect(let effects):
-            return effects.effectIDs.isEmpty ? "No reported effects" : "\(effects.effectIDs.count) reported effects"
-        case .thermostat(let thermostat):
-            return "\(formatCelsius(thermostat.minimumCelsius))–\(formatCelsius(thermostat.maximumCelsius))"
-        case .heatingBoost(let boost):
-            if let minutes = boost.maximumMinutes {
-                return "Up to \(minutes) min"
-            }
-            return "Boost supported"
-        case .heatOnDemand:
-            return "Sensitive control; detailed controls are not available in this shell yet"
-        case .hotWater(let hotWater):
-            return hotWater.supportsBoost ? "Modes and boost reported" : "Modes reported"
-        case .camera(let camera):
-            var parts: [String] = []
-            parts.append(camera.supportsSnapshot ? "snapshot capability" : "no snapshot capability")
-            parts.append(camera.supportsLiveStream ? "live-stream capability reported" : "live view isn’t available in HOMEos")
-            parts.append(camera.supportsRecordingHistory ? "recording history capability" : "no recording-history capability")
-            return parts.joined(separator: " · ")
-        case .motionSensor, .temperatureSensor, .humiditySensor, .motionEvents, .dingEvents,
-             .battery, .connectivity, .contactSensor:
-            return "Read-only state"
-        case .energyMetering(let metering):
-            return metering.measurementKeys.isEmpty ? "Measurements reported" : "\(metering.measurementKeys.count) measurements"
-        case .cameraLight:
-            return "Power control for the camera light"
-        case .siren:
-            return "Sensitive control; detailed controls are not available in this shell yet"
+    /// Converts the static sample integration snapshot into the reusable list
+    /// shape while removing every write capability. Diagnostics is separately
+    /// labelled as the real runtime in sample-mode chrome; these rows never
+    /// pretend that sign-in, refresh, sign-out or removal writes can occur.
+    static func makeReadOnlyIntegrationListState(snapshot: ShellSnapshot) -> IntegrationListViewState {
+        var state = IntegrationPresentationFactory.listViewState(
+            integrations: snapshot.integrations,
+            healthByID: snapshot.adapterHealth
+        )
+        state.availableKinds = []
+        state.rows = state.rows.map { row in
+            var readOnlyRow = row
+            readOnlyRow.actionAvailability = IntegrationActionAvailability(
+                canRefresh: false,
+                refreshDisabledReason: "Sample integration data is read-only. Sign-in, refresh and removal are unavailable here.",
+                canSignIn: false,
+                canSignOut: false,
+                canRemove: false
+            )
+            return readOnlyRow
         }
+        return state
     }
 
     // MARK: Summary capsules
@@ -1222,7 +1207,7 @@ enum ShellPresentationFactory {
                 kind: .integrations,
                 title: "Integrations",
                 valueText: "None set up",
-                detailText: "Open Integrations or Diagnostics to sign in.",
+                detailText: "Open Integrations to sign in.",
                 systemImageName: SymbolCatalog.status.add.activeName,
                 tone: .neutral
             )
@@ -1261,7 +1246,7 @@ enum ShellPresentationFactory {
             tone = .critical
         } else if notConfigured > 0 {
             value = notConfigured == 1 ? "1 not set up" : "\(notConfigured) not set up"
-            detail = "Open Integrations or Diagnostics to continue."
+            detail = "Open Integrations to continue."
             symbol = SymbolCatalog.status.add
             tone = .neutral
         } else if authenticating > 0 {
@@ -1285,276 +1270,4 @@ enum ShellPresentationFactory {
         )
     }
 
-    // MARK: Activity
-
-    private static func makeActivityRows(snapshot: ShellSnapshot) -> [ShellActivityRowPresentation] {
-        snapshot.recentActivity.compactMap { event in
-            switch event.kind {
-            case .deviceUpdated, .deviceStateChanged, .loadingStateChanged:
-                // These are live-only invalidations. They are not durable
-                // activity even when an in-memory test backend exposes them.
-                return nil
-            default:
-                break
-            }
-            return ShellActivityRowPresentation(
-                eventID: event.id,
-                kindTitle: activityKindTitle(event.kind),
-                summary: activitySummary(event: event, snapshot: snapshot),
-                timestampText: ShellTimeFormatter.coarseTimestamp(for: event.occurredAt, now: snapshot.generatedAt),
-                symbolName: activitySymbol(event.kind).activeName,
-                tone: activityTone(event.kind)
-            )
-        }
-    }
-
-    /// User-facing activity copy. HomeEvent payloads can carry diagnostic
-    /// detail for the advanced UI; normal activity rows deliberately use
-    /// structured kind/entity information instead of echoing adapter jargon,
-    /// endpoint text or implementation identifiers.
-    private static func activitySummary(event: HomeEvent, snapshot: ShellSnapshot) -> String {
-        func deviceName() -> String? {
-            guard let deviceID = event.deviceID else { return nil }
-            return snapshot.devices.first { $0.id == deviceID }?.name
-        }
-        func integrationName() -> String {
-            guard let integrationID = event.integrationID else { return "Integration" }
-            if let integration = snapshot.integrations.first(where: { $0.id == integrationID }) {
-                return integration.displayName
-            }
-            switch integrationID.rawValue {
-            case "tapo.main": return "Tapo"
-            case "hive.main": return "Hive"
-            case "ring.main": return "Ring"
-            default: return "Integration"
-            }
-        }
-
-        switch event.kind {
-        case .adapterHealthChanged:
-            let state = event.payload["state"]?.stringValue
-                .flatMap(AdapterHealthState.init(rawValue:))
-            if let state {
-                switch state {
-                case .notConfigured: return "\(integrationName()) is not set up."
-                case .authenticating: return "\(integrationName()) is signing in."
-                case .needsAuthentication: return "\(integrationName()) needs sign-in."
-                case .ready: return "\(integrationName()) is ready."
-                case .degraded: return "\(integrationName()) is degraded."
-                case .offline: return "\(integrationName()) is offline."
-                case .unsupported: return "\(integrationName()) is unsupported."
-                }
-            }
-            return "\(integrationName()) health changed."
-        case .commandAccepted:
-            if let name = deviceName() {
-                return "Command sent for \(name)."
-            }
-            return "Command sent."
-        case .commandCompleted:
-            if let name = deviceName() {
-                return "Command completed for \(name)."
-            }
-            return "Command completed."
-        case .commandFailed:
-            if let name = deviceName() {
-                return "A command for \(name) did not complete. Retry from the device tile or check Diagnostics."
-            }
-            return "A command did not complete. Retry from the device tile or check Diagnostics."
-        case .ringMotion:
-            if let name = deviceName() {
-                return "Motion detected by \(name). Ring history can be delayed."
-            }
-            return "Ring motion detected. Ring history can be delayed."
-        case .ringDing:
-            if let name = deviceName() {
-                return "Doorbell pressed at \(name). Ring history can be delayed."
-            }
-            return "Ring doorbell pressed. Ring history can be delayed."
-        case .diagnostic:
-            return "Diagnostic information was recorded. Technical detail is in Diagnostics."
-        default:
-            // Integration, room and Ring/device user-visible names are already
-            // safe entity copy. AI confirmation summaries are user/proposal
-            // summaries rather than raw adapter errors.
-            return event.summary
-        }
-    }
-
-    private static func activityKindTitle(_ kind: HomeEventKind) -> String {
-        switch kind {
-        case .deviceRemoved: return "Device removed"
-        case .adapterHealthChanged: return "Integration health"
-        case .integrationAdded: return "Integration added"
-        case .integrationUpdated: return "Integration updated"
-        case .integrationRemoved: return "Integration removed"
-        case .roomAdded: return "Room added"
-        case .roomUpdated: return "Room updated"
-        case .roomRemoved: return "Room removed"
-        case .commandAccepted: return "Command accepted"
-        case .commandCompleted: return "Command completed"
-        case .commandFailed: return "Command failed"
-        case .ringMotion: return "Ring motion"
-        case .ringDing: return "Ring doorbell"
-        case .aiConfirmationRequested: return "AI confirmation requested"
-        case .aiConfirmationApproved: return "AI confirmation approved"
-        case .aiConfirmationRejected: return "AI confirmation rejected"
-        case .aiConfirmationExpired: return "AI confirmation expired"
-        case .diagnostic: return "Diagnostics"
-        case .deviceUpdated, .deviceStateChanged, .loadingStateChanged:
-            return "State invalidation"
-        }
-    }
-
-    private static func activitySymbol(_ kind: HomeEventKind) -> SymbolSpec {
-        switch kind {
-        case .commandCompleted, .integrationAdded, .roomAdded:
-            return SymbolCatalog.status.readySuccess
-        case .commandFailed, .integrationRemoved, .deviceRemoved:
-            return SymbolCatalog.status.criticalUnsupported
-        case .adapterHealthChanged, .diagnostic:
-            return SymbolCatalog.status.warningDegraded
-        case .ringMotion:
-            return SymbolCatalog.spec(for: .motionEvents)
-        case .ringDing:
-            return SymbolCatalog.spec(for: .dingEvents)
-        case .aiConfirmationRequested, .aiConfirmationApproved, .aiConfirmationRejected, .aiConfirmationExpired:
-            return SymbolCatalog.status.information
-        case .commandAccepted:
-            return SymbolCatalog.status.refresh
-        case .integrationUpdated, .roomUpdated, .roomRemoved:
-            return SymbolCatalog.status.information
-        case .deviceUpdated, .deviceStateChanged, .loadingStateChanged:
-            return SymbolCatalog.status.refresh
-        }
-    }
-
-    private static func activityTone(_ kind: HomeEventKind) -> SummaryTone {
-        switch kind {
-        case .commandFailed, .integrationRemoved, .deviceRemoved:
-            return .critical
-        case .adapterHealthChanged, .diagnostic, .aiConfirmationExpired:
-            return .warning
-        case .commandCompleted, .integrationAdded, .roomAdded, .aiConfirmationApproved:
-            return .success
-        default:
-            return .neutral
-        }
-    }
-
-    // MARK: Integrations
-
-    private static func makeIntegrationRows(snapshot: ShellSnapshot) -> [IntegrationRowPresentation] {
-        IntegrationKind.allCases.map { kind in
-            let integration = snapshot.integrations.first { $0.kind == kind }
-            let health = integration.flatMap { snapshot.adapterHealth[$0.id] } ?? integration?.health ?? .notConfigured
-            let displayName = integration?.displayName ?? defaultIntegrationName(kind)
-            let refreshing = integration.map { snapshot.loadingState.refreshingIntegrationIDs.contains($0.id) } ?? false
-            return IntegrationRowPresentation(
-                kind: kind,
-                title: displayName,
-                stateTitle: refreshing ? "Checking now…" : integrationStateTitle(health.state),
-                detailText: integrationDetailText(kind: kind, health: health, isConfigured: integration != nil, isRefreshing: refreshing),
-                healthState: health.state,
-                isRefreshing: refreshing,
-                isConfigured: integration != nil,
-                symbolName: integrationSymbol(health.state).activeName,
-                tone: integrationTone(health.state)
-            )
-        }
-    }
-
-    static func defaultIntegrationName(_ kind: IntegrationKind) -> String {
-        switch kind {
-        case .tapo: return "Tapo"
-        case .hive: return "Hive"
-        case .ring: return "Ring"
-        }
-    }
-
-    static func integrationStateTitle(_ state: AdapterHealthState) -> String {
-        switch state {
-        case .notConfigured: return "Not set up"
-        case .authenticating: return "Signing in…"
-        case .needsAuthentication: return "Sign in required"
-        case .ready: return "Ready"
-        case .degraded: return "Degraded"
-        case .offline: return "Offline"
-        case .unsupported: return "Unsupported"
-        }
-    }
-
-    private static func humanReadableList(_ items: [String]) -> String {
-        switch items.count {
-        case 0:
-            return ""
-        case 1:
-            return items[0]
-        case 2:
-            return "\(items[0]) and \(items[1])"
-        default:
-            return items.dropLast().joined(separator: ", ") + ", and \(items[items.count - 1])"
-        }
-    }
-
-    private static func integrationDetailText(
-        kind: IntegrationKind,
-        health: AdapterHealth,
-        isConfigured: Bool,
-        isRefreshing: Bool
-    ) -> String {
-        let base: String
-        switch health.state {
-        case .notConfigured:
-            base = "Not set up. Open Diagnostics to sign in and manage \(defaultIntegrationName(kind))."
-        case .authenticating:
-            base = "Signing in. Continue authentication in Diagnostics if the service asks for more input."
-        case .needsAuthentication:
-            base = "Sign in required for \(defaultIntegrationName(kind)). Open Diagnostics to authenticate."
-        case .ready:
-            base = "Integration is ready. This does not prove every device is online. Manage sign-in and advanced state in Diagnostics."
-        case .degraded:
-            let orderedAffected = CapabilityKind.allCases.filter { health.affectedCapabilities.contains($0) }
-            if orderedAffected.isEmpty {
-                base = "Degraded. Some capabilities may be unavailable or uncertain. Diagnostics has detailed state."
-            } else {
-                let affectedText = humanReadableList(orderedAffected.map { capabilityTitle($0).lowercased() })
-                if orderedAffected.contains(.motionEvents) || orderedAffected.contains(.dingEvents) {
-                    base = "Degraded. Affected: \(affectedText). Event history can be delayed or unavailable and is not realtime."
-                } else {
-                    base = "Degraded. Affected: \(affectedText). State for these capabilities may be unavailable or uncertain."
-                }
-            }
-        case .offline:
-            base = "Offline. Cached device state may remain. Polling resumes when HOMEos returns to the foreground."
-        case .unsupported:
-            base = "This integration or feature is unsupported."
-        }
-        if isRefreshing {
-            return "Checking now… \(base)"
-        }
-        if !isConfigured && health.state != .notConfigured {
-            return "No local instance is configured. \(base)"
-        }
-        return base
-    }
-
-    private static func integrationSymbol(_ state: AdapterHealthState) -> SymbolSpec {
-        switch state {
-        case .ready: return SymbolCatalog.status.readySuccess
-        case .degraded, .authenticating: return SymbolCatalog.status.warningDegraded
-        case .offline: return SymbolCatalog.status.connectivityOffline
-        case .needsAuthentication, .notConfigured: return SymbolCatalog.status.authenticationRequired
-        case .unsupported: return SymbolCatalog.status.criticalUnsupported
-        }
-    }
-
-    private static func integrationTone(_ state: AdapterHealthState) -> SummaryTone {
-        switch state {
-        case .ready: return .success
-        case .degraded, .offline, .authenticating: return .warning
-        case .needsAuthentication, .unsupported: return .critical
-        case .notConfigured: return .neutral
-        }
-    }
 }

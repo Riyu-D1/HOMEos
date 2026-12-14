@@ -41,16 +41,56 @@ struct PendingCommandLabel: View {
 
 struct CommandFailureCopy: View {
     let copy: String
+    var retry: (() -> Void)? = nil
+    var dismiss: (() -> Void)? = nil
+
+    @Environment(\.sizeCategory) private var sizeCategory
 
     var body: some View {
-        HStack(alignment: .top, spacing: Theme.Spacing.headerToContent) {
-            Image(systemName: SymbolCatalog.status.warningDegraded.activeName)
-                .foregroundColor(Theme.StateColors.warning.color)
-            Text(copy)
-                .font(.body)
-                .foregroundColor(Theme.Colors.textSecondary.color)
+        VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
+            HStack(alignment: .top, spacing: Theme.Spacing.headerToContent) {
+                Image(systemName: SymbolCatalog.status.warningDegraded.activeName)
+                    .foregroundColor(Theme.StateColors.warning.color)
+                    .accessibilityHidden(true)
+                Text(copy)
+                    .font(.body)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+
+            if retry != nil || dismiss != nil {
+                if TileGridLayout.isAccessibilityTextSize(sizeCategory) {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.adjacentControlSeparation) {
+                        actionButtons
+                    }
+                } else {
+                    HStack(spacing: Theme.Spacing.adjacentControlSeparation) {
+                        actionButtons
+                        Spacer(minLength: 0)
+                    }
+                }
+            }
         }
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder
+    private var actionButtons: some View {
+        if let retry {
+            Button(action: retry) {
+                DeviceDetailButtonLabel("Retry", systemName: SymbolCatalog.status.refresh.activeName)
+            }
+            .buttonStyle(.homeosDetail(.normal))
+            .accessibilityIdentifier("deviceDetail.failure.retry")
+        }
+        if let dismiss {
+            Button(action: dismiss) {
+                DeviceDetailButtonLabel("Dismiss", systemName: nil)
+            }
+            .buttonStyle(.homeosDetail(.normal))
+            .accessibilityIdentifier("deviceDetail.failure.dismiss")
+        }
     }
 }
 

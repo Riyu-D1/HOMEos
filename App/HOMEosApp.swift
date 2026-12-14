@@ -24,15 +24,22 @@ struct HOMEosApp: App {
                             shellModel: model.sampleShellModel,
                             startupMessage: model.startupMessage,
                             startupError: model.startupError,
+                            integrationSettingsCoordinator: nil,
+                            askHomeCoordinator: model.sampleAskHomeCoordinator,
                             diagnosticsContent: diagnostics
                         )
-                    } else {
+                    } else if let integrationSettingsCoordinator = model.integrationSettingsCoordinator,
+                              let askHomeCoordinator = model.askHomeCoordinator {
                         LiveShellRootContainer(
                             shellModel: shellModel,
                             startupMessage: model.startupMessage,
                             startupError: model.startupError,
+                            integrationSettingsCoordinator: integrationSettingsCoordinator,
+                            askHomeCoordinator: askHomeCoordinator,
                             diagnosticsContent: diagnostics
                         )
+                    } else {
+                        StartupView(startupError: model.startupError)
                     }
                 } else if model.startupError != nil {
                     // Startup failure is exactly the advanced diagnostic case:
@@ -69,11 +76,14 @@ final class HOMEosAppModel: ObservableObject {
     @Published private(set) var controller: HomeController?
     @Published private(set) var store: HomeStore?
     @Published private(set) var shellModel: HomeStoreShellModel?
+    @Published private(set) var integrationSettingsCoordinator: IntegrationSettingsCoordinator?
+    @Published private(set) var askHomeCoordinator: AskHomeCoordinator?
     @Published private(set) var startupMessage: String?
     @Published private(set) var startupError: String?
 
     let usesSampleUI = CommandLine.arguments.contains("--sample-ui")
     lazy var sampleShellModel = SampleShellModel()
+    lazy var sampleAskHomeCoordinator = AskHomeCoordinator(operations: .readOnlySample())
 
     private var startupTask: Task<Void, Never>?
     private var lifecycleTask: Task<Void, Never>?
@@ -122,9 +132,25 @@ final class HOMEosAppModel: ObservableObject {
             await store.start()
             let shellModel = HomeStoreShellModel(store: store)
 
+            // Exactly one live integrations coordinator and one Ask coordinator
+            // are owned beside the app-wide store. Both adapt the same live
+            // controller; views never receive adapters, persistence or a
+            // provider object directly.
+            let integrationSettingsCoordinator = IntegrationSettingsCoordinator(
+                backend: HomeControllerIntegrationSettingsBackend(controller: controller)
+            )
+            let askHomeCoordinator = AskHomeCoordinator(
+                operations: .live(
+                    controller: controller,
+                    commandExecutor: store.makeExternallyApprovedCommandExecutor()
+                )
+            )
+
             self.controller = controller
             self.store = store
             self.shellModel = shellModel
+            self.integrationSettingsCoordinator = integrationSettingsCoordinator
+            self.askHomeCoordinator = askHomeCoordinator
 
             enqueueLifecycleTransition(foreground: isInForeground)
             let initialLifecycleTask = lifecycleTask

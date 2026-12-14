@@ -13,6 +13,7 @@ struct AskHomePromptEditor: UIViewRepresentable {
     var isEnabled: Bool
     var accessibilityLabel: String
     var accessibilityHint: String
+    var onHeightChange: (CGFloat) -> Void
     var onReturnKey: () -> Void
 
     func makeCoordinator() -> PromptEditorCoordinator {
@@ -46,6 +47,12 @@ struct AskHomePromptEditor: UIViewRepresentable {
         textView.accessibilityHint = accessibilityHint
         textView.setContentCompressionResistancePriority(.required, for: .vertical)
         textView.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        textView.onMeasuredHeightChange = { [weak textView] height in
+            guard textView != nil else { return }
+            DispatchQueue.main.async {
+                onHeightChange(height)
+            }
+        }
         return textView
     }
 
@@ -61,6 +68,11 @@ struct AskHomePromptEditor: UIViewRepresentable {
         textView.isSelectable = true
         textView.accessibilityLabel = accessibilityLabel
         textView.accessibilityHint = accessibilityHint
+        textView.onMeasuredHeightChange = { height in
+            DispatchQueue.main.async {
+                onHeightChange(height)
+            }
+        }
         textView.updateScrollingAndIntrinsicHeight()
     }
 
@@ -92,10 +104,11 @@ struct AskHomePromptEditor: UIViewRepresentable {
 }
 
 final class AskHomeIntrinsicTextView: UITextView {
+    var onMeasuredHeightChange: ((CGFloat) -> Void)?
     private var lastReportedHeight: CGFloat = 0
 
     override var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric, height: boundedContentHeight)
+        CGSize(width: UIView.noIntrinsicMetric, height: boundedHeight(forMeasuredHeight: measuredContentHeight))
     }
 
     override func layoutSubviews() {
@@ -104,19 +117,51 @@ final class AskHomeIntrinsicTextView: UITextView {
     }
 
     func updateScrollingAndIntrinsicHeight() {
-        let shouldScroll = contentSize.height > AskHomeBarMetrics.promptMaximumHeight + 1
+        let measuredHeight = measuredContentHeight
+        let shouldScroll = measuredHeight > AskHomeBarMetrics.promptMaximumHeight + 1
         if isScrollEnabled != shouldScroll {
             isScrollEnabled = shouldScroll
         }
-        let height = boundedContentHeight
+        let height = boundedHeight(forMeasuredHeight: measuredHeight)
         if abs(height - lastReportedHeight) > 0.5 {
             lastReportedHeight = height
             invalidateIntrinsicContentSize()
+            onMeasuredHeightChange?(height)
         }
     }
 
-    private var boundedContentHeight: CGFloat {
-        let contentHeight = max(contentSize.height, AskHomeBarMetrics.inputMinimumHeight)
+    private func boundedHeight(forMeasuredHeight measuredHeight: CGFloat) -> CGFloat {
+        let contentHeight = max(measuredHeight, AskHomeBarMetrics.inputMinimumHeight)
         return min(contentHeight, AskHomeBarMetrics.promptMaximumHeight).rounded(.up)
+    }
+
+    private var measuredContentHeight: CGFloat {
+        // `contentSize` and the text container height are frame-derived when
+        // scrolling is disabled, so either one creates a feedback loop that
+        // grows the editor to its maximum. Measure the attributed text against
+        // the current wrapped width instead; empty input still receives the
+        // 44 pt minimum hit-target height.
+        let horizontalInset = textContainerInset.left
+            + textContainerInset.right
+            + (textContainer.lineFragmentPadding * 2)
+        let wrappingWidth = max(1, bounds.width - horizontalInset)
+        let measuredText: NSAttributedString
+        if attributedText.length > 0 {
+            measuredText = attributedText
+        } else {
+            var attributes: [NSAttributedString.Key: Any] = [:]
+            if let font {
+                attributes[.font] = font
+            }
+            measuredText = NSAttributedString(string: text, attributes: attributes)
+        }
+        let textBounds = measuredText.boundingRect(
+            with: CGSize(width: wrappingWidth, height: .greatestFiniteMagnitude),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            context: nil
+        )
+        return textBounds.height
+            + textContainerInset.top
+            + textContainerInset.bottom
     }
 }

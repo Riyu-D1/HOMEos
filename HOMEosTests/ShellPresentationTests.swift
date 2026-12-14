@@ -152,9 +152,9 @@ struct ShellPresentationTests {
     }
 
 
-    // MARK: Detail copy
+    // MARK: Detail inputs and execution state
 
-    @Test func detailPresentationExplainsPendingOfflineAndReadOnlyStatesTruthfully() throws {
+    @Test func detailPresentationSuppliesCanonicalInputsAndSingularExecutionState() throws {
         var snapshot = liveSampleSnapshot()
         let key = PendingCommandKey(deviceID: SampleHomeData.bedroomLampOff.id, control: .power)
         snapshot.pendingCommands[key] = PendingCommand(
@@ -163,31 +163,125 @@ struct ShellPresentationTests {
             startedAt: SampleHomeData.referenceDate,
             timeoutAt: SampleHomeData.referenceDate.addingTimeInterval(10)
         )
-        var rendered = presentation(for: snapshot)
+
+        let rendered = presentation(for: snapshot)
         let bedroomDetail = try #require(rendered.detailsByDeviceID[SampleHomeData.bedroomLampOff.id])
-        #expect(bedroomDetail.powerControl?.isEnabled == false)
-        #expect(bedroomDetail.powerControl?.disabledExplanation == "A power change is already being sent. The result is not confirmed yet.")
+        #expect(bedroomDetail.device == SampleHomeData.bedroomLampOff)
+        #expect(bedroomDetail.roomName == "Bedroom")
+        #expect(bedroomDetail.integrationKind == .tapo)
+        #expect(bedroomDetail.now == snapshot.generatedAt)
+        #expect(bedroomDetail.isFavourite == false)
+        #expect(bedroomDetail.sampleNotice == nil)
+        #expect(bedroomDetail.executionState.isExecuting)
+        #expect(bedroomDetail.executionState.pendingCommand == .setPower(true))
+        #expect(bedroomDetail.executionState.pendingCopy(for: .power) == "Turning on…")
+        #expect(bedroomDetail.commandFailure == nil)
+    }
 
-        snapshot.pendingCommands = [:]
-        rendered = presentation(for: snapshot)
-        let officeDetail = try #require(rendered.detailsByDeviceID[SampleHomeData.officePlugOffline.id])
-        #expect(officeDetail.availabilityExplanation.contains("offline or unreachable"))
-        #expect(officeDetail.lastUpdatedText.contains("may be stale"))
-        #expect(officeDetail.powerControl?.isEnabled == false)
+    @Test func detailPresentationDerivesRingEventsAndSampleTruthfulness() throws {
+        let presentation = ShellSampleData.presentation
+        let doorbellDetail = try #require(presentation.detailsByDeviceID[SampleHomeData.frontDoorbell.id])
 
-        let sampleDetail = try #require(ShellSampleData.presentation.detailsByDeviceID[SampleHomeData.kitchenLampOn.id])
-        #expect(sampleDetail.powerControl?.isEnabled == false)
-        #expect(sampleDetail.powerControl?.disabledExplanation == "Sample device data is read-only.")
-        #expect(sampleDetail.sampleNotice != nil)
+        #expect(doorbellDetail.integrationKind == .ring)
+        #expect(doorbellDetail.events.map(\.kind) == [.motion])
+        #expect(doorbellDetail.events.first?.summary?.contains("delayed history") == true)
+        #expect(doorbellDetail.events.first?.occurredAt == SampleHomeData.referenceDate.addingTimeInterval(-120))
 
-        let doorbellDetail = try #require(ShellSampleData.presentation.detailsByDeviceID[SampleHomeData.frontDoorbell.id])
-        let batteryRow = try #require(doorbellDetail.capabilityRows.first { $0.kind == .battery })
-        #expect(batteryRow.valueText == "Battery 84%")
-        #expect(batteryRow.symbolName == "battery.75")
+        let sampleKitchen = try #require(presentation.detailsByDeviceID[SampleHomeData.kitchenLampOn.id])
+        #expect(sampleKitchen.sampleNotice?.contains("read-only") == true)
+        #expect(sampleKitchen.isFavourite)
+        // Sample mode must not fake a pending or successful execution state;
+        // the sheet intercepts proposals with explicit read-only copy instead.
+        #expect(sampleKitchen.executionState == .idle)
+    }
 
-        let thermostatDetail = try #require(rendered.detailsByDeviceID[SampleHomeData.hallThermostat.id])
-        #expect(thermostatDetail.primaryValueText?.hasSuffix("°C") == true)
-        #expect(thermostatDetail.primaryValueText?.contains("19") == true)
+    @Test func detailFailureUsesStructuredCanonicalCopyAndNeverBackendDetail() throws {
+        var snapshot = liveSampleSnapshot()
+        let key = PendingCommandKey(deviceID: SampleHomeData.kitchenLampOn.id, control: .power)
+        snapshot.commandErrors[key] = CommandErrorState(
+            key: key,
+            command: .setPower(true),
+            kind: .timedOut,
+            action: .verifyDeviceState,
+            detail: "raw-token-or-endpoint-must-not-appear"
+        )
+
+        let detail = try #require(presentation(for: snapshot).detailsByDeviceID[SampleHomeData.kitchenLampOn.id])
+        let failure = try #require(detail.commandFailure)
+        #expect(failure.copy == "HOMEos couldn’t confirm “Turn on Kitchen Lamp”. Check the device state before trying again.")
+        #expect(!failure.copy.contains("raw-token"))
+        #expect(failure.canRetry)
+        #expect(detail.executionState.failureCopy == failure.copy)
+        #expect(!detail.executionState.isExecuting)
+    }
+
+    @Test func detailFailureDisablesRetryOnlyWhenUserMustAdjustTheCommand() throws {
+        var snapshot = liveSampleSnapshot()
+        let key = PendingCommandKey(deviceID: SampleHomeData.kitchenLampOn.id, control: .power)
+        snapshot.commandErrors[key] = CommandErrorState(
+            key: key,
+            command: .setPower(true),
+            kind: .unsupportedCapability,
+            action: .adjustCommand,
+            detail: "adapter detail"
+        )
+
+        let failure = try #require(presentation(for: snapshot).detailsByDeviceID[SampleHomeData.kitchenLampOn.id]?.commandFailure)
+        #expect(failure.canRetry == false)
+        #expect(failure.copy.contains("Nothing was sent"))
+    }
+
+    @Test func sensitiveConfirmationPreservesExactProposalCopyAndRequestIdentity() {
+        let device = SampleHomeData.hallThermostat
+        let command = DeviceCommand.setThermostatMode(.off)
+        let proposal = DeviceCommandProposalFactory.make(device: device, command: command)
+        let request = SensitiveCommandRequest(
+            key: PendingCommandKey(deviceID: device.id, control: command.capabilityKind),
+            command: command
+        )
+
+        let confirmation = ShellSensitiveCommandConfirmation.make(request: request, proposal: proposal)
+        #expect(proposal.requiresConfirmation)
+        #expect(confirmation.requestID == request.id)
+        #expect(confirmation.title == "Set Hall Thermostat heating mode to Off?")
+        #expect(confirmation.title == proposal.confirmationTitle)
+        #expect(confirmation.message == proposal.confirmationMessage)
+        #expect(confirmation.actionTitle == proposal.confirmationActionTitle)
+    }
+
+    @MainActor @Test func shellActionsRouteSensitiveApprovalAndCancellationIDsUnmodified() {
+        let requestID = UUID()
+        let key = PendingCommandKey(deviceID: SampleHomeData.hallThermostat.id, control: .thermostat)
+        let pending = PendingCommand(
+            key: key,
+            command: .setThermostatMode(.off),
+            startedAt: SampleHomeData.referenceDate,
+            timeoutAt: SampleHomeData.referenceDate.addingTimeInterval(10)
+        )
+        var approvedID: UUID?
+        var cancelledID: UUID?
+        let actions = ShellActions(
+            submit: { _, _ in .duplicate(pending) },
+            toggleFavourite: { _ in true },
+            clearError: { _ in },
+            approveSensitive: { id in
+                approvedID = id
+                return .started(pending)
+            },
+            cancelSensitive: { id in
+                cancelledID = id
+                return true
+            }
+        )
+
+        #expect(actions.approveSensitiveCommand(id: requestID) == .started(pending))
+        #expect(actions.cancelSensitiveCommand(id: requestID))
+        #expect(approvedID == requestID)
+        #expect(cancelledID == requestID)
+
+        let readOnly = ShellActions.readOnly()
+        #expect(readOnly.isReadOnly)
+        #expect(readOnly.submitCommand(.setPower(true), on: SampleHomeData.kitchenLampOn.id) == nil)
     }
 
     // MARK: Command error copy
@@ -269,9 +363,9 @@ struct ShellPresentationTests {
         #expect(ShellPresentationFactory.sectionID(for: .unassigned) == "room.unassigned")
     }
 
-    // MARK: Activity and integration rows
+    // MARK: Activity timeline and integrations inputs
 
-    @Test func activityRowsFilterLiveOnlyInvalidationsAndUseCoarseStaticTimestamps() {
+    @Test func activityTimelineUsesReusableMapperAndSnapshotReferenceDate() throws {
         var snapshot = ShellSampleData.snapshot()
         let now = snapshot.generatedAt
         snapshot.recentActivity = [
@@ -286,14 +380,22 @@ struct ShellPresentationTests {
                 summary: "command completed"
             )
         ]
-        let rows = presentation(for: snapshot).activityRows
-        #expect(rows.count == 1)
-        #expect(rows.first?.kindTitle == "Command completed")
-        #expect(rows.first?.timestampText == "5 min ago")
+
+        let model = presentation(for: snapshot).activityTimeline
+        #expect(model.liveOnlyInvalidationCount == 1)
+        guard case .sections(let sections) = model.content else {
+            Issue.record("Expected durable activity sections")
+            return
+        }
+        let row = try #require(sections.flatMap(\.rows).first)
+        #expect(row.kind == .commandCompleted)
+        #expect(row.title == "Command completed.")
+        #expect(row.timeText == "5 min ago")
     }
 
-    @Test func activityCopyDoesNotExposeAdapterIdentifiersOrDiagnosticDetail() {
+    @Test func activityCopyDoesNotExposeAdapterIdentifiersOrDiagnosticDetail() throws {
         var snapshot = ShellSampleData.snapshot()
+        snapshot.integrations = []
         let now = snapshot.generatedAt
         snapshot.recentActivity = [
             HomeEvent(
@@ -311,38 +413,21 @@ struct ShellPresentationTests {
                 payload: ["error": .string("token-or-endpoint")]
             )
         ]
-        let rows = presentation(for: snapshot).activityRows
+
+        let model = presentation(for: snapshot).activityTimeline
+        guard case .sections(let sections) = model.content else {
+            Issue.record("Expected durable activity sections")
+            return
+        }
+        let rows = sections.flatMap(\.rows)
         #expect(rows.count == 2)
-        #expect(rows[0].summary == "Ring is degraded.")
-        #expect(!rows[0].summary.contains("ring.main"))
-        #expect(rows[1].summary == "Diagnostic information was recorded. Technical detail is in Diagnostics.")
-        #expect(!rows[1].summary.contains("token-or-endpoint"))
+        #expect(rows[0].title == "Ring is degraded.")
+        #expect(!rows[0].title.contains("ring.main"))
+        #expect(rows[1].title == "Diagnostic information was recorded. Technical detail is in Diagnostics.")
+        #expect(!rows[1].title.contains("token-or-endpoint"))
     }
 
-    @Test func integrationRowsCoverCanonicalKindsAndTruthfulHealthCopy() {
-        let rows = ShellSampleData.presentation.integrations
-        #expect(rows.map(\.kind) == [.tapo, .hive, .ring])
-        #expect(rows.map(\.stateTitle) == ["Ready", "Ready", "Degraded"])
-        let ring = rows.first { $0.kind == .ring }
-        #expect(ring?.detailText.contains("Degraded") == true)
-        #expect(ring?.detailText.contains("Diagnostics") == true)
-    }
-
-
-
-    @Test func degradedIntegrationCopyNamesAffectedCapabilitiesWhenKnown() {
-        var snapshot = ShellSampleData.snapshot()
-        snapshot.adapterHealth[SampleHomeData.ringIntegrationID] = AdapterHealth(
-            state: .degraded,
-            updatedAt: SampleHomeData.referenceDate,
-            affectedCapabilities: [.dingEvents, .motionEvents]
-        )
-        let ring = presentation(for: snapshot).integrations.first { $0.kind == .ring }
-        #expect(ring?.detailText.contains("Affected: motion events and doorbell events") == true)
-        #expect(ring?.detailText.contains("not realtime") == true)
-    }
-
-    @Test func adapterHealthActivityCopyUsesGrammaticalStateSpecificText() {
+    @Test func adapterHealthActivityCopyUsesGrammaticalStateSpecificText() throws {
         var snapshot = ShellSampleData.snapshot()
         snapshot.recentActivity = [
             HomeEvent(
@@ -353,19 +438,46 @@ struct ShellPresentationTests {
                 payload: ["state": .string(AdapterHealthState.needsAuthentication.rawValue)]
             )
         ]
-        #expect(presentation(for: snapshot).activityRows.first?.summary == "Sample Ring needs sign-in.")
+
+        let model = presentation(for: snapshot).activityTimeline
+        guard case .sections(let sections) = model.content else {
+            Issue.record("Expected durable activity sections")
+            return
+        }
+        #expect(sections.flatMap(\.rows).first?.title == "Sample Ring needs sign-in.")
     }
 
-    @Test func unconfiguredIntegrationRowsDoNotPretendInstancesExist() {
-        var snapshot = ShellSampleData.snapshot()
-        snapshot.integrations = []
-        snapshot.adapterHealth = [:]
-        let rows = presentation(for: snapshot).integrations
+    @Test func sampleIntegrationsAreReusableRowsWithEveryWriteActionDisabled() throws {
+        let state = try #require(ShellSampleData.presentation.readOnlyIntegrationListState)
+        #expect(state.rows.map(\.kind) == [.tapo, .hive, .ring])
+        #expect(state.rows.map(\.displayName) == ["Sample Tapo", "Sample Hive", "Sample Ring"])
+        #expect(state.availableKinds.isEmpty)
+        #expect(state.rows.allSatisfy { row in
+            !row.actionAvailability.canRefresh &&
+            !row.actionAvailability.canSignIn &&
+            !row.actionAvailability.canSignOut &&
+            !row.actionAvailability.canRemove &&
+            row.actionAvailability.refreshDisabledReason?.contains("read-only") == true
+        })
 
-        #expect(rows.map(\.kind) == [.tapo, .hive, .ring])
-        #expect(rows.allSatisfy { !$0.isConfigured && $0.healthState == .notConfigured })
-        #expect(rows.allSatisfy { $0.stateTitle == "Not set up" })
-        #expect(rows.allSatisfy { $0.detailText.contains("Open Diagnostics to sign in") })
+        let ring = try #require(state.rows.first { $0.kind == .ring })
+        #expect(ring.health.state == .degraded)
+        let detail = ShellSampleIntegrationPresentation.detailState(for: ring)
+        #expect(detail.id == ring.id)
+        #expect(detail.health == ring.health)
+        #expect(detail.actionAvailability == ring.actionAvailability)
+        #expect(detail.showsDiagnosticsAction)
+    }
+
+    @Test func integrationInvalidationInputTracksOnlyAuthoritativeSnapshotFields() {
+        var snapshot = liveSampleSnapshot()
+        snapshot.loadingState = LoadingState(refreshingIntegrationIDs: [SampleHomeData.ringIntegrationID])
+        let input = presentation(for: snapshot).integrationInvalidationInput
+
+        #expect(input.integrations == snapshot.integrations)
+        #expect(input.adapterHealth == snapshot.adapterHealth)
+        #expect(input.refreshingIntegrationIDs == [SampleHomeData.ringIntegrationID])
+        #expect(presentation(for: snapshot).readOnlyIntegrationListState == nil)
     }
 
     @Test func dashboardEmptyStatesDistinguishSetupCheckingAndNoReportedDevices() {
@@ -414,10 +526,9 @@ struct ShellPresentationTests {
 
     // MARK: Layout seams
 
-    @Test func shellLayoutUsesCompactSidebarAndReservesAskBarSeamWithoutDrawingIt() {
+    @Test func shellLayoutUsesCompactSidebarWithoutATransitionalAskBarSeam() {
         #expect(ShellLayout.sidebarWidth >= 260)
         #expect(ShellLayout.sidebarWidth <= 280)
-        #expect(ShellLayout.askBarReservedBottomInset > 0)
     }
     @Test func snapshotEqualityIgnoresGeneratedAtAsANonTickingPresentationInput() {
         let first = liveSampleSnapshot()
