@@ -171,7 +171,7 @@ enum DashboardPresenter {
         if heatingCount > 0 {
             value = countText(heatingCount, singular: "heating", plural: "heating")
         } else if temperatureCount > 0 {
-            value = countText(temperatureCount, singular: "reporting", plural: "reporting")
+            value = countText(temperatureCount, singular: "temperature reading", plural: "temperature readings")
         } else if unavailableCount > 0 {
             value = countText(unavailableCount, singular: "unavailable", plural: "unavailable")
             emphasis = .warning
@@ -284,7 +284,7 @@ enum DashboardPresenter {
             attentionParts.append(countText(sirenCount, singular: "siren active", plural: "sirens active"))
         }
         if motionCount > 0 {
-            attentionParts.append(countText(motionCount, singular: "reporting motion", plural: "reporting motion"))
+            attentionParts.append(countText(motionCount, singular: "device reporting motion", plural: "devices reporting motion"))
         }
         if openContactCount > 0 {
             attentionParts.append(countText(openContactCount, singular: "contact open", plural: "contacts open"))
@@ -313,7 +313,7 @@ enum DashboardPresenter {
             // “Reported” is deliberate evidence wording. It avoids turning the
             // absence of a persistent attention key into an impossible promise
             // that no security-relevant event could have occurred elsewhere.
-            value = "No reported attention"
+            value = "No attention reported"
         }
 
         return capsule(

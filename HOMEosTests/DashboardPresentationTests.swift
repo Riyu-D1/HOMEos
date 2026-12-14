@@ -184,7 +184,7 @@ struct DashboardPresentationTests {
 
         let security = capsules.first { $0.kind == .securityCamera }
         #expect(security?.title == "Security")
-        #expect(security?.value == "No reported attention")
+        #expect(security?.value == "No attention reported")
         #expect(security?.emphasis == .neutral)
 
         let integrations = capsules.first { $0.kind == .integrationHealth }
@@ -204,7 +204,7 @@ struct DashboardPresentationTests {
         let presentation = presentation(devices: devices)
         let climate = presentation.summaryCapsules.first { $0.kind == .climate }
 
-        #expect(climate?.value == "1 reporting · 1 unavailable")
+        #expect(climate?.value == "1 temperature reading · 1 unavailable")
         #expect(climate?.emphasis == .warning)
     }
 
@@ -226,7 +226,7 @@ struct DashboardPresentationTests {
         let presentation = presentation(devices: devices)
         let security = presentation.summaryCapsules.first { $0.kind == .securityCamera }
 
-        #expect(security?.value == "1 reporting motion · 1 unavailable")
+        #expect(security?.value == "1 device reporting motion · 1 unavailable")
         #expect(security?.emphasis == .warning)
     }
 
