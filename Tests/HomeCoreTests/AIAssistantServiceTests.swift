@@ -20,6 +20,14 @@ actor AISnapshotRecorder {
     }
 }
 
+actor AICommandExecutorRecorder {
+    private(set) var calls: [(command: DeviceCommand, deviceID: DeviceID)] = []
+
+    func record(command: DeviceCommand, deviceID: DeviceID) {
+        calls.append((command, deviceID))
+    }
+}
+
 struct AIAssistantServiceTests {
     private func makeController(device: Device) async throws -> (HomeController, PersistenceController, MockAdapter) {
         let persistence = try PersistenceController()
@@ -72,6 +80,45 @@ struct AIAssistantServiceTests {
         #expect(results.count == 1)
         #expect(results.first?.status == .completed)
         #expect(try await service.pendingConfirmations().isEmpty)
+    }
+
+    @Test func controllerFactoryThreadsInjectedCommandExecutorWithoutAdapterExecution() async throws {
+        let device = powerDevice()
+        let (controller, _, adapter) = try await makeController(device: device)
+        let recorder = AICommandExecutorRecorder()
+        let service = await controller.makeAIAssistantService(
+            provider: ScriptedAIProvider { _, snapshot in
+                let reference = try #require(snapshot.devices.first?.reference)
+                return AIProviderProposal(summary: "Turn off the office plug", commands: [
+                    AIProviderCommand(device: reference, command: .object(["type": .string("setPower"), "value": .bool(false)]))
+                ])
+            },
+            commandExecutor: { command, deviceID in
+                await recorder.record(command: command, deviceID: deviceID)
+                return CommandResult(
+                    deviceID: deviceID,
+                    command: command,
+                    status: .completed,
+                    refreshPerformed: true,
+                    message: "scripted executor result"
+                )
+            }
+        )
+
+        let outcome = try await service.propose(prompt: "turn off the office plug")
+        guard case .executed(_, let results) = outcome else {
+            Issue.record("Expected immediate execution through the injected executor, got \(outcome)")
+            return
+        }
+        #expect(results.count == 1)
+        #expect(results.first?.status == .completed)
+        #expect(results.first?.message == "scripted executor result")
+
+        let calls = await recorder.calls
+        #expect(calls.count == 1)
+        #expect(calls.first?.command == .setPower(false))
+        #expect(calls.first?.deviceID == device.id)
+        #expect(await adapter.executionCallCount() == 0)
     }
 
 

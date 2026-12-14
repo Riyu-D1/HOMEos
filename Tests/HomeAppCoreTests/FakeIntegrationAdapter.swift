@@ -3,6 +3,7 @@ import HomeCore
 
 enum FakeExecutionBehavior: Sendable {
     case complete
+    case accept
     case completeWithoutStateUpdate
     case completeWithoutVerification
     case reject
@@ -76,6 +77,8 @@ actor FakeIntegrationAdapter: IntegrationAdapter {
         case .complete, .hold:
             applyStateUpdate(for: command, on: deviceID)
             return CommandResult(deviceID: deviceID, command: command, status: .completed, refreshPerformed: true)
+        case .accept:
+            return CommandResult(deviceID: deviceID, command: command, status: .accepted, refreshPerformed: false)
         case .completeWithoutStateUpdate:
             return CommandResult(deviceID: deviceID, command: command, status: .completed, refreshPerformed: true)
         case .completeWithoutVerification:
@@ -93,6 +96,13 @@ actor FakeIntegrationAdapter: IntegrationAdapter {
 
     func setBehavior(_ newBehavior: FakeExecutionBehavior) {
         behavior = newBehavior
+    }
+
+    /// Rearms the held-execution behavior after a previous held call has completed.
+    /// Tests use this when they need two distinct pending windows on one fake adapter.
+    func holdNextExecution() {
+        behavior = .hold
+        holdReleaseRequested = false
     }
 
     func releaseHeldExecution() {

@@ -38,7 +38,7 @@ public final class HomeStore: ObservableObject {
 
     private var eventTask: Task<Void, Never>?
     private var snapshotRefreshTask: Task<Void, Never>?
-    private var executionTasks: [PendingCommandKey: Task<Void, Never>] = [:]
+    private var executionTasks: [PendingCommandKey: Task<CommandResult, Error>] = [:]
     private var timeoutTasks: [PendingCommandKey: Task<Void, Never>] = [:]
     /// Keys whose adapter execution call has already returned. A matching snapshot
     /// observed before that point may be unchanged pre-command state and must not
@@ -277,7 +277,7 @@ public final class HomeStore: ObservableObject {
     /// `approveSensitiveCommand(id:)`.
     @discardableResult
     public func submitCommand(_ command: DeviceCommand, on deviceID: DeviceID) -> CommandSubmissionOutcome {
-        submitCommand(command, on: deviceID, approvedSensitiveRequestID: nil)
+        submitPreparedCommand(command, on: deviceID, requiresSensitiveConfirmation: true)
     }
 
     /// Explicitly approves one previously returned sensitive-command request. The
@@ -288,7 +288,58 @@ public final class HomeStore: ObservableObject {
         guard let request = sensitiveCommandRequests.removeValue(forKey: id) else {
             return nil
         }
-        return submitCommand(request.command, on: request.deviceID, approvedSensitiveRequestID: id)
+        return submitPreparedCommand(request.command, on: request.deviceID, requiresSensitiveConfirmation: false)
+    }
+
+    /// Executes a command whose sensitive or bulk approval has already been granted
+    /// by an explicit durable confirmation flow outside HomeStore.
+    ///
+    /// This is intentionally not a general sensitive-command bypass. Normal UI
+    /// controls must continue to use `submitCommand` and `approveSensitiveCommand(id:)`
+    /// so approval is bound to the exact request shown to the user. This method never
+    /// creates a second `SensitiveCommandRequest`; it is for callers such as the AI
+    /// confirmation pipeline that have already durably recorded user approval.
+    ///
+    /// The command uses the same validation, duplicate prevention, pending overlay,
+    /// timeout bookkeeping, post-execution refresh, authoritative confirmation, and
+    /// rejection/error reconciliation as an approved store submission. Unlike
+    /// `submitCommand`, it awaits backend execution and returns the backend
+    /// `CommandResult` so AI execution can preserve its sequential result semantics.
+    /// Validation, duplicate and availability failures throw before adapter
+    /// execution; validation and availability failures also populate
+    /// `commandErrors` exactly as ordinary submission does. Duplicate rejection does
+    /// not overwrite the existing pending command or its error state, again matching
+    /// ordinary submission.
+    public func executeExternallyApprovedCommand(_ command: DeviceCommand, on deviceID: DeviceID) async throws -> CommandResult {
+        let preparation = prepareCommandSubmission(command, on: deviceID, requiresSensitiveConfirmation: false)
+        switch preparation {
+        case .started(let pending):
+            let executionTask = startExecutionTasks(for: pending)
+            return try await waitForExecutionResult(executionTask)
+        case .duplicate(let existing):
+            throw HomeCoreError.commandRejected("A \(existing.control.rawValue) command is already pending for this device")
+        case .invalid(_, let validationError):
+            throw validationError
+        case .unavailable:
+            throw HomeCoreError.deviceUnavailable("Device is not available in the current HomeStore snapshot")
+        case .confirmationRequired:
+            // `requiresSensitiveConfirmation` is false above, so this case is an
+            // internal invariant failure rather than a user-correctable state.
+            throw HomeCoreError.commandRejected("Unexpected sensitive-command confirmation request")
+        }
+    }
+
+    /// Returns a narrow executor suitable for injection into `AIAssistantService`.
+    /// The closure weakly captures the store and routes every execution through
+    /// `executeExternallyApprovedCommand`; it does not bypass validation,
+    /// duplicate prevention or pending-command presentation.
+    public func makeExternallyApprovedCommandExecutor() -> AICommandExecutor {
+        { [weak self] command, deviceID in
+            guard let self else {
+                throw HomeCoreError.deviceUnavailable("HomeStore command pipeline is no longer available")
+            }
+            return try await self.executeExternallyApprovedCommand(command, on: deviceID)
+        }
     }
 
     @discardableResult
@@ -300,11 +351,45 @@ public final class HomeStore: ObservableObject {
         commandErrors.removeValue(forKey: key)
     }
 
-    private func submitCommand(
+    private enum CommandSubmissionPreparation {
+        case started(PendingCommand)
+        case confirmationRequired(SensitiveCommandRequest)
+        case duplicate(PendingCommand)
+        case invalid(CommandErrorState, Error)
+        case unavailable(CommandErrorState)
+
+        var submissionOutcome: CommandSubmissionOutcome {
+            switch self {
+            case .started(let pending): return .started(pending)
+            case .confirmationRequired(let request): return .confirmationRequired(request)
+            case .duplicate(let pending): return .duplicate(pending)
+            case .invalid(let error, _): return .invalid(error)
+            case .unavailable(let error): return .unavailable(error)
+            }
+        }
+    }
+
+    private func submitPreparedCommand(
         _ command: DeviceCommand,
         on deviceID: DeviceID,
-        approvedSensitiveRequestID: UUID?
+        requiresSensitiveConfirmation: Bool
     ) -> CommandSubmissionOutcome {
+        let preparation = prepareCommandSubmission(
+            command,
+            on: deviceID,
+            requiresSensitiveConfirmation: requiresSensitiveConfirmation
+        )
+        if case .started(let pending) = preparation {
+            startExecutionTasks(for: pending)
+        }
+        return preparation.submissionOutcome
+    }
+
+    private func prepareCommandSubmission(
+        _ command: DeviceCommand,
+        on deviceID: DeviceID,
+        requiresSensitiveConfirmation: Bool
+    ) -> CommandSubmissionPreparation {
         let key = PendingCommandKey(deviceID: deviceID, control: command.capabilityKind)
         if let existing = pendingCommands[key] {
             return .duplicate(existing)
@@ -326,10 +411,10 @@ public final class HomeStore: ObservableObject {
         } catch {
             let validationError = makeValidationError(key: key, command: command, error: error)
             commandErrors[key] = validationError
-            return .invalid(validationError)
+            return .invalid(validationError, error)
         }
 
-        if command.sensitivity == .sensitive && approvedSensitiveRequestID == nil {
+        if command.sensitivity == .sensitive && requiresSensitiveConfirmation {
             // Keep at most one confirmation per logical device control. A changed
             // value replaces the stale proposal rather than executing both.
             if let existing = sensitiveCommandRequests.values.first(where: { $0.key == key }) {
@@ -353,27 +438,44 @@ public final class HomeStore: ObservableObject {
         )
         pendingCommands[key] = pending
         commandErrors.removeValue(forKey: key)
-        startExecutionTasks(for: pending)
         return .started(pending)
     }
 
-    private func startExecutionTasks(for pending: PendingCommand) {
+    /// Starts the bounded timeout and backend execution for one prepared pending
+    /// command. Ordinary submissions discard the returned task; externally approved
+    /// callers await it so they can return the backend `CommandResult` without
+    /// starting a second execution.
+    @discardableResult
+    private func startExecutionTasks(for pending: PendingCommand) -> Task<CommandResult, Error> {
         let key = pending.key
         executionTasks[key]?.cancel()
         timeoutTasks[key]?.cancel()
 
+        let executionTask = makeExecutionTask(for: pending)
+        executionTasks[key] = executionTask
+        scheduleTimeoutTask(for: pending)
+        return executionTask
+    }
+
+    private func makeExecutionTask(for pending: PendingCommand) -> Task<CommandResult, Error> {
+        let key = pending.key
         let controller = self.controller
-        executionTasks[key] = Task { [weak self, controller] in
+        return Task { [weak self, controller] in
             do {
                 let result = try await controller.execute(pending.command, on: pending.deviceID)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else { return result }
                 await self?.handleExecutionResult(result, pendingID: pending.id, key: key)
+                return result
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else { throw error }
                 await self?.handleExecutionFailure(error, pendingID: pending.id, key: key)
+                throw error
             }
         }
+    }
 
+    private func scheduleTimeoutTask(for pending: PendingCommand) {
+        let key = pending.key
         let timeout = pendingTimeout
         timeoutTasks[key] = Task { [weak self] in
             if timeout > 0 {
@@ -382,6 +484,14 @@ public final class HomeStore: ObservableObject {
             guard !Task.isCancelled else { return }
             await self?.handlePendingTimeout(pendingID: pending.id, key: key)
         }
+    }
+
+    private func waitForExecutionResult(_ task: Task<CommandResult, Error>) async throws -> CommandResult {
+        try await withTaskCancellationHandler(operation: {
+            try await task.value
+        }, onCancel: {
+            task.cancel()
+        })
     }
 
     private func handleExecutionResult(_ result: CommandResult, pendingID: UUID, key: PendingCommandKey) async {
