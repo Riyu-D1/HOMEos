@@ -344,10 +344,10 @@ let ai = try await controller.makeConfiguredAIAssistantService()
 
 Implemented providers:
 
-- `OpenAICompatibleAIProvider(endpoint:model:apiKey:httpClient:)`, defaulting to `https://api.openai.com/v1/chat/completions` and using the JSON-object chat-completions shape; custom endpoints must use HTTPS;
+- `OpenAICompatibleAIProvider(endpoint:model:apiKey:httpClient:)`, defaulting to `https://api.openai.com/v1/chat/completions` and using the JSON-object chat-completions shape; custom endpoints must use HTTPS, and endpoints supplied through user settings must additionally be complete URLs with a host and no embedded credentials or fragment;
 - `AnthropicAIProvider(endpoint:model:apiKey:maxTokens:httpClient:)`, defaulting to `https://api.anthropic.com/v1/messages` with `anthropic-version: 2023-06-01`; the type's custom endpoints must use HTTPS, although the user settings surface currently exposes a custom endpoint only for the OpenAI-compatible provider.
 
-Treat endpoint text as security-sensitive user configuration: the configured OpenAI-compatible key is sent as a bearer credential to that HTTPS endpoint, so the UI must never silently import or auto-apply endpoint values from untrusted sources.
+Treat endpoint text as security-sensitive user configuration: the configured OpenAI-compatible key is sent as a bearer credential to that HTTPS endpoint, so the UI must never silently import or auto-apply endpoint values from untrusted sources. Endpoint settings are ordinary plaintext configuration rather than secret storage; the backend rejects embedded usernames/passwords so credentials cannot be copied into SQLite through the endpoint field.
 
 Useful non-secret setting keys are `AISettingsKeys.provider`, `.openAIModel`, `.openAIEndpoint` and `.anthropicModel`; ordinary app code should update them through `HomeController.updateAIProviderSettings` rather than writing persistence directly. API keys use `AICredentialKeys.openAIAPIKey` or `.anthropicAPIKey` behind `HomeController.setAIProviderAPIKey`, never SQLite/settings.
 
