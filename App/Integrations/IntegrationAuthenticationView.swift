@@ -381,6 +381,7 @@ private struct AuthenticationMethodChooser: View {
             Text("Sign-in method")
                 .font(.headline)
                 .foregroundColor(Theme.Colors.textPrimary.color)
+                .accessibilityAddTraits(.isHeader)
             ForEach(state.supportedMethods, id: \.self) { method in
                 Button {
                     onSelectMethod(method)

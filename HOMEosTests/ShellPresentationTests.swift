@@ -558,6 +558,23 @@ struct ShellPresentationTests {
         #expect(ShellPresentationFactory.sectionID(for: .unassigned) == "room.unassigned")
     }
 
+    @Test func roomJumpAssistiveCopyNamesTheFocusedDashboardSection() {
+        let presentation = ShellSampleData.presentation.dashboard
+        let kitchenKey = RoomGroupKey.room(RoomID(rawValue: "sample.room.kitchen"))
+
+        #expect(DashboardAccessibility.roomJumpAnnouncement(focusRoom: kitchenKey, presentation: presentation) == "Showing Kitchen")
+        #expect(DashboardAccessibility.roomJumpAnnouncement(focusRoom: .unassigned, presentation: presentation) == "Showing Unassigned")
+        #expect(DashboardAccessibility.roomJumpAnnouncement(focusRoom: nil, presentation: presentation) == "Showing Dashboard")
+
+        let missingKey = RoomGroupKey.room(RoomID(rawValue: "sample.room.missing"))
+        #expect(DashboardAccessibility.roomJumpAnnouncement(focusRoom: missingKey, presentation: presentation) == "Showing Dashboard")
+    }
+
+    @Test func dashboardScrollAnimationIsDisabledOnlyForReduceMotion() {
+        #expect(DashboardAccessibility.disablesScrollAnimation(reduceMotion: true))
+        #expect(DashboardAccessibility.disablesScrollAnimation(reduceMotion: false) == false)
+    }
+
     // MARK: Activity timeline and integrations inputs
 
     @Test func activityTimelineUsesReusableMapperAndSnapshotReferenceDate() throws {

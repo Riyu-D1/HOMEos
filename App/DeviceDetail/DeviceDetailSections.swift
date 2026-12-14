@@ -68,6 +68,7 @@ struct DeviceDetailSectionView: View {
                     .font(.title3)
                     .fontWeight(.semibold)
                     .foregroundColor(Theme.Colors.textPrimary.color)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
             }
             content

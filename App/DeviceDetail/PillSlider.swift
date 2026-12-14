@@ -15,6 +15,23 @@ enum PillSliderLayout {
     }
 }
 
+/// Pure accessibility copy policy for the custom adjustable control. The
+/// combined control explains how VoiceOver adjustment works, while endpoint
+/// buttons never fall back to raw SF Symbol identifiers as spoken names.
+enum PillSliderAccessibility {
+    static let adjustmentHint = "Swipe up or down to adjust the value."
+    static let decreaseEndpointFallbackLabel = "Decrease"
+    static let increaseEndpointFallbackLabel = "Increase"
+
+    static func endpointLabel(explicitLabel: String?, fallbackLabel: String) -> String {
+        guard let explicitLabel,
+              !explicitLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return fallbackLabel
+        }
+        return explicitLabel
+    }
+}
+
 /// Tint + exact 0.98 press feedback for the endpoint buttons, with Reduce
 /// Motion removing scale as required by the design primitives.
 private struct PillEndpointButtonStyle: ButtonStyle {
@@ -158,6 +175,7 @@ struct PillSlider: View {
                 endpointButton(
                     symbolName: leadingSymbolName,
                     accessibilityLabel: leadingAccessibilityLabel,
+                    fallbackAccessibilityLabel: PillSliderAccessibility.decreaseEndpointFallbackLabel,
                     action: { commit(model.decrement()) }
                 )
                 Spacer(minLength: 0)
@@ -171,6 +189,7 @@ struct PillSlider: View {
                 endpointButton(
                     symbolName: trailingSymbolName,
                     accessibilityLabel: trailingAccessibilityLabel,
+                    fallbackAccessibilityLabel: PillSliderAccessibility.increaseEndpointFallbackLabel,
                     action: { commit(model.increment()) }
                 )
             }
@@ -186,7 +205,9 @@ struct PillSlider: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityLabel)
         .accessibilityValue(Text(formattedValue))
+        .accessibilityHint(PillSliderAccessibility.adjustmentHint)
         .accessibilityAdjustableAction { direction in
+            guard !isDisabled else { return }
             switch direction {
             case .increment:
                 commit(model.increment())
@@ -201,6 +222,7 @@ struct PillSlider: View {
     private func endpointButton(
         symbolName: String?,
         accessibilityLabel: String?,
+        fallbackAccessibilityLabel: String,
         action: @escaping () -> Void
     ) -> some View {
         Group {
@@ -215,7 +237,10 @@ struct PillSlider: View {
                     normalColor: Theme.Colors.textPrimary.color,
                     pressedColor: accentColor().color
                 ))
-                .accessibilityLabel(accessibilityLabel ?? symbolName)
+                .accessibilityLabel(PillSliderAccessibility.endpointLabel(
+                    explicitLabel: accessibilityLabel,
+                    fallbackLabel: fallbackAccessibilityLabel
+                ))
             } else {
                 Color.clear
                     .frame(width: Theme.HitTarget.minimum, height: Theme.HitTarget.minimum)
@@ -227,6 +252,7 @@ struct PillSlider: View {
     private func dragGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { gesture in
+                guard !isDisabled else { return }
                 model.updateDirectManipulation(
                     fraction: PillSliderModel.dragFraction(
                         locationX: gesture.location.x,
@@ -237,6 +263,7 @@ struct PillSlider: View {
                 )
             }
             .onEnded { _ in
+                guard !isDisabled else { return }
                 commit(model.endDirectManipulation())
             }
     }

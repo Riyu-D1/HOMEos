@@ -65,7 +65,10 @@ struct AskHomePromptEditor: UIViewRepresentable {
             textView.selectedRange = NSRange(location: clampedLocation, length: 0)
         }
         textView.isEditable = isEnabled
-        textView.isSelectable = true
+        // Selection is part of editing affordance here: while a proposal is
+        // busy the prompt is intentionally read-only context, not an active
+        // text-selection target that can compete with the pending state.
+        textView.isSelectable = isEnabled
         textView.accessibilityLabel = accessibilityLabel
         textView.accessibilityHint = accessibilityHint
         textView.onMeasuredHeightChange = { height in

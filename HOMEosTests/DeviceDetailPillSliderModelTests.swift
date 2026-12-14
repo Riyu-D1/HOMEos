@@ -160,4 +160,25 @@ struct DeviceDetailPillSliderModelTests {
             #expect(!PillSliderLayout.showsInlineValue(category))
         }
     }
+
+    @Test func adjustableControlHasAConciseAdjustmentHint() {
+        #expect(PillSliderAccessibility.adjustmentHint == "Swipe up or down to adjust the value.")
+    }
+
+    @Test func endpointAccessibilityFallbackNeverUsesRawSymbolNames() {
+        #expect(PillSliderAccessibility.endpointLabel(
+            explicitLabel: nil,
+            fallbackLabel: PillSliderAccessibility.decreaseEndpointFallbackLabel
+        ) == "Decrease")
+        #expect(PillSliderAccessibility.endpointLabel(
+            explicitLabel: "  \n ",
+            fallbackLabel: PillSliderAccessibility.increaseEndpointFallbackLabel
+        ) == "Increase")
+        #expect(PillSliderAccessibility.endpointLabel(
+            explicitLabel: "Lower brightness",
+            fallbackLabel: PillSliderAccessibility.decreaseEndpointFallbackLabel
+        ) == "Lower brightness")
+        #expect(PillSliderAccessibility.decreaseEndpointFallbackLabel != "minus")
+        #expect(PillSliderAccessibility.increaseEndpointFallbackLabel != "plus")
+    }
 }
