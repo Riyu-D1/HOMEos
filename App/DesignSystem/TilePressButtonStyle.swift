@@ -47,16 +47,6 @@ enum PressFeedbackScale {
     }
 }
 
-/// Pure opacity policy for compact rectangular actions whose labels own their
-/// layout and fill. The values mirror the established settings-action pressed
-/// fills: prominent actions dim slightly less than border/secondary actions.
-enum PressFeedbackOpacity {
-    static func resolve(isPressed: Bool, prominent: Bool) -> Double {
-        guard isPressed else { return 1 }
-        return prominent ? 0.78 : 0.72
-    }
-}
-
 /// Reusable press button style for device tiles implementing the exact
 /// owner-mandated press feedback:
 ///

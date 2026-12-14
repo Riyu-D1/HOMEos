@@ -55,12 +55,12 @@ extension ButtonStyle where Self == ShellPrimaryButtonStyle {
     static var shellPrimary: ShellPrimaryButtonStyle { ShellPrimaryButtonStyle() }
 }
 
-/// Press feedback for compact rectangular actions whose labels already carry
-/// the owner-required 44 pt target, radius, fill and border. Keeping this
-/// style feedback-only is deliberate: applying it cannot widen buttons or
-/// otherwise change the layout of the Ask bar or Activity empty/error states.
-/// The brief whole-control opacity shift remains visible on both material and
-/// opaque surfaces, including under Reduce Motion where scale is removed.
+/// Compact rectangular action treatment shared by Ask and Activity buttons.
+/// Button labels own their text, padding and exact 44 pt target; this style
+/// owns the common radius, fill and border so pressed feedback changes the
+/// fill without dimming the accessible label text. It uses the same bounded
+/// 0.98 touch-down scale policy as the rest of the shell, with scale removed
+/// under Reduce Motion.
 struct ShellActionPressFeedbackButtonStyle: ButtonStyle {
     let prominent: Bool
 
@@ -70,9 +70,26 @@ struct ShellActionPressFeedbackButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         let activePress = configuration.isPressed && isEnabled
         return configuration.label
-            .opacity(PressFeedbackOpacity.resolve(isPressed: activePress, prominent: prominent))
+            .background(
+                RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                    .fill(fillColor(isPressed: activePress))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                    .stroke(
+                        prominent ? Color.clear : Theme.Colors.textSecondary.color,
+                        lineWidth: Theme.Border.hairlineWidth
+                    )
+            )
             .scaleEffect(PressFeedbackScale.resolve(isPressed: activePress, reduceMotion: reduceMotion))
             .animation(PressFeedbackTiming.resolve(reduceMotion: reduceMotion).animation, value: configuration.isPressed)
+    }
+
+    private func fillColor(isPressed: Bool) -> Color {
+        if prominent {
+            return Theme.Colors.textPrimary.color.opacity(isPressed ? 0.78 : 1)
+        }
+        return isPressed ? Theme.Colors.tileOffPressedFallback.color : Color.clear
     }
 }
 

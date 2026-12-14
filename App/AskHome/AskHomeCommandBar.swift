@@ -641,17 +641,6 @@ private struct AskHomeBarActionButton: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(minWidth: Theme.HitTarget.minimum, minHeight: Theme.HitTarget.minimum)
                 .padding(.horizontal, Theme.Spacing.controlRow)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
-                        .fill(prominent ? Theme.Colors.textPrimary.color : Color.clear)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
-                        .stroke(
-                            prominent ? Color.clear : Theme.Colors.textSecondary.color,
-                            lineWidth: Theme.Border.hairlineWidth
-                        )
-                )
                 .foregroundColor(prominent ? Theme.Colors.surface.color : Theme.Colors.textPrimary.color)
         }
         .buttonStyle(.shellActionFeedback(prominent: prominent))
