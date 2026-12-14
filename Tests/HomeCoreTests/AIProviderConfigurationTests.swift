@@ -82,7 +82,17 @@ struct AIProviderConfigurationTests {
 
     @Test func insecureOrMalformedEndpointIsRejectedBeforePersistence() async throws {
         let (controller, _) = try makeController()
-        for endpoint in ["http://ai.example.test/v1/chat", "not a url", "https://"] {
+        let embeddedCredential = "embedded-secret"
+        let endpoints = [
+            "http://ai.example.test/v1/chat",
+            "not a url",
+            "https://",
+            "https://ai.example.test/v1 chat",
+            "https://user:\(embeddedCredential)@ai.example.test/v1/chat",
+            "https://user@ai.example.test/v1/chat",
+            "https://ai.example.test/v1/chat#fragment"
+        ]
+        for endpoint in endpoints {
             do {
                 try await controller.updateAIProviderSettings(AIProviderSettings(
                     providerKind: .openAICompatible,
@@ -95,11 +105,30 @@ struct AIProviderConfigurationTests {
                     continue
                 }
                 #expect(message.contains("HTTPS"))
+                #expect(!message.contains(embeddedCredential))
             }
         }
 
         let configuration = try await controller.aiProviderConfiguration()
         #expect(configuration.settings.openAIEndpoint == nil)
+    }
+
+    @Test func validEndpointShapesRemainAcceptedAndConstructible() async throws {
+        for endpoint in [
+            "https://local-server:8443/v1/chat/completions",
+            "https://ai.example.test/v1/chat?tenant=home",
+            "https://ai.example.test/v1/%63hat"
+        ] {
+            let (controller, _) = try makeController()
+            try await controller.updateAIProviderSettings(AIProviderSettings(
+                providerKind: .openAICompatible,
+                openAIEndpoint: endpoint
+            ))
+
+            let configuration = try await controller.aiProviderConfiguration()
+            #expect(configuration.settings.openAIEndpoint == endpoint)
+            _ = try await controller.makeConfiguredAIAssistantService()
+        }
     }
 
     @Test func unselectedProviderProducesSafeConfigurationError() async throws {
@@ -184,20 +213,28 @@ struct AIProviderConfigurationTests {
     }
 
     @Test func storedLegacyInvalidEndpointFailsClosedBeforeAnyNetworkUse() async throws {
-        let persistence = try PersistenceController()
-        try await persistence.setSetting(AIProviderKind.openAICompatible.rawValue, forKey: AISettingsKeys.provider)
-        try await persistence.setSetting("http://insecure.example.test", forKey: AISettingsKeys.openAIEndpoint)
-        let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
+        let embeddedCredential = "legacy-embedded-secret"
+        for endpoint in [
+            "http://insecure.example.test",
+            "https://user:\(embeddedCredential)@ai.example.test/v1/chat",
+            "https://ai.example.test/v1/chat#fragment"
+        ] {
+            let persistence = try PersistenceController()
+            try await persistence.setSetting(AIProviderKind.openAICompatible.rawValue, forKey: AISettingsKeys.provider)
+            try await persistence.setSetting(endpoint, forKey: AISettingsKeys.openAIEndpoint)
+            let controller = HomeController(persistence: persistence, credentialStore: InMemoryCredentialStore())
 
-        do {
-            _ = try await controller.makeConfiguredAIAssistantService()
-            Issue.record("Expected insecure stored endpoint to fail closed")
-        } catch let error as HomeCoreError {
-            guard case .notConfigured(let message) = error else {
-                Issue.record("Expected notConfigured, got \(error)")
-                return
+            do {
+                _ = try await controller.makeConfiguredAIAssistantService()
+                Issue.record("Expected insecure stored endpoint to fail closed")
+            } catch let error as HomeCoreError {
+                guard case .notConfigured(let message) = error else {
+                    Issue.record("Expected notConfigured, got \(error)")
+                    continue
+                }
+                #expect(message.contains("HTTPS"))
+                #expect(!message.contains(embeddedCredential))
             }
-            #expect(message.contains("HTTPS"))
         }
     }
 
