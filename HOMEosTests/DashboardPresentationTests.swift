@@ -289,6 +289,21 @@ struct DashboardPresentationTests {
         #expect(integrations?.emphasis == .warning)
     }
 
+    @Test func degradedRingNativeBaselineCombinesCameraMediaAndEventHistoryUncertainty() {
+        var health = SampleHomeData.adapterHealth
+        health[SampleHomeData.ringIntegrationID] = AdapterHealth(
+            state: .degraded,
+            message: "raw endpoint implementation detail must not be copied",
+            affectedCapabilities: [.camera, .motionEvents, .dingEvents]
+        )
+        let presentation = presentation(adapterHealth: health)
+        let integrations = presentation.summaryCapsules.first { $0.kind == .integrationHealth }
+
+        #expect(integrations?.value == "1 degraded · camera media and event history uncertain")
+        #expect(integrations?.value.contains("endpoint") == false)
+        #expect(integrations?.emphasis == .warning)
+    }
+
     @Test func degradedRingEventHistoryMakesSecurityAttentionUncertaintyExplicit() {
         var health = SampleHomeData.adapterHealth
         health[SampleHomeData.ringIntegrationID] = AdapterHealth(

@@ -461,13 +461,26 @@ enum DashboardPresenter {
         }
         guard !orderedCapabilities.isEmpty else { return nil }
 
-        // Ring event-history degradation is the common structured case and is
-        // clearer as one product concept than as a raw list of two event kinds.
-        if Set(orderedCapabilities).isSubset(of: [.motionEvents, .dingEvents]) {
-            return "event history uncertain"
+        // Ring motion and ding history are one product concept. Collapse them
+        // even when another degraded capability (for example camera media in
+        // Ring's native no-live-view baseline) is present, while preserving a
+        // partially degraded single event stream as its precise capability.
+        let hasCompleteEventHistoryDegradation = orderedCapabilities.contains(.motionEvents)
+            && orderedCapabilities.contains(.dingEvents)
+        var names: [String] = []
+        for capability in orderedCapabilities {
+            if hasCompleteEventHistoryDegradation {
+                if capability == .motionEvents {
+                    names.append("event history")
+                    continue
+                }
+                if capability == .dingEvents {
+                    continue
+                }
+            }
+            names.append(capabilityUncertaintyName(capability))
         }
 
-        let names = orderedCapabilities.map(capabilityUncertaintyName)
         guard let first = names.first else { return nil }
         if names.count == 1 {
             return "\(first) uncertain"
@@ -490,7 +503,7 @@ enum DashboardPresenter {
         case .heatingBoost: return "heating boost"
         case .heatOnDemand: return "Heat on Demand"
         case .hotWater: return "hot water"
-        case .camera: return "camera state"
+        case .camera: return "camera media"
         case .motionSensor: return "motion sensing"
         case .temperatureSensor: return "temperature readings"
         case .humiditySensor: return "humidity readings"
