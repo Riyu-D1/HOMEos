@@ -252,12 +252,12 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertTrue(element(in: app, identifier: "shell.detail.section.countdownTimer").exists)
         XCTAssertTrue(element(in: app, identifier: "shell.detail.section.awayMode").exists)
 
-        // Sample rules load on demand: the two enabled clock-time rows render
-        // their precomputed presentation copy.
-        XCTAssertTrue(app.staticTexts["07:00"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Weekdays · Turn on"].exists)
-        XCTAssertTrue(app.staticTexts["23:30"].exists)
+        // Sample rules load on demand. Assertions use locale-independent copy:
+        // clock times render as "7:00 AM" in en_US and "07:00" in en_GB, but
+        // the repeat/action composition and solar text are format-stable.
+        XCTAssertTrue(app.staticTexts["Weekdays · Turn on"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Every day · Turn off"].exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "before sunset")).firstMatch.exists)
 
         attachScreenshot(named: "automation-detail-schedules", app: app)
 
@@ -274,7 +274,7 @@ final class HOMEosUITests: XCTestCase {
 
         element(in: app, identifier: "shell.tile.detail.sample.tapo:kitchen-lamp").tap()
         XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["07:00"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Weekdays · Turn on"].waitForExistence(timeout: 10))
 
         // Toggling a schedule rule in sample mode surfaces the read-only truth
         // rather than pretending to write.
