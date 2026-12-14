@@ -29,6 +29,29 @@ actor TapoKlapSmartFixtureDevice {
     private(set) var stripChildOn: [String: Bool] = ["strip-child-1": true, "strip-child-2": false]
     private(set) var trvTargetTemperature = 21.0
     private(set) var trvFrostProtectionOn = false
+    private(set) var scheduleEnabled = true
+    private(set) var scheduleRules: [JSONValue] = [
+        .object([
+            "id": .string("S0"),
+            "enable": .bool(true),
+            "year": .number(1970),
+            "month": .number(1),
+            "day": .number(1),
+            "time_offset": .number(0),
+            "week_day": .number(127),
+            "s_min": .number(420),
+            "e_min": .number(0),
+            "s_type": .string("normal"),
+            "e_type": .string("normal"),
+            "e_action": .string("none"),
+            "mode": .string("repeat"),
+            "desired_states": .object(["on": .bool(true)])
+        ])
+    ]
+    private(set) var countdownRules: [JSONValue] = []
+    private(set) var awayModeEnabled = false
+    private(set) var awayModeRules: [JSONValue] = []
+    private(set) var automationRequests: [JSONValue] = []
     private var childStatuses: [String: String] = [:]
     private var childComponentListMalformed = false
     private var networkFailureEnabled = false
@@ -168,6 +191,93 @@ actor TapoKlapSmartFixtureDevice {
                 activeEffectID = id
             }
             return nil
+        case "get_schedule_rules":
+            return scheduleRulesResponse()
+        case "add_schedule_rule":
+            guard let params else { return nil }
+            var ruleObject = params.objectValue ?? [:]
+            let id = "S\(scheduleRules.count + 1)"
+            ruleObject["id"] = .string(id)
+            scheduleRules.append(.object(ruleObject))
+            recordAutomationRequest(method: method, params: params)
+            return .object(["id": .string(id)])
+        case "edit_schedule_rule":
+            guard let params, let id = params["id"]?.stringValue else { return nil }
+            if let index = scheduleRules.firstIndex(where: { $0["id"]?.stringValue == id }) {
+                scheduleRules[index] = params
+            }
+            recordAutomationRequest(method: method, params: params)
+            return nil
+        case "remove_schedule_rules":
+            if params?["remove_all"]?.boolValue == true {
+                scheduleRules.removeAll()
+            } else {
+                let ids = Set(params?["rule_list"]?.arrayValue?.compactMap { $0["id"]?.stringValue } ?? [])
+                scheduleRules.removeAll { ids.contains($0["id"]?.stringValue ?? "") }
+            }
+            recordAutomationRequest(method: method, params: params ?? .null)
+            return nil
+        case "set_schedule_all_enable":
+            scheduleEnabled = params?["enable"]?.boolValue ?? false
+            recordAutomationRequest(method: method, params: params ?? .null)
+            return nil
+        case "get_countdown_rules":
+            return countdownRulesResponse()
+        case "add_countdown_rule":
+            guard let params else { return nil }
+            var ruleObject = params.objectValue ?? [:]
+            let id = "C\(countdownRules.count + 1)"
+            ruleObject["id"] = .string(id)
+            ruleObject["remain"] = params["delay"] ?? .number(0)
+            countdownRules.append(.object(ruleObject))
+            recordAutomationRequest(method: method, params: params)
+            return .object(["id": .string(id)])
+        case "edit_countdown_rule":
+            guard let params, let id = params["id"]?.stringValue else { return nil }
+            if let index = countdownRules.firstIndex(where: { $0["id"]?.stringValue == id }) {
+                countdownRules[index] = params
+            }
+            recordAutomationRequest(method: method, params: params)
+            return nil
+        case "remove_countdown_rules":
+            if params?["remove_all"]?.boolValue == true {
+                countdownRules.removeAll()
+            } else {
+                let ids = Set(params?["rule_list"]?.arrayValue?.compactMap { $0["id"]?.stringValue } ?? [])
+                countdownRules.removeAll { ids.contains($0["id"]?.stringValue ?? "") }
+            }
+            recordAutomationRequest(method: method, params: params ?? .null)
+            return nil
+        case "get_antitheft_rules":
+            return awayModeRulesResponse()
+        case "add_antitheft_rule":
+            guard let params else { return nil }
+            var ruleObject = params.objectValue ?? [:]
+            let id = "A\(awayModeRules.count + 1)"
+            ruleObject["id"] = .string(id)
+            awayModeRules.append(.object(ruleObject))
+            recordAutomationRequest(method: method, params: params)
+            return .object(["id": .string(id)])
+        case "edit_antitheft_rule":
+            guard let params, let id = params["id"]?.stringValue else { return nil }
+            if let index = awayModeRules.firstIndex(where: { $0["id"]?.stringValue == id }) {
+                awayModeRules[index] = params
+            }
+            recordAutomationRequest(method: method, params: params)
+            return nil
+        case "remove_antitheft_rules":
+            if params?["remove_all"]?.boolValue == true {
+                awayModeRules.removeAll()
+            } else {
+                let ids = Set(params?["rule_list"]?.arrayValue?.compactMap { $0["id"]?.stringValue } ?? [])
+                awayModeRules.removeAll { ids.contains($0["id"]?.stringValue ?? "") }
+            }
+            recordAutomationRequest(method: method, params: params ?? .null)
+            return nil
+        case "set_antitheft_all_enable":
+            awayModeEnabled = params?["enable"]?.boolValue ?? false
+            recordAutomationRequest(method: method, params: params ?? .null)
+            return nil
         default:
             return .object([:])
         }
@@ -177,7 +287,7 @@ actor TapoKlapSmartFixtureDevice {
         let ids: [String]
         switch personality {
         case .bulb:
-            ids = ["device", "brightness", "color", "color_temperature", "light_effect"]
+            ids = ["device", "brightness", "color", "color_temperature", "light_effect", "schedule", "countdown", "antitheft"]
         case .hub, .powerStrip:
             ids = ["device", "child_device"]
         }
@@ -416,6 +526,39 @@ actor TapoKlapSmartFixtureDevice {
                 rule("FX2", sceneName: "U3ludGhldGlj")
             ])
         ])
+    }
+
+    private func scheduleRulesResponse() -> JSONValue {
+        .object([
+            "enable": .bool(scheduleEnabled),
+            "rule_list": .array(scheduleRules),
+            "schedule_rule_max_count": .number(32),
+            "start_index": .number(0),
+            "sum": .number(Double(scheduleRules.count))
+        ])
+    }
+
+    private func countdownRulesResponse() -> JSONValue {
+        .object([
+            "enable": .bool(!countdownRules.isEmpty),
+            "rule_list": .array(countdownRules),
+            "countdown_rule_max_count": .number(1)
+        ])
+    }
+
+    private func awayModeRulesResponse() -> JSONValue {
+        .object([
+            "enable": .bool(awayModeEnabled),
+            "rule_list": .array(awayModeRules),
+            "antitheft_rule_max_count": .number(1)
+        ])
+    }
+
+    private func recordAutomationRequest(method: String, params: JSONValue) {
+        automationRequests.append(.object([
+            "method": .string(method),
+            "params": params
+        ]))
     }
 
     private func component(_ id: String) -> JSONValue {
@@ -1108,5 +1251,183 @@ struct TapoAdapterTests {
         }
         await adapter.stop()
     }
+
+    @Test func automationSnapshotReadsScheduleCountdownAndAwayModeRules() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let device = try #require(try await adapter.discoverDevices().first)
+
+        let snapshot = try await adapter.automationSnapshot(deviceID: device.id)
+
+        let schedule = try #require(snapshot.schedule)
+        #expect(schedule.isEnabled == true)
+        #expect(schedule.maximumRules == 32)
+        #expect(schedule.rules.count == 1)
+        #expect(schedule.rules[0].id == "S0")
+        #expect(schedule.rules[0].time == .clock(hour: 7, minute: 0))
+        #expect(schedule.rules[0].repeatDays == .everyDay)
+        #expect(schedule.rules[0].desiredStates == ["on": .bool(true)])
+        let countdown = try #require(snapshot.countdown)
+        #expect(countdown.maximumRules == 1)
+        #expect(countdown.rules.isEmpty)
+        let awayMode = try #require(snapshot.awayMode)
+        #expect(awayMode.maximumRules == 1)
+        #expect(awayMode.rules.isEmpty)
+        let methods = await server.plaintextMethods
+        #expect(methods.contains("get_schedule_rules"))
+        #expect(methods.contains("get_countdown_rules"))
+        #expect(methods.contains("get_antitheft_rules"))
+        await adapter.stop()
+    }
+
+    @Test func scheduleAutomationOperationsUseReverseEngineeredSmartWireShapes() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let device = try #require(try await adapter.discoverDevices().first)
+
+        let proposed = DeviceScheduleRule(
+            time: .clock(hour: 21, minute: 15),
+            repeatDays: .weekdays,
+            desiredStates: ["on": .bool(false)]
+        )
+        let added = try await adapter.addScheduleRule(proposed, deviceID: device.id)
+        let addedID = try #require(added.id)
+        #expect(await server.scheduleRules.count == 2)
+
+        var edited = added
+        edited.isEnabled = false
+        edited.time = .sunrise(offsetMinutes: -30)
+        try await adapter.editScheduleRule(edited, deviceID: device.id)
+        try await adapter.setScheduleEnabled(false, deviceID: device.id)
+        try await adapter.removeScheduleRules(ids: [addedID], deviceID: device.id)
+
+        #expect(await server.scheduleRules.count == 1)
+        #expect(await server.scheduleEnabled == false)
+        let requests = await server.automationRequests
+        let addParams = try #require(requests.first(where: { $0["method"]?.stringValue == "add_schedule_rule" })?["params"])
+        #expect(addParams["id"] == nil)
+        #expect(addParams["s_min"] == .number(1275))
+        #expect(addParams["week_day"] == .number(62))
+        #expect(addParams["mode"] == .string("repeat"))
+        #expect(addParams["desired_states"] == .object(["on": .bool(false)]))
+        #expect(addParams["year"] == .number(1970))
+        let editParams = try #require(requests.first(where: { $0["method"]?.stringValue == "edit_schedule_rule" })?["params"])
+        #expect(editParams["id"] == .string(addedID))
+        #expect(editParams["enable"] == .bool(false))
+        #expect(editParams["s_type"] == .string("sunrise"))
+        #expect(editParams["time_offset"] == .number(-30))
+        let removeParams = try #require(requests.first(where: { $0["method"]?.stringValue == "remove_schedule_rules" })?["params"])
+        #expect(removeParams["remove_all"] == .bool(false))
+        #expect(removeParams["rule_list"] == .array([.object(["id": .string(addedID)])]))
+        let enableParams = try #require(requests.first(where: { $0["method"]?.stringValue == "set_schedule_all_enable" })?["params"])
+        #expect(enableParams["enable"] == .bool(false))
+        await adapter.stop()
+    }
+
+    @Test func countdownReplacementUsesRemoveAllThenAddAndCanBeEdited() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let device = try #require(try await adapter.discoverDevices().first)
+
+        let timer = try await adapter.replaceCountdownTimer(
+            delaySeconds: 90,
+            desiredStates: ["on": .bool(true)],
+            deviceID: device.id
+        )
+        #expect(timer.id == "C1")
+        #expect(timer.delaySeconds == 90)
+        #expect(timer.remainingSeconds == 90)
+        #expect(await server.countdownRules.count == 1)
+
+        var edited = timer
+        edited.delaySeconds = 120
+        try await adapter.editCountdownTimer(edited, deviceID: device.id)
+        try await adapter.removeAllCountdownTimers(deviceID: device.id)
+        #expect(await server.countdownRules.isEmpty)
+
+        let requests = await server.automationRequests
+        let removeIndex = try #require(requests.firstIndex(where: { $0["method"]?.stringValue == "remove_countdown_rules" }))
+        let addIndex = try #require(requests.firstIndex(where: { $0["method"]?.stringValue == "add_countdown_rule" }))
+        #expect(removeIndex < addIndex)
+        let addParams = try #require(requests[addIndex]["params"])
+        #expect(addParams["delay"] == .number(90))
+        #expect(addParams["enable"] == .bool(true))
+        #expect(addParams["desired_states"] == .object(["on": .bool(true)]))
+        let editParams = try #require(requests.first(where: { $0["method"]?.stringValue == "edit_countdown_rule" })?["params"])
+        #expect(editParams["id"] == .string("C1"))
+        #expect(editParams["delay"] == .number(120))
+        await adapter.stop()
+    }
+
+    @Test func awayModeOperationsUseAntitheftWireShapes() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let device = try #require(try await adapter.discoverDevices().first)
+
+        let proposed = DeviceAwayModeRule(
+            startTime: .sunset(offsetMinutes: -15),
+            endTime: .sunrise(offsetMinutes: 30),
+            repeatDays: .weekend,
+            frequency: nil
+        )
+        let added = try await adapter.addAwayModeRule(proposed, deviceID: device.id)
+        let addedID = try #require(added.id)
+        try await adapter.setAwayModeEnabled(true, deviceID: device.id)
+        #expect(await server.awayModeRules.count == 1)
+        #expect(await server.awayModeEnabled == true)
+
+        var edited = added
+        edited.isEnabled = false
+        edited.frequency = 7
+        try await adapter.editAwayModeRule(edited, deviceID: device.id)
+        try await adapter.removeAwayModeRules(ids: [addedID], deviceID: device.id)
+        #expect(await server.awayModeRules.isEmpty)
+
+        let requests = await server.automationRequests
+        let addParams = try #require(requests.first(where: { $0["method"]?.stringValue == "add_antitheft_rule" })?["params"])
+        #expect(addParams["id"] == nil)
+        #expect(addParams["start_time_type"] == .string("sunset"))
+        #expect(addParams["start_time_offset"] == .number(-15))
+        #expect(addParams["end_time_type"] == .string("sunrise"))
+        #expect(addParams["end_time_offset"] == .number(30))
+        #expect(addParams["week_day"] == .number(65))
+        #expect(addParams["frequency"] == .number(5))
+        let editParams = try #require(requests.first(where: { $0["method"]?.stringValue == "edit_antitheft_rule" })?["params"])
+        #expect(editParams["id"] == .string(addedID))
+        #expect(editParams["enable"] == .bool(false))
+        #expect(editParams["frequency"] == .number(7))
+        let enableParams = try #require(requests.first(where: { $0["method"]?.stringValue == "set_antitheft_all_enable" })?["params"])
+        #expect(enableParams["enable"] == .bool(true))
+        let removeParams = try #require(requests.first(where: { $0["method"]?.stringValue == "remove_antitheft_rules" })?["params"])
+        #expect(removeParams["remove_all"] == .bool(false))
+        #expect(removeParams["rule_list"] == .array([.object(["id": .string(addedID)])]))
+        await adapter.stop()
+    }
+
+    @Test func automationOperationsRejectDevicesWithoutTheComponent() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials, personality: .hub)
+        let (adapter, _) = try await makeAdapter(server: server, deviceType: "SMART.TAPOHUB", deviceModel: "H100", deviceID: "fixture-hub-id")
+        try await adapter.start()
+        let device = try #require(try await adapter.discoverDevices().first)
+
+        do {
+            _ = try await adapter.automationSnapshot(deviceID: device.id)
+            Issue.record("automation snapshot unexpectedly succeeded for a hub with no automation components")
+        } catch TapoTransportError.unsupported {
+        } catch {
+            Issue.record("automation snapshot failed with an unexpected error: \(error)")
+        }
+        await adapter.stop()
+    }
+
 
 }
