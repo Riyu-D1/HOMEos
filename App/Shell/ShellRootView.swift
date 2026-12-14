@@ -18,9 +18,14 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
     let aiProviderSettingsContent: AnyView?
     let diagnosticsContent: DiagnosticsContent
 
+    @Environment(\.sizeCategory) private var sizeCategory
     @State private var selection: ShellDestination? = .dashboard
     @State private var selectedDevice: ShellSelectedDevice?
     @State private var didAttemptInitialAskRestore = false
+
+    private var usesAccessibilitySidebarLayout: Bool {
+        TileGridLayout.isAccessibilityTextSize(sizeCategory)
+    }
 
     var body: some View {
         GeometryReader { rootGeometry in
@@ -84,6 +89,11 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
         .frame(width: ShellLayout.sidebarWidth)
         .background(SidebarWidthConfigurator())
         .navigationTitle("HOMEos")
+        // The large navigation title cannot remain legible in a 260 pt
+        // sidebar at accessibility text sizes. Inline presentation keeps the
+        // same title and Dynamic Type behavior without truncating the brand;
+        // standard sizes retain the normal large-title treatment.
+        .navigationBarTitleDisplayMode(usesAccessibilitySidebarLayout ? .inline : .automatic)
         .accessibilityIdentifier("shell.sidebar")
     }
 
@@ -93,9 +103,28 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
             tag: destination,
             selection: $selection
         ) {
-            Label(destination.title, systemImage: systemImage)
+            fixedDestinationLabel(title: destination.title, systemImage: systemImage)
         }
         .accessibilityIdentifier("shell.sidebar.fixed.\(destination.id)")
+    }
+
+    @ViewBuilder
+    private func fixedDestinationLabel(title: String, systemImage: String) -> some View {
+        if usesAccessibilitySidebarLayout {
+            // At AX1–AX5 the horizontal icon+label row leaves too little width
+            // even for ordinary destination names. Stacking the icon gives the
+            // full-size text the complete sidebar width and lets it wrap as
+            // many lines as needed instead of truncating.
+            VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
+                Image(systemName: systemImage)
+                    .accessibilityHidden(true)
+                Text(title)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            Label(title, systemImage: systemImage)
+        }
     }
 
     private func roomDestinationLink(_ room: SidebarRoomPresentation, gridOrientation: TileGridOrientation) -> some View {
@@ -105,6 +134,26 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
             tag: destination,
             selection: $selection
         ) {
+            roomDestinationLabel(room)
+        }
+        .accessibilityIdentifier("shell.sidebar.\(destination.id)")
+    }
+
+    @ViewBuilder
+    private func roomDestinationLabel(_ room: SidebarRoomPresentation) -> some View {
+        if usesAccessibilitySidebarLayout {
+            VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
+                Image(systemName: "square.grid.2x2")
+                    .accessibilityHidden(true)
+                Text(room.title)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(room.countText)
+                    .font(.footnote)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
             Label {
                 HStack {
                     Text(room.title)
@@ -118,7 +167,6 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                 Image(systemName: "square.grid.2x2")
             }
         }
-        .accessibilityIdentifier("shell.sidebar.\(destination.id)")
     }
 
     @ViewBuilder
