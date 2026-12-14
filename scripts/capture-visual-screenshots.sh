@@ -53,14 +53,6 @@ reset_simulator_state() {
     xcrun simctl spawn "$DEVICE_UDID" defaults write \
         com.apple.Accessibility ReduceMotionEnabled -bool NO >/dev/null 2>&1 || true
 }
-trap reset_simulator_state EXIT
-
-# These paths are owned by this script. DerivedData is intentionally retained
-# so repeated capture runs remain incremental; result bundles, raw exports,
-# review artifacts and logs are regenerated deterministically on every run.
-rm -rf "$ARTIFACT_ROOT" "$EXPORT_ROOT" "$RESULT_ROOT" "$LOG_ROOT"
-mkdir -p "$ARTIFACT_ROOT" "$EXPORT_ROOT" "$RESULT_ROOT" "$LOG_ROOT"
-reset_simulator_state
 
 run_xcodebuild() {
     if command -v lockf >/dev/null 2>&1; then
@@ -509,6 +501,16 @@ else
     append_pass_spec "landscape-accessibility-ax5"
     append_pass_spec "portrait-accessibility-ax5"
 fi
+
+# Pass specs are validated above before any destructive step below: an invalid
+# capture name must not wipe existing review artifacts or mutate the simulator.
+# These paths are owned by this script. DerivedData is intentionally retained
+# so repeated capture runs remain incremental; result bundles, raw exports,
+# review artifacts and logs are regenerated deterministically on every run.
+trap reset_simulator_state EXIT
+rm -rf "$ARTIFACT_ROOT" "$EXPORT_ROOT" "$RESULT_ROOT" "$LOG_ROOT"
+mkdir -p "$ARTIFACT_ROOT" "$EXPORT_ROOT" "$RESULT_ROOT" "$LOG_ROOT"
+reset_simulator_state
 
 build_visual_tests
 
