@@ -175,6 +175,9 @@ final class HOMEosUITests: XCTestCase {
 
         element(in: app, identifier: "shell.sidebar.fixed.settings").tap()
         XCTAssertTrue(element(in: app, identifier: "shell.settings").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "settings.aiProvider.sampleNotice").exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "AI provider settings are unavailable in sample UI mode")).firstMatch.exists)
+        XCTAssertFalse(element(in: app, identifier: "settings.aiProvider").exists)
         element(in: app, identifier: "settings.diagnostics").tap()
         XCTAssertTrue(element(in: app, identifier: "diagnostics.status").waitForExistence(timeout: 5))
     }

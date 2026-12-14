@@ -15,6 +15,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
     let startupError: String?
     let integrationSettingsCoordinator: IntegrationSettingsCoordinator?
     let askHomeCoordinator: AskHomeCoordinator
+    let aiProviderSettingsContent: AnyView?
     let diagnosticsContent: DiagnosticsContent
 
     @State private var selection: ShellDestination? = .dashboard
@@ -181,6 +182,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                 startupMessage: startupMessage,
                 startupError: startupError,
                 isSampleMode: shellModel.isSampleMode,
+                aiProviderSettingsContent: aiProviderSettingsContent,
                 diagnosticsContent: diagnosticsContent
             )
         }
@@ -229,6 +231,7 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
     let startupError: String?
     let integrationSettingsCoordinator: IntegrationSettingsCoordinator
     let askHomeCoordinator: AskHomeCoordinator
+    let aiProviderSettingsCoordinator: AIProviderSettingsCoordinator
     let diagnosticsContent: DiagnosticsContent
 
     var body: some View {
@@ -238,6 +241,10 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
             startupError: startupError,
             integrationSettingsCoordinator: integrationSettingsCoordinator,
             askHomeCoordinator: askHomeCoordinator,
+            aiProviderSettingsContent: AnyView(
+                AIProviderSettingsCoordinatorView(coordinator: aiProviderSettingsCoordinator)
+                    .navigationTitle("AI provider")
+            ),
             diagnosticsContent: diagnosticsContent
         )
     }
