@@ -166,6 +166,9 @@ public struct HomeCoreCLI: Sendable {
             case "schedule":
                 try requireExactPositionals(parsed, count: 3)
                 return try await schedule(kind: try integrationKind(parsed.positional[1]), deviceQuery: parsed.positional[2], parsed: parsed)
+            case "automation":
+                try requireExactPositionals(parsed, count: 3)
+                return try await automation(kind: try integrationKind(parsed.positional[1]), deviceQuery: parsed.positional[2], json: parsed.flags.contains("json"))
             case "help":
                 io.write(Self.usage)
                 return 0
@@ -318,6 +321,103 @@ public struct HomeCoreCLI: Sendable {
         return 0
     }
 
+    private func automation(kind: IntegrationKind, deviceQuery: String, json: Bool) async throws -> Int {
+        guard kind == .tapo else { throw CLIError.usage("automation is currently supported only for tapo") }
+        let adapter = try makeAdapter(kind)
+        guard let automationAdapter = adapter as? any DeviceAutomationControllingAdapter else {
+            throw CLIError.unsupportedIntegration(kind.rawValue)
+        }
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        guard let device = try matchDevice(devices, query: deviceQuery) else {
+            throw CLIError.deviceNotFound(deviceQuery)
+        }
+        let snapshot = try await automationAdapter.automationSnapshot(deviceID: device.id)
+        if json {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            io.write(String(decoding: try encoder.encode(snapshot), as: UTF8.self))
+        } else {
+            printAutomationSnapshot(snapshot)
+        }
+        return 0
+    }
+
+    private func printAutomationSnapshot(_ snapshot: DeviceAutomationSnapshot) {
+        if let schedule = snapshot.schedule {
+            io.write("schedule\tenabled=\(schedule.isEnabled.map(String.init) ?? "unknown")\tmax=\(schedule.maximumRules.map(String.init) ?? "unknown")\trules=\(schedule.rules.count)")
+            for rule in schedule.rules {
+                io.write("  \(rule.id ?? "new")\t\(rule.isEnabled ? "enabled" : "disabled")\t\(automationTimeText(rule.time))\t\(repeatText(rule.repeatDays))\tstates=\(desiredStatesText(rule.desiredStates))")
+            }
+        }
+        if let countdown = snapshot.countdown {
+            io.write("timer\tenabled=\(countdown.isEnabled.map(String.init) ?? "unknown")\tmax=\(countdown.maximumRules.map(String.init) ?? "unknown")\trules=\(countdown.rules.count)")
+            for rule in countdown.rules {
+                io.write("  \(rule.id ?? "new")\t\(rule.isEnabled ? "enabled" : "disabled")\tdelay=\(rule.delaySeconds)s\tremaining=\(rule.remainingSeconds)s\tstates=\(desiredStatesText(rule.desiredStates))")
+            }
+        }
+        if let awayMode = snapshot.awayMode {
+            io.write("away-mode\tenabled=\(awayMode.isEnabled.map(String.init) ?? "unknown")\tmax=\(awayMode.maximumRules.map(String.init) ?? "unknown")\trules=\(awayMode.rules.count)")
+            for rule in awayMode.rules {
+                io.write("  \(rule.id ?? "new")\t\(rule.isEnabled ? "enabled" : "disabled")\t\(automationTimeText(rule.startTime)) to \(automationTimeText(rule.endTime))\t\(repeatText(rule.repeatDays))\tfrequency=\(rule.frequency.map(String.init) ?? "default")")
+            }
+        }
+    }
+
+    private func automationTimeText(_ time: DeviceAutomationTime) -> String {
+        switch time {
+        case .clock(let hour, let minute):
+            return String(format: "%02d:%02d", hour, minute)
+        case .sunrise(let offset):
+            return "sunrise\(solarOffsetText(offset))"
+        case .sunset(let offset):
+            return "sunset\(solarOffsetText(offset))"
+        case .unsupported(let kind, let minuteOfDay, let offsetMinutes):
+            var text = "unsupported(\(kind)"
+            if let minuteOfDay { text += ",minute=\(minuteOfDay)" }
+            if let offsetMinutes { text += ",offset=\(offsetMinutes)" }
+            return text + ")"
+        }
+    }
+
+    private func solarOffsetText(_ offset: Int) -> String {
+        if offset == 0 { return "" }
+        return offset > 0 ? "+\(offset)m" : "\(offset)m"
+    }
+
+    private func repeatText(_ repeatDays: WeekdaySet?) -> String {
+        guard let repeatDays else { return "once" }
+        switch repeatDays {
+        case .everyDay: return "daily"
+        case .weekdays: return "weekdays"
+        case .weekend: return "weekend"
+        case .none: return "never"
+        default:
+            let days: [(WeekdaySet, String)] = [
+                (.sunday, "Sun"), (.monday, "Mon"), (.tuesday, "Tue"), (.wednesday, "Wed"),
+                (.thursday, "Thu"), (.friday, "Fri"), (.saturday, "Sat")
+            ]
+            return days.filter { repeatDays.contains($0.0) }.map(\.1).joined(separator: ",")
+        }
+    }
+
+    private func desiredStatesText(_ states: [String: JSONValue]) -> String {
+        states.keys.sorted().map { key in
+            "\(key)=\(automationStateValueText(states[key] ?? .null))"
+        }.joined(separator: ",")
+    }
+
+    private func automationStateValueText(_ value: JSONValue) -> String {
+        switch value {
+        case .string(let value): return value
+        case .number(let value): return value.rounded() == value ? String(Int(value)) : String(value)
+        case .bool(let value): return value ? "true" : "false"
+        case .null: return "null"
+        case .object, .array:
+            return (try? value.encodedString()) ?? "complex"
+        }
+    }
+
     private func makeAdapter(_ kind: IntegrationKind) throws -> any IntegrationAdapter {
         try adapterFactory(kind, credentialStore)
     }
@@ -453,6 +553,7 @@ public struct HomeCoreCLI: Sendable {
       homecore-cli control <tapo|hive|ring> <device-id-or-name> <command> [args] [--yes]
       homecore-cli schedule hive <device-id-or-name> [--json]
       homecore-cli schedule hive <device-id-or-name> --set-file PATH --yes
+      homecore-cli automation tapo <device-id-or-name> [--json]
 
     Commands:
       power on|off
@@ -466,7 +567,7 @@ public struct HomeCoreCLI: Sendable {
       camera-light on|off
       siren on|off
 
-    Passwords, verification codes and refresh tokens are always entered at hidden prompts so they do not appear in process arguments. Thermostat, Heat-on-Demand, hot-water, siren and schedule-write commands require --yes. Schedule files use the JSON form emitted by `schedule ... --json`.
+    Passwords, verification codes and refresh tokens are always entered at hidden prompts so they do not appear in process arguments. Thermostat, Heat-on-Demand, hot-water, siren and schedule-write commands require --yes. Schedule files use the JSON form emitted by `schedule ... --json`. The Tapo automation command is read-only and prints device-local schedules, countdown timers and away-mode rules.
 
     Set HOMECORE_CAPTURE_DIR to a directory outside the repository to record sanitized HTTP evidence in http-capture.jsonl for live-account debugging. The wrapper redacts credentials, tokens, emails, identifiers, serials, locations and binary media before writing, and the directory/file are user-only on macOS; review captures before sharing or converting them into fixtures.
     """
