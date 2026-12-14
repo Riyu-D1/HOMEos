@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Print the UDID of an available iPad simulator, creating one only if none exists."""
+"""Print the UDID of the preferred exact-size iPad simulator, creating one if needed.
+
+HOMEos is validated landscape-first against the iPad mini 4/5 point size
+(1024x768). Prefer the iPad mini 5 device type whenever the selected iOS
+runtime supports it; fall back to any available iPad only on toolchains where
+that exact-size type is unavailable.
+"""
+
+PREFERRED_DEVICE_TYPE = "com.apple.CoreSimulator.SimDeviceType.iPad-mini--5th-generation-"
+PREFERRED_DEVICE_NAME = "HOMEos iPad mini 5 size"
 
 import json
 import subprocess
@@ -32,6 +41,7 @@ def available_ipad_devices():
         for device in devices:
             if device.get("isAvailable") and "iPad" in device.get("name", ""):
                 candidates.append((
+                    device.get("deviceTypeIdentifier") == PREFERRED_DEVICE_TYPE,
                     version_key(runtime.get("version", "0")),
                     device["name"],
                     device["udid"],
@@ -56,14 +66,21 @@ def create_ipad_device():
         ]
         if not device_types:
             continue
-        device_types.sort(key=lambda device_type: device_type.get("name", ""), reverse=True)
+        device_types.sort(
+            key=lambda device_type: (
+                device_type.get("identifier") == PREFERRED_DEVICE_TYPE,
+                device_type.get("name", ""),
+            ),
+            reverse=True,
+        )
         device_type = device_types[0]
+        device_name = PREFERRED_DEVICE_NAME if device_type.get("identifier") == PREFERRED_DEVICE_TYPE else "HOMEos iPad"
         return subprocess.check_output(
             [
                 "xcrun",
                 "simctl",
                 "create",
-                "HOMEos iPad",
+                device_name,
                 device_type["identifier"],
                 runtime["identifier"],
             ],
@@ -76,7 +93,7 @@ def main():
     candidates = available_ipad_devices()
     if candidates:
         candidates.sort()
-        print(candidates[-1][2])
+        print(candidates[-1][3])
         return 0
 
     created = create_ipad_device()
