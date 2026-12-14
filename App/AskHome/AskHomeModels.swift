@@ -49,23 +49,28 @@ struct AskHomeOperations: Sendable {
 
     /// Live shell operations. HomeController is asked to build the configured
     /// provider service inside each operation, so changing provider/key settings
-    /// does not leave a stale provider object behind the command bar.
-    static func live(controller: HomeController) -> AskHomeOperations {
+    /// does not leave a stale provider object behind the command bar. The app
+    /// injects HomeStore's externally approved executor here; execution must not
+    /// bypass validation, duplicate prevention, pending state or error mapping.
+    static func live(
+        controller: HomeController,
+        commandExecutor: @escaping AICommandExecutor
+    ) -> AskHomeOperations {
         AskHomeOperations(
             propose: { prompt in
-                let service = try await controller.makeConfiguredAIAssistantService()
+                let service = try await controller.makeConfiguredAIAssistantService(commandExecutor: commandExecutor)
                 return try await AskHomeOperations(service: service).propose(prompt)
             },
             approve: { id in
-                let service = try await controller.makeConfiguredAIAssistantService()
+                let service = try await controller.makeConfiguredAIAssistantService(commandExecutor: commandExecutor)
                 return try await AskHomeOperations(service: service).approve(id)
             },
             reject: { id in
-                let service = try await controller.makeConfiguredAIAssistantService()
+                let service = try await controller.makeConfiguredAIAssistantService(commandExecutor: commandExecutor)
                 try await AskHomeOperations(service: service).reject(id)
             },
             pendingConfirmations: {
-                let service = try await controller.makeConfiguredAIAssistantService()
+                let service = try await controller.makeConfiguredAIAssistantService(commandExecutor: commandExecutor)
                 return try await AskHomeOperations(service: service).pendingConfirmations()
             }
         )

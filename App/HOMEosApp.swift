@@ -140,7 +140,10 @@ final class HOMEosAppModel: ObservableObject {
                 backend: HomeControllerIntegrationSettingsBackend(controller: controller)
             )
             let askHomeCoordinator = AskHomeCoordinator(
-                operations: .live(controller: controller)
+                operations: .live(
+                    controller: controller,
+                    commandExecutor: store.makeExternallyApprovedCommandExecutor()
+                )
             )
 
             self.controller = controller
