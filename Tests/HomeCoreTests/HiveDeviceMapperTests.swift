@@ -157,6 +157,49 @@ struct HiveDeviceMapperTests {
         #expect(!mapped.contains { $0.device.nativeID == "siren-synthetic-1" })
     }
 
+    /// Regression: the owner's live thermostat reports `state.autoBoost` = "ENABLED"
+    /// while `props.autoBoost.active` is false whenever no heat-on-demand boost is
+    /// firing. The enabled setting must follow `state.autoBoost`; reading `active`
+    /// instead falsely reports the feature as switched off.
+    @Test func heatOnDemandEnabledFollowsStateSettingNotFiringStatus() throws {
+        let response = try json(#"""
+        {
+          "user": {"temperatureUnit":"C"},
+          "products": [
+            {
+              "id":"heating-live-shape","type":"heating","parent":"boiler-zone-1",
+              "props":{"online":true,"temperature":19.5,"working":false,"capabilities":["BOOST"],"autoBoost":{"active":false,"duration":30,"trvs":[]},"model":"SLR1"},
+              "state":{"name":"Heating","mode":"MANUAL","target":21,"autoBoost":"ENABLED"}
+            }
+          ],
+          "devices": []
+        }
+        """#)
+        let mapped = HiveDeviceMapper.devices(from: response, integrationID: "hive-test")
+        let heating = try #require(mapped.first?.device)
+        #expect(heating.supports(.heatOnDemand))
+        #expect(heating.state[.heatOnDemandEnabled]?.boolValue == true)
+    }
+
+    @Test func heatOnDemandEnabledFallsBackToActiveWhenStateOmitsSetting() throws {
+        let response = try json(#"""
+        {
+          "user": {"temperatureUnit":"C"},
+          "products": [
+            {
+              "id":"heating-no-state-echo","type":"heating","parent":"boiler-zone-1",
+              "props":{"online":true,"temperature":19.5,"working":false,"capabilities":["BOOST"],"autoBoost":{"active":true,"duration":30,"trvs":[]},"model":"SLR1"},
+              "state":{"name":"Heating","mode":"MANUAL","target":21}
+            }
+          ],
+          "devices": []
+        }
+        """#)
+        let mapped = HiveDeviceMapper.devices(from: response, integrationID: "hive-test")
+        let heating = try #require(mapped.first?.device)
+        #expect(heating.state[.heatOnDemandEnabled]?.boolValue == true)
+    }
+
     private func json(_ string: String) throws -> JSONValue {
         try JSONValue.decode(string: string)
     }

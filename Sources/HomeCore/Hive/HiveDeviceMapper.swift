@@ -58,7 +58,17 @@ enum HiveDeviceMapper {
             }
             if type == "heating", let autoBoost = props["autoBoost"]?.objectValue {
                 capabilities.append(.heatOnDemand(HeatOnDemandCapability()))
-                if let active = autoBoost["active"]?.boolValue {
+                // `state.autoBoost` is the user-facing feature setting
+                // (ENABLED/DISABLED); `props.autoBoost.active` only means a
+                // heat-on-demand boost is firing right now. The owner's live
+                // account shows state=ENABLED with active=false while idle,
+                // so treating `active` as the setting would falsely report
+                // heat on demand as switched off. `active` remains the
+                // fallback for products that do not echo the setting in
+                // state, where a firing boost at least proves enablement.
+                if let setting = state["autoBoost"]?.stringValue {
+                    values[.heatOnDemandEnabled] = .bool(setting == "ENABLED")
+                } else if let active = autoBoost["active"]?.boolValue {
                     values[.heatOnDemandEnabled] = .bool(active)
                 }
             }
