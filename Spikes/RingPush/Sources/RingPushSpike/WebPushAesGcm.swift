@@ -28,6 +28,50 @@ public enum WebPushAesGcm {
         }
     }
 
+    /// Builds decryption keys from the two Web Push header values carried in
+    /// MCS app-data. Ring/VAPID can include `p256ecdsa` and may order the
+    /// parameters differently, so this intentionally parses parameters by
+    /// name instead of using the positional slicing that python-ring-doorbell
+    /// has to normalize for `firebase-messaging`.
+    public static func keys(
+        receiverPrivateX963B64URL: String,
+        receiverPublicX963B64URL: String,
+        authSecretB64URL: String,
+        cryptoKeyHeader: String,
+        encryptionHeader: String
+    ) throws -> Keys {
+        try Keys(
+            receiverPrivateX963: Base64URL.decode(receiverPrivateX963B64URL),
+            receiverPublicX963: Base64URL.decode(receiverPublicX963B64URL),
+            senderPublicX963: requiredParameterData(named: "dh", in: cryptoKeyHeader),
+            authSecret: Base64URL.decode(authSecretB64URL),
+            salt: requiredParameterData(named: "salt", in: encryptionHeader)
+        )
+    }
+
+    public static func headerParameter(named name: String, in header: String) -> String? {
+        for segment in header.split(separator: ";", omittingEmptySubsequences: false) {
+            let pair = segment.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let equalsIndex = pair.firstIndex(of: "=") else {
+                continue
+            }
+            let parameterName = pair[..<equalsIndex].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard parameterName == name else {
+                continue
+            }
+            return String(pair[pair.index(after: equalsIndex)...])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return nil
+    }
+
+    private static func requiredParameterData(named name: String, in header: String) throws -> Data {
+        guard let value = headerParameter(named: name, in: header), !value.isEmpty else {
+            throw RingPushSpikeError.missingWebPushHeaderParameter
+        }
+        return try Base64URL.decode(value)
+    }
+
     public static func decrypt(
         _ ciphertext: Data,
         keys: Keys,
@@ -84,6 +128,12 @@ public enum WebPushAesGcm {
         var offset = 0
         var counter: UInt64 = 0
         let encryptedRecordStride = recordSize + 16
+        // In the legacy scheme the final encrypted record must be shorter than
+        // a full stride. `http_ece` treats an exact multiple as evidence that
+        // the required final/padding-only record is missing.
+        guard ciphertext.count % encryptedRecordStride != 0 else {
+            throw RingPushSpikeError.truncatedWebPushMessage
+        }
         while offset < ciphertext.count {
             let end = min(offset + encryptedRecordStride, ciphertext.count)
             let record = ciphertext[offset..<end]
