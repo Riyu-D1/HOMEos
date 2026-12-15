@@ -543,6 +543,16 @@ Heating/TRV and hot-water schedules are implemented as adapter-specific `HiveSch
 
 Writes are deliberately conservative: validate the complete week and heating temperature range, replace the whole week in one request, force a whole-home refresh and compare the stored week exactly because upstream pyhive warns Hive can echo success while ignoring schedule writes. A mismatch throws; callers must not treat the write as applied. Account-minute offsets remain local-time values annotated with the account timezone; temperature conversion stays at the Celsius/Fahrenheit wire boundary.
 
+### Holiday mode
+
+Hive holiday mode is account/home-level state exposed separately from `/nodes/all`; it is deliberately not represented as a device capability or `DeviceCommand`. The clean-room wire shape is based on the MIT-licensed Pyhass/Pyhive [PR #149](https://github.com/Pyhass/Pyhive/pull/149) and its 1.0.x [PR #194](https://github.com/Pyhass/Pyhive/pull/194), where the endpoint shape was evidenced from Hive web traffic and the upstream author reported live-account scheduling/cancellation/expiry checks. Those are upstream claims, not HOMEos live validation.
+
+The endpoint is `GET/POST/DELETE /1.0/holiday-mode` using the same Beekeeper headers, token handling, five-second timeout and unauthorized re-authentication/retry discipline as other Hive requests. GET returns object fields including `active`, `enabled`, epoch-millisecond `start`/`end` and `temperature`; unknown fields are ignored. POST sends exactly `{"start": <epoch-ms>, "end": <epoch-ms>, "temperature": <value>}` and replaces the current window. DELETE sends an empty JSON object body `{}`. Empty or near-empty write responses are accepted and then verified rather than interpreted as state.
+
+`HiveHolidayMode` preserves the raw active/enabled distinction while deriving presentation status as active > scheduled (`enabled && !active`) > off, matching the MIT-licensed Hive Custom Component [PR #222](https://github.com/Pyhass/Hive-Custom-Component/pull/222). Optional missing/null window and temperature fields remain absent rather than being invented; malformed or empty reads fail. Start/end are absolute instants and do not use account-timezone conversion. HomeCore validates `end > start` and the physical 5–32 °C heating range, canonicalizes Celsius internally and converts only at the Fahrenheit-labelled wire boundary as schedules/thermostats do. Upstream PR evidence says Hive's cloud accepted a past start even though Hive's app UI forbade it, so no additional start-must-be-future rule is invented; the core window invariant remains end-after-start.
+
+After an accepted schedule/cancel write the adapter forces a whole-home refresh, consistent with other Hive writes, then performs an authoritative holiday-mode GET verification. Scheduling compares stored epoch-millisecond window endpoints and temperature within centi-degree round-trip tolerance; cancellation requires both booleans false. Verification failure throws so the caller cannot falsely present success. PR #222 reports that Hive can take minutes to flip active/off around transitions and uses repeated refreshes in Home Assistant; HOMEos nevertheless keeps the write API conservative and synchronous: an immediate mismatch is reported as failure rather than hidden as success, and callers can read the truthful state later. This endpoint behaviour is scripted-fixture verified only in HOMEos at present.
+
 Explicitly out of the first Hive capability scope: `nathermostat` (present in the fixture but absent from pinned HA's supported product map), Sense smoke/CO/glass/bark detection, siren/alarm control, standalone hub diagnostics and Hive actions. These must be added deliberately with accurate capability types rather than pretending they are motion, power or thermostat features.
 
 ---
@@ -891,9 +901,10 @@ homecore-cli list <tapo|hive|ring> [--json]
 homecore-cli control <tapo|hive|ring> <device-id-or-name> <command> [args] [--yes]
 homecore-cli schedule hive <device-id-or-name> [--json]
 homecore-cli schedule hive <device-id-or-name> --set-file PATH --yes
+homecore-cli holiday hive [--json]
 ```
 
-Passwords, verification codes and refresh tokens are collected through hidden controlling-terminal prompts, never as process arguments. Schedule read/replace validation is implemented for Hive through `homecore-cli schedule`; event-tail and AI commands remain future validation additions rather than implemented CLI surface. Ring snapshot/recording helpers exist on the adapter API but are not exposed as CLI commands.
+Passwords, verification codes and refresh tokens are collected through hidden controlling-terminal prompts, never as process arguments. Schedule read/replace validation is implemented for Hive through `homecore-cli schedule`; `homecore-cli holiday hive` is read-only and holiday-mode writes are deliberately not exposed in this milestone. Event-tail and AI commands remain future validation additions rather than implemented CLI surface. Ring snapshot/recording helpers exist on the adapter API but are not exposed as CLI commands.
 
 Credentials come from interactive prompts or Keychain lookups. Integration passwords and tokens are never written to repository files.
 
