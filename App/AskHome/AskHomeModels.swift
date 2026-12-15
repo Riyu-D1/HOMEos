@@ -70,8 +70,7 @@ struct AskHomeOperations: Sendable {
                 try await AskHomeOperations(service: service).reject(id)
             },
             pendingConfirmations: {
-                let service = try await controller.makeConfiguredAIAssistantService(commandExecutor: commandExecutor)
-                return try await AskHomeOperations(service: service).pendingConfirmations()
+                try await controller.pendingAIConfirmations()
             }
         )
     }
