@@ -167,6 +167,14 @@ public enum RingWebRTCSpike {
         try audioSession.setPreferredSampleRate(48_000)
         try audioSession.setActive(true)
     }
+
+    /// Compile-level proof that the binary includes the Metal-backed renderer
+    /// suitable for an iOS 15 UIKit/SwiftUI bridge. The spike does not put this
+    /// view on screen.
+    @MainActor
+    public static func makeMetalVideoViewForRendering() -> RTCMTLVideoView {
+        RTCMTLVideoView(frame: CGRect.zero)
+    }
     #endif
 }
 
