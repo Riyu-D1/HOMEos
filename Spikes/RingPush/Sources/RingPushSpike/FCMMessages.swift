@@ -116,6 +116,11 @@ public enum FCMMCSWire {
         for persistentID in receivedPersistentIDs {
             login.writeStringField(10, persistentID)
         }
+        // Field numbers come from the proto2 LoginRequest schema:
+        // adaptive_heartbeat=12, heartbeat_stat=13, use_rmq2=14,
+        // auth_service=16 and network_type=17. Both reference clients set
+        // adaptiveHeartbeat/adaptive_heartbeat explicitly false and the schema
+        // says use_rmq2 "Must be true".
         login.writeBoolField(12, false)
         login.writeMessageField(13, heartbeatStat)
         login.writeBoolField(14, true)
