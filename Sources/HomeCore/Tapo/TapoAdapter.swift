@@ -14,7 +14,7 @@ struct TapoDeviceContext: Sendable {
     var childComponentList: JSONValue? = nil
 }
 
-public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, SigningOutAdapter {
+public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, SigningOutAdapter, DeviceAutomationControllingAdapter {
     public typealias DiscoveryProvider = @Sendable () async throws -> [TapoDiscoveredDevice]
 
     public let integrationID: IntegrationID
@@ -462,6 +462,245 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             message = "Command accepted but verification refresh failed: \(redactedErrorMessage(error))"
         }
         return CommandResult(deviceID: deviceID, command: command, status: .completed, refreshPerformed: refreshed, message: message)
+    }
+
+    // MARK: - Device-local automation rules
+
+    private static let maximumCountdownDelaySeconds = 24 * 60 * 60
+
+    public func automationSnapshot(deviceID: DeviceID) async throws -> DeviceAutomationSnapshot {
+        let context = try automationContext(deviceID: deviceID, component: nil)
+        var requests: [String: JSONValue] = [:]
+        if context.components["schedule"] != nil {
+            requests["get_schedule_rules"] = .object(["start_index": .number(0)])
+        }
+        if context.components["countdown"] != nil {
+            requests["get_countdown_rules"] = .object(["start_index": .number(0)])
+        }
+        if context.components["antitheft"] != nil {
+            requests["get_antitheft_rules"] = .object(["start_index": .number(0)])
+        }
+        guard !requests.isEmpty else {
+            throw TapoTransportError.unsupported("Tapo device \(context.device.name) does not report schedule, timer or away-mode components")
+        }
+        let responses = try await automationQuery(context: context, requests: requests)
+        return DeviceAutomationSnapshot(
+            schedule: TapoAutomationMapper.scheduleList(from: responses["get_schedule_rules"] ?? nil),
+            countdown: TapoAutomationMapper.countdownList(from: responses["get_countdown_rules"] ?? nil),
+            awayMode: TapoAutomationMapper.awayModeList(from: responses["get_antitheft_rules"] ?? nil)
+        )
+    }
+
+    public func addScheduleRule(_ rule: DeviceScheduleRule, deviceID: DeviceID) async throws -> DeviceScheduleRule {
+        try rule.validate()
+        let context = try automationContext(deviceID: deviceID, component: "schedule")
+        let result = try await automationQuery(
+            context: context,
+            method: "add_schedule_rule",
+            params: TapoAutomationMapper.wireScheduleRule(rule, includeID: false)
+        )
+        guard let id = result?["id"]?.stringValue, !id.isEmpty else {
+            throw TapoTransportError.invalidResponse("add_schedule_rule did not return the device-assigned rule id")
+        }
+        var added = rule
+        added.id = id
+        return added
+    }
+
+    public func editScheduleRule(_ rule: DeviceScheduleRule, deviceID: DeviceID) async throws {
+        try rule.validate()
+        guard let id = rule.id, !id.isEmpty else {
+            throw CommandValidationError.invalidValue("Editing a schedule rule requires its device-assigned id")
+        }
+        let context = try automationContext(deviceID: deviceID, component: "schedule")
+        _ = try await automationQuery(
+            context: context,
+            method: "edit_schedule_rule",
+            params: TapoAutomationMapper.wireScheduleRule(rule, includeID: true)
+        )
+    }
+
+    public func removeScheduleRules(ids: [String], deviceID: DeviceID) async throws {
+        guard !ids.isEmpty else {
+            throw CommandValidationError.invalidValue("removeScheduleRules requires at least one rule id; use removeAllScheduleRules intentionally")
+        }
+        let context = try automationContext(deviceID: deviceID, component: "schedule")
+        _ = try await automationQuery(
+            context: context,
+            method: "remove_schedule_rules",
+            params: TapoAutomationMapper.removeScheduleRulesParameters(ids: ids)
+        )
+    }
+
+    public func removeAllScheduleRules(deviceID: DeviceID) async throws {
+        let context = try automationContext(deviceID: deviceID, component: "schedule")
+        _ = try await automationQuery(
+            context: context,
+            method: "remove_schedule_rules",
+            params: TapoAutomationMapper.removeScheduleRulesParameters(ids: nil)
+        )
+    }
+
+    public func setScheduleEnabled(_ enabled: Bool, deviceID: DeviceID) async throws {
+        let context = try automationContext(deviceID: deviceID, component: "schedule")
+        _ = try await automationQuery(
+            context: context,
+            method: "set_schedule_all_enable",
+            params: TapoAutomationMapper.setScheduleEnabledParameters(enabled)
+        )
+    }
+
+    public func addCountdownTimer(delaySeconds: Int, desiredStates: [String: JSONValue], deviceID: DeviceID) async throws -> DeviceCountdownRule {
+        let proposed = DeviceCountdownRule(delaySeconds: delaySeconds, remainingSeconds: delaySeconds, desiredStates: desiredStates)
+        try proposed.validate(maximumDelaySeconds: Self.maximumCountdownDelaySeconds)
+        let context = try automationContext(deviceID: deviceID, component: "countdown")
+        let result = try await automationQuery(
+            context: context,
+            method: "add_countdown_rule",
+            params: TapoAutomationMapper.wireCountdownRule(isEnabled: true, delaySeconds: delaySeconds, desiredStates: desiredStates)
+        )
+        guard let id = result?["id"]?.stringValue, !id.isEmpty else {
+            throw TapoTransportError.invalidResponse("add_countdown_rule did not return the device-assigned timer id")
+        }
+        var added = proposed
+        added.id = id
+        return added
+    }
+
+    public func editCountdownTimer(_ rule: DeviceCountdownRule, deviceID: DeviceID) async throws {
+        try rule.validate(maximumDelaySeconds: Self.maximumCountdownDelaySeconds)
+        guard let id = rule.id, !id.isEmpty else {
+            throw CommandValidationError.invalidValue("Editing a countdown timer requires its device-assigned id")
+        }
+        let context = try automationContext(deviceID: deviceID, component: "countdown")
+        _ = try await automationQuery(
+            context: context,
+            method: "edit_countdown_rule",
+            params: TapoAutomationMapper.wireCountdownRule(
+                id: id,
+                isEnabled: rule.isEnabled,
+                delaySeconds: rule.delaySeconds,
+                desiredStates: rule.desiredStates,
+                additionalFields: rule.additionalFields
+            )
+        )
+    }
+
+    public func removeCountdownTimers(ids: [String], deviceID: DeviceID) async throws {
+        guard !ids.isEmpty else {
+            throw CommandValidationError.invalidValue("removeCountdownTimers requires at least one timer id; use removeAllCountdownTimers intentionally")
+        }
+        let context = try automationContext(deviceID: deviceID, component: "countdown")
+        _ = try await automationQuery(
+            context: context,
+            method: "remove_countdown_rules",
+            params: TapoAutomationMapper.removeCountdownRulesParameters(ids: ids)
+        )
+    }
+
+    public func removeAllCountdownTimers(deviceID: DeviceID) async throws {
+        let context = try automationContext(deviceID: deviceID, component: "countdown")
+        _ = try await automationQuery(
+            context: context,
+            method: "remove_countdown_rules",
+            params: TapoAutomationMapper.removeCountdownRulesParameters(ids: nil)
+        )
+    }
+
+    public func replaceCountdownTimer(delaySeconds: Int, desiredStates: [String: JSONValue], deviceID: DeviceID) async throws -> DeviceCountdownRule {
+        try await removeAllCountdownTimers(deviceID: deviceID)
+        return try await addCountdownTimer(delaySeconds: delaySeconds, desiredStates: desiredStates, deviceID: deviceID)
+    }
+
+    public func addAwayModeRule(_ rule: DeviceAwayModeRule, deviceID: DeviceID) async throws -> DeviceAwayModeRule {
+        try rule.validate()
+        let context = try automationContext(deviceID: deviceID, component: "antitheft")
+        let result = try await automationQuery(
+            context: context,
+            method: "add_antitheft_rule",
+            params: TapoAutomationMapper.wireAwayModeRule(rule, includeID: false)
+        )
+        guard let id = result?["id"]?.stringValue, !id.isEmpty else {
+            throw TapoTransportError.invalidResponse("add_antitheft_rule did not return the device-assigned rule id")
+        }
+        var added = rule
+        added.id = id
+        return added
+    }
+
+    public func editAwayModeRule(_ rule: DeviceAwayModeRule, deviceID: DeviceID) async throws {
+        try rule.validate()
+        guard let id = rule.id, !id.isEmpty else {
+            throw CommandValidationError.invalidValue("Editing an away-mode rule requires its device-assigned id")
+        }
+        let context = try automationContext(deviceID: deviceID, component: "antitheft")
+        _ = try await automationQuery(
+            context: context,
+            method: "edit_antitheft_rule",
+            params: TapoAutomationMapper.wireAwayModeRule(rule, includeID: true)
+        )
+    }
+
+    public func removeAwayModeRules(ids: [String], deviceID: DeviceID) async throws {
+        guard !ids.isEmpty else {
+            throw CommandValidationError.invalidValue("removeAwayModeRules requires at least one rule id; use removeAllAwayModeRules intentionally")
+        }
+        let context = try automationContext(deviceID: deviceID, component: "antitheft")
+        _ = try await automationQuery(
+            context: context,
+            method: "remove_antitheft_rules",
+            params: TapoAutomationMapper.removeAwayModeRulesParameters(ids: ids)
+        )
+    }
+
+    public func removeAllAwayModeRules(deviceID: DeviceID) async throws {
+        let context = try automationContext(deviceID: deviceID, component: "antitheft")
+        _ = try await automationQuery(
+            context: context,
+            method: "remove_antitheft_rules",
+            params: TapoAutomationMapper.removeAwayModeRulesParameters(ids: nil)
+        )
+    }
+
+    public func setAwayModeEnabled(_ enabled: Bool, deviceID: DeviceID) async throws {
+        let context = try automationContext(deviceID: deviceID, component: "antitheft")
+        _ = try await automationQuery(
+            context: context,
+            method: "set_antitheft_all_enable",
+            params: TapoAutomationMapper.setAwayModeEnabledParameters(enabled)
+        )
+    }
+
+    private func automationContext(deviceID: DeviceID, component: String?) throws -> TapoDeviceContext {
+        guard let context = contexts[deviceID] else {
+            throw HomeCoreError.deviceUnavailable("Unknown Tapo device \(deviceID.rawValue)")
+        }
+        guard !context.identityMismatch else {
+            throw HomeCoreError.deviceUnavailable("Tapo device identity mismatch at \(context.endpoint.host); waiting for rediscovery")
+        }
+        if let component, context.components[component] == nil {
+            throw TapoTransportError.unsupported("Tapo device \(context.device.name) does not report the \(component) component")
+        }
+        if let parentDeviceID = context.parentDeviceID {
+            guard let parentContext = contexts[parentDeviceID], !parentContext.identityMismatch else {
+                throw HomeCoreError.deviceUnavailable("Tapo child device \(context.device.name) is waiting for parent rediscovery")
+            }
+        }
+        return context
+    }
+
+    private func automationQuery(context: TapoDeviceContext, method: String, params: JSONValue) async throws -> JSONValue? {
+        if context.parentDeviceID != nil {
+            return try await context.smartProtocol.queryChild(deviceID: context.device.nativeID, method: method, params: params)
+        }
+        return try await context.smartProtocol.query(method: method, params: params)
+    }
+
+    private func automationQuery(context: TapoDeviceContext, requests: [String: JSONValue]) async throws -> [String: JSONValue?] {
+        if context.parentDeviceID != nil {
+            return try await context.smartProtocol.queryChild(deviceID: context.device.nativeID, requests: requests)
+        }
+        return try await context.smartProtocol.query(requests)
     }
 
     public func beginAuthentication(_ input: AuthenticationInput) async throws -> AuthenticationContinuation {

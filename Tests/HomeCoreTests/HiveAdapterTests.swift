@@ -10,6 +10,18 @@ actor HiveFixtureCloud {
     private var failAllRequests = false
     private var unauthorizedAllRequests = false
     private var dropScheduleWrites = false
+    private var holidayResponse: JSONValue = .object([
+        "active": .bool(false),
+        "enabled": .bool(false),
+        "start": .null,
+        "end": .null,
+        "temperature": .number(7)
+    ])
+    private var dropHolidayWrites = false
+    private var unauthorizedNextHolidayRequest = false
+    private(set) var holidayGetCount = 0
+    private(set) var holidayWriteCount = 0
+    private(set) var holidayDeleteCount = 0
 
     init() throws {
         nodesResponse = try JSONValue.decode(string: HiveDeviceMapperTests.fixture)
@@ -29,6 +41,18 @@ actor HiveFixtureCloud {
 
     func setDropScheduleWrites(_ value: Bool) {
         dropScheduleWrites = value
+    }
+
+    func replaceHolidayModeResponse(_ response: JSONValue) {
+        holidayResponse = response
+    }
+
+    func setDropHolidayWrites(_ value: Bool) {
+        dropHolidayWrites = value
+    }
+
+    func setUnauthorizedNextHolidayRequest() {
+        unauthorizedNextHolidayRequest = true
     }
 
     func setUserTemperatureUnit(_ unit: String) {
@@ -91,8 +115,57 @@ actor HiveFixtureCloud {
         if unauthorizedAllRequests, request.url.path.hasPrefix("/1.0/") {
             return HTTPResponse(statusCode: 401, headers: [:], body: Data("synthetic authentication failure".utf8))
         }
+        if unauthorizedNextHolidayRequest, request.url.path == "/1.0/holiday-mode" {
+            unauthorizedNextHolidayRequest = false
+            return HTTPResponse(statusCode: 401, headers: [:], body: Data("synthetic holiday authentication failure".utf8))
+        }
         if failAllRequests {
             return HTTPResponse(statusCode: 500, headers: [:], body: Data("synthetic outage".utf8))
+        }
+        if request.url.path == "/1.0/holiday-mode" {
+            switch request.method {
+            case .get:
+                holidayGetCount += 1
+                return try jsonResponse(holidayResponse)
+            case .post:
+                holidayWriteCount += 1
+                guard let body = request.body,
+                      let object = try JSONValue.decode(data: body).objectValue,
+                      object["start"] != nil,
+                      object["end"] != nil,
+                      object["temperature"] != nil else {
+                    return HTTPResponse(statusCode: 400, headers: [:], body: Data())
+                }
+                if !dropHolidayWrites {
+                    holidayResponse = .object([
+                        "active": .bool(false),
+                        "enabled": .bool(true),
+                        "start": object["start"] ?? .null,
+                        "end": object["end"] ?? .null,
+                        "temperature": object["temperature"] ?? .null
+                    ])
+                }
+                return try jsonResponse(.object([:]))
+            case .delete:
+                holidayDeleteCount += 1
+                guard let body = request.body,
+                      let object = try JSONValue.decode(data: body).objectValue,
+                      object.isEmpty else {
+                    return HTTPResponse(statusCode: 400, headers: [:], body: Data())
+                }
+                if !dropHolidayWrites {
+                    holidayResponse = .object([
+                        "active": .bool(false),
+                        "enabled": .bool(false),
+                        "start": .null,
+                        "end": .null,
+                        "temperature": holidayResponse["temperature"] ?? .number(7)
+                    ])
+                }
+                return try jsonResponse(.object([:]))
+            default:
+                return HTTPResponse(statusCode: 405, headers: [:], body: Data())
+            }
         }
         if request.method == .get && request.url.path == "/1.0/nodes/all" {
             getAllCount += 1
@@ -132,11 +205,12 @@ actor HiveFixtureCloud {
             return
         }
         if key == "autoBoost" {
-            guard var props = product["props"]?.objectValue else { return }
-            var autoBoost = props["autoBoost"]?.objectValue ?? [:]
-            autoBoost["active"] = .bool(value.stringValue == "ENABLED")
-            props["autoBoost"] = .object(autoBoost)
-            product["props"] = .object(props)
+            // Live evidence: the setting echoes in state.autoBoost
+            // ("ENABLED"/"DISABLED"). props.autoBoost.active is a separate
+            // transient firing signal the device drives itself.
+            guard var state = product["state"]?.objectValue else { return }
+            state["autoBoost"] = value
+            product["state"] = .object(state)
         } else {
             guard var state = product["state"]?.objectValue else { return }
             state[key] = value
@@ -726,12 +800,14 @@ struct HiveAdapterTests {
         let enableResult = try await adapter.execute(.setHeatOnDemand(true), on: heating.id)
         #expect(enableResult.status == .completed)
         #expect(enableResult.refreshPerformed)
-        let enabledAutoBoost = try #require(await server.productProps(productID: "heating-synthetic-1", key: "autoBoost"))
-        #expect(enabledAutoBoost["active"]?.boolValue == true)
+        let enabledAutoBoost = try #require(await server.productState(productID: "heating-synthetic-1", key: "autoBoost"))
+        #expect(enabledAutoBoost.stringValue == "ENABLED")
+        let reloadedEnabled = try await adapter.discoverDevices().first { $0.nativeID == "heating-synthetic-1" }
+        #expect(reloadedEnabled?.state[.heatOnDemandEnabled]?.boolValue == true)
 
         _ = try await adapter.execute(.setHeatOnDemand(false), on: heating.id)
-        let disabledAutoBoost = try #require(await server.productProps(productID: "heating-synthetic-1", key: "autoBoost"))
-        #expect(disabledAutoBoost["active"]?.boolValue == false)
+        let disabledAutoBoost = try #require(await server.productState(productID: "heating-synthetic-1", key: "autoBoost"))
+        #expect(disabledAutoBoost.stringValue == "DISABLED")
 
         let posts = await client.requests().filter { $0.method == .post && $0.url.path == "/1.0/nodes/heating/heating-synthetic-1" }
         #expect(posts.count == 2)

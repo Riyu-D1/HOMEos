@@ -29,7 +29,45 @@ struct HiveAPIClient: Sendable {
         return try await send(request, context: "nodes/\(nodeType)/\(nodeID)")
     }
 
-    private func send(_ request: HTTPRequest, context: String) async throws -> JSONValue {
+    func getHolidayMode(idToken: String) async throws -> JSONValue {
+        let url = baseURL.appendingPathComponent("holiday-mode")
+        return try await send(HTTPRequest(url: url, method: .get, headers: headers(idToken: idToken), timeoutInterval: timeoutInterval), context: "holiday-mode")
+    }
+
+    func setHolidayMode(idToken: String, startMilliseconds: Int, endMilliseconds: Int, temperature: Double) async throws -> JSONValue {
+        let url = baseURL.appendingPathComponent("holiday-mode")
+        // Behavioural evidence: MIT-licensed Pyhass/Pyhive PRs #149/#194 describe
+        // POST /1.0/holiday-mode with epoch-millisecond start/end plus temperature.
+        let body = JSONValue.object([
+            "start": .number(Double(startMilliseconds)),
+            "end": .number(Double(endMilliseconds)),
+            "temperature": .number(temperature)
+        ])
+        let request = HTTPRequest(
+            url: url,
+            method: .post,
+            headers: headers(idToken: idToken),
+            body: try body.encodedData(),
+            timeoutInterval: timeoutInterval
+        )
+        return try await send(request, context: "holiday-mode", allowsEmptyBody: true)
+    }
+
+    func cancelHolidayMode(idToken: String) async throws -> JSONValue {
+        let url = baseURL.appendingPathComponent("holiday-mode")
+        // Pyhass/Pyhive PRs #149/#194 use DELETE with an empty JSON object body.
+        let body = JSONValue.object([:])
+        let request = HTTPRequest(
+            url: url,
+            method: .delete,
+            headers: headers(idToken: idToken),
+            body: try body.encodedData(),
+            timeoutInterval: timeoutInterval
+        )
+        return try await send(request, context: "holiday-mode", allowsEmptyBody: true)
+    }
+
+    private func send(_ request: HTTPRequest, context: String, allowsEmptyBody: Bool = false) async throws -> JSONValue {
         let response: HTTPResponse
         do {
             response = try await httpClient.send(request)
@@ -44,6 +82,11 @@ struct HiveAPIClient: Sendable {
         guard (200..<300).contains(response.statusCode) else {
             let body = String(data: response.body.prefix(200), encoding: .utf8) ?? ""
             throw HiveError.api("\(context) returned HTTP \(response.statusCode): \(body)")
+        }
+        let bodyText = String(data: response.body, encoding: .utf8)
+        let bodyIsEmpty = response.body.isEmpty || bodyText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true
+        if bodyIsEmpty && allowsEmptyBody {
+            return .object([:])
         }
         guard let json = try? JSONValue.decode(data: response.body) else {
             throw HiveError.invalidResponse("\(context) did not return JSON")
