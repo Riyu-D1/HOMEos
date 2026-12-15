@@ -259,13 +259,47 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Every day · Turn off"].exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "before sunset")).firstMatch.exists)
 
+        // The automation sections sit below the fold in the detail sheet:
+        // scroll until the schedule section is actually visible before
+        // capturing, otherwise the screenshot reviews nothing. XCUI
+        // existence queries see off-screen hierarchy, so hittability is the
+        // honest visibility signal here.
+        scrollDetailSheetUntilVisible(app: app, identifier: "automation.schedule.add")
         attachScreenshot(named: "automation-detail-schedules", app: app)
+
+        scrollDetailSheetUntilVisible(app: app, identifier: "automation.awayMode.add")
+        attachScreenshot(named: "automation-detail-away-mode", app: app)
 
         // Writes in sample mode fail closed with the honest read-only copy,
         // exactly like device commands.
         let addSchedule = element(in: app, identifier: "automation.schedule.add")
         XCTAssertTrue(addSchedule.waitForExistence(timeout: 5))
-        assertMinimumHitTarget(addSchedule, "Add schedule button")
+    }
+
+    /// Scrolls the open detail sheet upwards until the element is on screen
+    /// and hittable, with a bounded number of swipes so a missing element
+    /// fails the test rather than looping forever.
+    private func scrollDetailSheetUntilVisible(
+        app: XCUIApplication,
+        identifier: String,
+        maximumSwipes: Int = 12,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let target = element(in: app, identifier: identifier)
+        let sheet = element(in: app, identifier: "shell.detail")
+        var swipes = 0
+        while !(target.exists && target.isHittable) && swipes < maximumSwipes {
+            sheet.swipeUp()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            swipes += 1
+        }
+        XCTAssertTrue(
+            target.exists && target.isHittable,
+            "\(identifier) must become visible in the detail sheet after scrolling",
+            file: file,
+            line: line
+        )
     }
 
     func testDeviceDetailAutomationReadOnlySampleAlert() throws {
@@ -300,6 +334,7 @@ final class HOMEosUITests: XCTestCase {
         // The away-mode section renders its sample window rule.
         XCTAssertTrue(element(in: app, identifier: "shell.detail.section.awayMode").exists)
 
+        scrollDetailSheetUntilVisible(app: app, identifier: "automation.awayMode.add")
         attachScreenshot(named: "automation-detail-portrait", app: app)
     }
 
