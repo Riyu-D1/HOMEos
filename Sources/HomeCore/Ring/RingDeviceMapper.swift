@@ -44,7 +44,12 @@ enum RingDeviceMapper {
         guard let id = camera["id"]?.intValue ?? camera["id"]?.stringValue.flatMap(Int.init) else { return nil }
         let nativeID = String(id)
         let online = camera["alerts"]?["connection"]?.stringValue != "offline"
-        let recordingEnabled = truthy(camera["settings"]?["enable_vod"]) || camera["subscribed"]?.boolValue == true
+        // Home Assistant/ring-doorbell treats `features.show_recordings` as
+        // the authoritative cloud-recording entitlement. `subscribed` alone
+        // is legacy account metadata and `enable_vod` can describe device
+        // recording configuration, so neither is allowed to manufacture
+        // recording support when the feature flag is absent or explicit false.
+        let recordingEnabled = camera["features"]?["show_recordings"]?.boolValue == true
 
         var capabilities: [Capability] = [
             .camera(CameraCapability(
@@ -90,8 +95,14 @@ enum RingDeviceMapper {
         if recordingEnabled {
             metadata["ring.recordingEnabled"] = "true"
         }
+        if camera["subscribed"]?.boolValue == false {
+            metadata["ring.recordingSubscriptionInactive"] = "true"
+        }
         if camera["settings"]?["sheila_settings"]?["local_storage_enabled"]?.boolValue == true {
             metadata["ring.edgeLocalStorage"] = "true"
+        }
+        if truthy(camera["settings"]?["video_settings"]?["encryption_enabled"]) {
+            metadata["ring.videoEndToEndEncryption"] = "true"
         }
         if camera["settings"]?["live_view_disabled"]?.boolValue == true {
             metadata["ring.liveViewDisabled"] = "true"

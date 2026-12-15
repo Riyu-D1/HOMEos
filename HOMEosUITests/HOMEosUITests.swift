@@ -288,6 +288,30 @@ final class HOMEosUITests: XCTestCase {
     }
 
 
+    func testSampleRingCameraDetailIsTruthfulWithoutFakeMedia() throws {
+        let app = launchSampleApp()
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+
+        element(in: app, identifier: "shell.sidebar.room.sample.room.outside").tap()
+        let detailAffordance = element(in: app, identifier: "shell.tile.detail.sample.ring:front-doorbell")
+        XCTAssertTrue(detailAffordance.waitForExistence(timeout: 5))
+        detailAffordance.tap()
+
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
+        let sampleNotice = element(in: app, identifier: "ringMedia.sampleNotice")
+        XCTAssertTrue(sampleNotice.waitForExistence(timeout: 5))
+        let sampleCopyExists = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "no fake media is shown")).firstMatch.exists
+        XCTAssertTrue(sampleNotice.label.contains("no fake media is shown") || sampleCopyExists)
+        let liveCopyExists = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Live view isn’t available in HOMEos.")).firstMatch.exists
+        XCTAssertTrue(sampleNotice.label.contains("Live view isn’t available in HOMEos.") || liveCopyExists)
+        XCTAssertFalse(element(in: app, identifier: "ringMedia.snapshotImage").exists)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "ringMedia.playRecording")).firstMatch.exists)
+
+        let done = element(in: app, identifier: "shell.detail.done")
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        done.tap()
+    }
+
 
     func testDeviceDetailAutomationSectionsRenderInSampleMode() throws {
         let app = launchSampleApp()

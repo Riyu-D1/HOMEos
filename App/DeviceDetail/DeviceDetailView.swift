@@ -41,6 +41,10 @@ struct DeviceDetailView: View {
     /// structured failure is not retryable.
     let onRetryFailure: (() -> Void)?
     let onDismissFailure: (() -> Void)?
+    /// Shell-owned, adapter-free supplementary media presentation. The content
+    /// is injected as a view so this reusable capability surface still has no
+    /// knowledge of Ring helpers or media backends.
+    let additionalMediaContent: AnyView?
 
     @Environment(\.colorScheme) private var colorScheme
     /// Detail-root ownership of automation editor presentation. The `.sheet`
@@ -62,7 +66,8 @@ struct DeviceDetailView: View {
         onAutomationIntent: @escaping (DeviceAutomationIntent) -> Void = { _ in },
         onPresentAutomationDeletion: @escaping (AutomationDeletionRequest) -> Void = { _ in },
         onRetryFailure: (() -> Void)? = nil,
-        onDismissFailure: (() -> Void)? = nil
+        onDismissFailure: (() -> Void)? = nil,
+        additionalMediaContent: AnyView? = nil
     ) {
         self.device = device
         self.roomName = roomName
@@ -77,6 +82,7 @@ struct DeviceDetailView: View {
         self.onPresentAutomationDeletion = onPresentAutomationDeletion
         self.onRetryFailure = onRetryFailure
         self.onDismissFailure = onDismissFailure
+        self.additionalMediaContent = additionalMediaContent
     }
 
     private var sections: [DeviceDetailSectionPlan] {
@@ -94,6 +100,9 @@ struct DeviceDetailView: View {
                         retry: onRetryFailure,
                         dismiss: onDismissFailure
                     )
+                }
+                if let additionalMediaContent {
+                    additionalMediaContent
                 }
                 if sections.isEmpty {
                     emptyCapabilitiesCopy
