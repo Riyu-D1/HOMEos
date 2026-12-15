@@ -17,6 +17,9 @@ struct DeviceDetailSectionPlannerTests {
             .colorHSV,
             .colorTemperature,
             .lightEffect,
+            .deviceSchedule,
+            .countdownTimer,
+            .awayMode,
             .thermostat,
             .heatingBoost,
             .heatOnDemand,
@@ -87,6 +90,27 @@ struct DeviceDetailSectionPlannerTests {
         ] {
             #expect(DeviceDetailSectionPlanner.role(for: capability) == .writable)
         }
+    }
+
+    @Test func automationSectionsAreWritableButNotBackendCommands() {
+        // Schedules, timers and away mode are user-editable through the
+        // documented automation adapter helpers rather than DeviceCommand
+        // proposals. They are writable sections, but they are not part of the
+        // backend sensitive-command family: the editing form is itself the
+        // deliberate user action and deletion carries its own confirmation.
+        for capability in [
+            Capability.deviceSchedule(DeviceScheduleCapability()),
+            .countdownTimer(CountdownTimerCapability()),
+            .awayMode(AwayModeCapability())
+        ] {
+            #expect(DeviceDetailSectionPlanner.role(for: capability) == .writable)
+        }
+    }
+
+    @Test func automationTitlesMatchVendorNaming() {
+        #expect(DeviceDetailSectionPlanner.title(for: .deviceSchedule) == "Schedule")
+        #expect(DeviceDetailSectionPlanner.title(for: .countdownTimer) == "Timer")
+        #expect(DeviceDetailSectionPlanner.title(for: .awayMode) == "Away mode")
     }
 
     @Test func sensitiveRolesMatchBackendSensitiveCommandFamilies() {

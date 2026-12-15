@@ -47,6 +47,9 @@ enum DeviceDetailSectionPlanner {
         .colorHSV,
         .colorTemperature,
         .lightEffect,
+        .deviceSchedule,
+        .countdownTimer,
+        .awayMode,
         .thermostat,
         .heatingBoost,
         .heatOnDemand,
@@ -103,6 +106,9 @@ enum DeviceDetailSectionPlanner {
         case .contactSensor: return "Contact"
         case .cameraLight: return "Camera light"
         case .siren: return "Siren"
+        case .deviceSchedule: return "Schedule"
+        case .countdownTimer: return "Timer"
+        case .awayMode: return "Away mode"
         }
     }
 
@@ -110,7 +116,8 @@ enum DeviceDetailSectionPlanner {
         switch capability {
         case .power(let power):
             return power.isWritable ? .writable : .readOnly
-        case .brightness, .colorHSV, .colorTemperature, .lightEffect, .cameraLight:
+        case .brightness, .colorHSV, .colorTemperature, .lightEffect, .cameraLight,
+             .deviceSchedule, .countdownTimer, .awayMode:
             return .writable
         case .thermostat, .heatingBoost, .heatOnDemand, .hotWater, .siren:
             return .sensitive

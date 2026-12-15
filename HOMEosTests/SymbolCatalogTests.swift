@@ -37,7 +37,7 @@ struct SymbolCatalogTests {
         // CapabilityKind is CaseIterable: a missing case fails compilation of
         // the catalog switch, and this test proves the mapping is total and
         // non-empty for every case at runtime.
-        #expect(CapabilityKind.allCases.count == 21)
+        #expect(CapabilityKind.allCases.count == 24)
         for kind in CapabilityKind.allCases {
             let spec = SymbolCatalog.spec(for: kind)
             #expect(!spec.activeName.isEmpty)

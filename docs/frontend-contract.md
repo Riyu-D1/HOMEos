@@ -10,7 +10,7 @@ The backend target is iOS/iPadOS 15.0. HomeCore is Swift concurrency (`async`/`a
 
 ## 1. Startup and lifecycle
 
-Use `HomeController` as the facade. Direct adapter access is allowed only for interactive authentication and explicitly documented adapter-specific Hive schedule/holiday-mode and Ring media helpers.
+Use `HomeController` as the facade. Direct adapter access is allowed only for interactive authentication and explicitly documented adapter-specific Hive schedule/holiday-mode, Ring media and Tapo device-local automation helpers.
 
 ```swift
 let controller = try await HomeController.makeDefault()
@@ -302,6 +302,9 @@ Always drive available controls from `capabilities`, never from device name/mode
 | `.contactSensor` | read-only | `.contactOpen` |
 | `.cameraLight` | `.setCameraLight(Bool)` | `.cameraLightOn` |
 | `.siren` | `.setSiren(Bool)` | `.sirenActive` |
+| `.deviceSchedule` | no `DeviceCommand`; rules are managed through `DeviceAutomationControllingAdapter` | none; rules are read on demand, not polled state |
+| `.countdownTimer` | no `DeviceCommand`; managed through `DeviceAutomationControllingAdapter` | none |
+| `.awayMode` | no `DeviceCommand`; managed through `DeviceAutomationControllingAdapter` | none |
 
 `DeviceState` also carries `updatedAt`, `isReachable`, `isStale` and optional `source`. Show staleness honestly; cloud polling is not realtime.
 
@@ -443,6 +446,33 @@ Health may include a redacted message, retry time and affected capabilities. Do 
 - Tapo TRVs expose `.heat`/`.off` thermostat modes, matching the heat/off HVAC mode mapping used by Home Assistant for the upstream frost-protection switch: `.off` writes `frost_protection_on=true`, `.heat` writes it false, and setpoint writes also clear frost protection. `.heatingAction` remains the separate operating-state projection (`heating`, `idle`, `off` or `unknown`). No schedule mode is exposed because the periodic child state does not identify whether a smart-control schedule is active. Temperature-unit conversion occurs at the adapter boundary; canonical state is Celsius.
 - Tapo sensor state is foreground poll-derived state, not realtime trigger history. Water-leak/button and other unmodelled child categories may appear only with evidenced connectivity/battery state until accurate capabilities exist. Child energy metering and advanced child light effects are not currently exposed.
 - Polling is foreground-only. If broadcast rediscovery finds no endpoints, startup falls back to direct refresh of already known devices before reporting offline. Rejected credentials surface as `.needsAuthentication`; unsupported-only discovery surfaces as `.unsupported`, not a transient retry. IP changes/device churn need live validation.
+
+#### Tapo device-local automation
+
+Schedule, countdown-timer and away-mode rules are adapter-specific value APIs, not generic capabilities beyond their marker presence and not `DeviceCommand`s — mirroring the Hive weekly schedule boundary. The `.deviceSchedule`, `.countdownTimer` and `.awayMode` capabilities are marker capabilities emitted when the device reports the matching SMART components; they exist so presentation can be capability-generated. The rule lists themselves are read on demand (for example when a detail surface opens), never as part of polling device state.
+
+Cast the configured adapter to the public protocol:
+
+```swift
+if let automation = adapter as? any DeviceAutomationControllingAdapter {
+    let snapshot = try await automation.automationSnapshot(deviceID: device.id)
+    let added = try await automation.addScheduleRule(rule, deviceID: device.id)
+    try await automation.editScheduleRule(edited, deviceID: device.id)
+    try await automation.removeScheduleRules(ids: [id], deviceID: device.id)
+    let timer = try await automation.replaceCountdownTimer(delaySeconds: 1800, desiredStates: ["on": .bool(false)], deviceID: device.id)
+    try await automation.removeCountdownTimers(ids: [timerID], deviceID: device.id)
+}
+```
+
+`DeviceAutomationSnapshot` carries optional schedule/countdown/away-mode sections matching the device's reported components. Semantics the UI must honour:
+
+- Times are device-local wall-clock times or sunrise/sunset offsets within ±360 minutes; the device evaluates them in its own configured timezone. Do not convert timezones.
+- Schedule rules are one-shot (nil `repeatDays`) or weekly repeats. `desiredStates` usually carries `on` for plugs; bulbs/strips may additionally carry brightness/colour fields written by the vendor app. Edits must preserve unknown desired-state keys and unknown firmware fields rather than normalising them away; the model types round-trip them deliberately.
+- Rule ids are device-assigned; edits require the read id. Do not invent ids client-side.
+- Devices generally allow at most one armed countdown timer (24-hour maximum). Replacing a timer is remove-all-then-add; present replacement honestly when one is already armed.
+- Writes are not proof of state. Re-read the snapshot after a write and treat the reloaded snapshot as the confirmation.
+- Away-mode write payloads are inferred from the observed read shape and labelled fixture-only in `docs/progress.md`; they are implemented but not yet live-verified.
+- Operations reject devices that do not report the component, unknown devices and devices waiting for rediscovery. Hub children are routed through `control_child` transparently.
 
 ### Hive
 
@@ -587,7 +617,7 @@ These are product gaps, not hidden functionality.
 ## 13. UI implementation rules
 
 1. Use `HomeController` for snapshots, rooms, commands, refresh and lifecycle.
-2. Use adapter objects directly only for interactive authentication, the documented Hive schedule/holiday-mode helpers and the documented Ring media/history helpers.
+2. Use adapter objects directly only for interactive authentication, the documented Hive schedule/holiday-mode helpers, the documented Ring media/history helpers and the documented Tapo device-local automation helpers.
 3. Render controls from capabilities, never product-name guesses.
 4. Require explicit confirmation for sensitive direct commands, Hive schedule replacement, Hive holiday-mode scheduling/cancellation and every AI confirmation; render exact stored AI commands before approval.
 5. Show polling delay/staleness and degraded health honestly.
