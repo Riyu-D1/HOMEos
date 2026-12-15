@@ -1,4 +1,23 @@
 import SwiftUI
+
+/// Identity wrapper for the single detail-root automation editor
+/// presentation. iPadOS 15 cannot render sheet content whose `.sheet`
+/// modifier is attached deep inside the detail ScrollView: the nested
+/// presentation window appears but the content tree is never populated
+/// (reproduced in the UI test failure recording as a blank white sheet).
+/// Editor presentation is therefore hoisted to the detail root, outside
+/// the scroll content; sections only request a draft be presented.
+struct AutomationEditorDraft: Identifiable {
+    enum Kind {
+        case schedule(ScheduleRuleDraft)
+        case countdown(replacesActiveTimer: Bool)
+        case awayMode(AwayModeRuleDraft)
+    }
+
+    let id = UUID()
+    let kind: Kind
+}
+
 import HomeAppCore
 import HomeCore
 

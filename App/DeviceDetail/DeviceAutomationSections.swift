@@ -15,6 +15,7 @@ struct DeviceAutomationSectionContent: View {
     /// comes from — a ticking display would falsely imply live polling.
     var now: Date = Date()
     let onIntent: (DeviceAutomationIntent) -> Void
+    let onPresentEditor: (AutomationEditorDraft) -> Void
 
     var body: some View {
         switch automation.loadState {
@@ -56,7 +57,8 @@ struct DeviceAutomationSectionContent: View {
                 ScheduleRuleListContent(
                     list: schedule,
                     isPerformingOperation: automation.isPerformingOperation,
-                    onIntent: onIntent
+                    onIntent: onIntent,
+                    onPresentEditor: onPresentEditor
                 )
             }
         case .countdownTimer:
@@ -66,7 +68,8 @@ struct DeviceAutomationSectionContent: View {
                     loadedAt: loadedAt,
                     now: now,
                     isPerformingOperation: automation.isPerformingOperation,
-                    onIntent: onIntent
+                    onIntent: onIntent,
+                    onPresentEditor: onPresentEditor
                 )
             }
         case .awayMode:
@@ -74,7 +77,8 @@ struct DeviceAutomationSectionContent: View {
                 AwayModeRuleListContent(
                     list: awayMode,
                     isPerformingOperation: automation.isPerformingOperation,
-                    onIntent: onIntent
+                    onIntent: onIntent,
+                    onPresentEditor: onPresentEditor
                 )
             }
         default:
@@ -98,9 +102,8 @@ struct ScheduleRuleListContent: View {
     let list: DeviceScheduleRuleList
     let isPerformingOperation: Bool
     let onIntent: (DeviceAutomationIntent) -> Void
+    let onPresentEditor: (AutomationEditorDraft) -> Void
 
-    @State private var editedDraft: ScheduleRuleDraft?
-    @State private var isPresentingEditor = false
     @State private var rulePendingDeletion: AutomationScheduleRowPresentation?
 
     private var rows: [AutomationScheduleRowPresentation] {
@@ -144,8 +147,7 @@ struct ScheduleRuleListContent: View {
                         },
                         onEdit: row.canEdit ? {
                             if let draft = ScheduleRuleDraft(rule: row.rule) {
-                                editedDraft = draft
-                                isPresentingEditor = true
+                                onPresentEditor(AutomationEditorDraft(kind: .schedule(draft)))
                             }
                         } : nil,
                         onDelete: row.rule.id == nil ? nil : {
@@ -155,28 +157,13 @@ struct ScheduleRuleListContent: View {
                 }
             }
             Button {
-                editedDraft = ScheduleRuleDraft()
-                isPresentingEditor = true
+                onPresentEditor(AutomationEditorDraft(kind: .schedule(ScheduleRuleDraft())))
             } label: {
                 DeviceDetailButtonLabel("Add schedule", systemName: DeviceDetailEndpointSymbols.increase)
             }
             .buttonStyle(.homeosDetail(.normal))
             .disabled(isPerformingOperation)
             .accessibilityIdentifier("automation.schedule.add")
-        }
-        .sheet(isPresented: $isPresentingEditor) {
-            if let draft = editedDraft {
-                ScheduleRuleEditorView(
-                    draft: draft,
-                    onSave: { rule in
-                        isPresentingEditor = false
-                        onIntent(.saveScheduleRule(rule))
-                    },
-                    onCancel: {
-                        isPresentingEditor = false
-                    }
-                )
-            }
         }
         .alert(item: $rulePendingDeletion) { row in
             Alert(
@@ -201,8 +188,7 @@ struct CountdownTimerContent: View {
     let now: Date
     let isPerformingOperation: Bool
     let onIntent: (DeviceAutomationIntent) -> Void
-
-    @State private var isPresentingEditor = false
+    let onPresentEditor: (AutomationEditorDraft) -> Void
 
     private var rows: [AutomationCountdownRowPresentation] {
         DeviceAutomationPresentationFactory.countdownRows(list)
@@ -263,25 +249,13 @@ struct CountdownTimerContent: View {
                     .foregroundColor(Theme.Colors.textSecondary.color)
             }
             Button {
-                isPresentingEditor = true
+                onPresentEditor(AutomationEditorDraft(kind: .countdown(replacesActiveTimer: activeRow != nil)))
             } label: {
                 DeviceDetailButtonLabel(activeRow == nil ? "Set timer" : "Replace timer", systemName: DeviceDetailEndpointSymbols.increase)
             }
             .buttonStyle(.homeosDetail(.normal))
             .disabled(isPerformingOperation)
             .accessibilityIdentifier("automation.timer.set")
-        }
-        .sheet(isPresented: $isPresentingEditor) {
-            CountdownTimerEditorView(
-                replacesActiveTimer: activeRow != nil,
-                onSave: { draft in
-                    isPresentingEditor = false
-                    onIntent(.replaceCountdownTimer(delaySeconds: draft.delaySeconds, turnOn: draft.turnOn))
-                },
-                onCancel: {
-                    isPresentingEditor = false
-                }
-            )
         }
     }
 }
@@ -292,9 +266,8 @@ struct AwayModeRuleListContent: View {
     let list: DeviceAwayModeRuleList
     let isPerformingOperation: Bool
     let onIntent: (DeviceAutomationIntent) -> Void
+    let onPresentEditor: (AutomationEditorDraft) -> Void
 
-    @State private var editedDraft: AwayModeRuleDraft?
-    @State private var isPresentingEditor = false
     @State private var rulePendingDeletion: AutomationAwayModeRowPresentation?
 
     private var rows: [AutomationAwayModeRowPresentation] {
@@ -338,8 +311,7 @@ struct AwayModeRuleListContent: View {
                         },
                         onEdit: row.canEdit ? {
                             if let draft = AwayModeRuleDraft(rule: row.rule) {
-                                editedDraft = draft
-                                isPresentingEditor = true
+                                onPresentEditor(AutomationEditorDraft(kind: .awayMode(draft)))
                             }
                         } : nil,
                         onDelete: row.rule.id == nil ? nil : {
@@ -349,28 +321,13 @@ struct AwayModeRuleListContent: View {
                 }
             }
             Button {
-                editedDraft = AwayModeRuleDraft()
-                isPresentingEditor = true
+                onPresentEditor(AutomationEditorDraft(kind: .awayMode(AwayModeRuleDraft())))
             } label: {
                 DeviceDetailButtonLabel("Add away-mode window", systemName: DeviceDetailEndpointSymbols.increase)
             }
             .buttonStyle(.homeosDetail(.normal))
             .disabled(isPerformingOperation)
             .accessibilityIdentifier("automation.awayMode.add")
-        }
-        .sheet(isPresented: $isPresentingEditor) {
-            if let draft = editedDraft {
-                AwayModeRuleEditorView(
-                    draft: draft,
-                    onSave: { rule in
-                        isPresentingEditor = false
-                        onIntent(.saveAwayModeRule(rule))
-                    },
-                    onCancel: {
-                        isPresentingEditor = false
-                    }
-                )
-            }
         }
         .alert(item: $rulePendingDeletion) { row in
             Alert(

@@ -59,6 +59,10 @@ struct DeviceDetailSectionView: View {
     let onPropose: (DeviceCommandProposal) -> Void
     var automation: DeviceAutomationViewState = DeviceAutomationViewState()
     var onAutomationIntent: (DeviceAutomationIntent) -> Void = { _ in }
+    /// Hoisted editor presentation: sections request drafts be presented at
+    /// the detail root because iPadOS 15 cannot populate sheet content whose
+    /// modifier lives inside the detail scroll tree.
+    var onPresentAutomationEditor: (AutomationEditorDraft) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
@@ -200,7 +204,8 @@ struct DeviceDetailSectionView: View {
                 kind: plan.kind,
                 automation: automation,
                 now: now,
-                onIntent: onAutomationIntent
+                onIntent: onAutomationIntent,
+                onPresentEditor: onPresentAutomationEditor
             )
         case .camera, .motionSensor, .temperatureSensor, .humiditySensor, .motionEvents,
              .dingEvents, .battery, .connectivity, .energyMetering, .contactSensor:

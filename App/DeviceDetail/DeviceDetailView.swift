@@ -38,6 +38,11 @@ struct DeviceDetailView: View {
     let onDismissFailure: (() -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
+    /// Detail-root ownership of automation editor presentation. The `.sheet`
+    /// is attached beside the scroll surface rather than inside it: iPadOS 15
+    /// presents nested sheets whose modifier sits in scrolled content as an
+    /// empty white window, so sections escalate drafts here instead.
+    @State private var automationEditorDraft: AutomationEditorDraft?
 
     init(
         device: Device,
@@ -97,7 +102,10 @@ struct DeviceDetailView: View {
                             now: now,
                             onPropose: onPropose,
                             automation: automation,
-                            onAutomationIntent: onAutomationIntent
+                            onAutomationIntent: onAutomationIntent,
+                            onPresentAutomationEditor: { draft in
+                                automationEditorDraft = draft
+                            }
                         )
                     }
                 }
@@ -111,6 +119,52 @@ struct DeviceDetailView: View {
         // drafts rather than carry a previous device's uncommitted values.
         .id(device.id)
         .accessibilityElement(children: .contain)
+        .sheet(item: $automationEditorDraft) { presentation in
+            automationEditor(presentation)
+        }
+    }
+
+    /// The hoisted automation editor. Save commits exactly one intent and
+    /// dismisses; cancel dismisses without side effects. The write boundary
+    /// itself lives in the shell's intent handling — sample mode fails closed
+    /// there, not in the editor.
+    @ViewBuilder
+    private func automationEditor(_ presentation: AutomationEditorDraft) -> some View {
+        switch presentation.kind {
+        case .schedule(let draft):
+            ScheduleRuleEditorView(
+                draft: draft,
+                onSave: { rule in
+                    automationEditorDraft = nil
+                    onAutomationIntent(.saveScheduleRule(rule))
+                },
+                onCancel: {
+                    automationEditorDraft = nil
+                }
+            )
+        case .countdown(let replacesActiveTimer):
+            CountdownTimerEditorView(
+                replacesActiveTimer: replacesActiveTimer,
+                onSave: { draft in
+                    automationEditorDraft = nil
+                    onAutomationIntent(.replaceCountdownTimer(delaySeconds: draft.delaySeconds, turnOn: draft.turnOn))
+                },
+                onCancel: {
+                    automationEditorDraft = nil
+                }
+            )
+        case .awayMode(let draft):
+            AwayModeRuleEditorView(
+                draft: draft,
+                onSave: { rule in
+                    automationEditorDraft = nil
+                    onAutomationIntent(.saveAwayModeRule(rule))
+                },
+                onCancel: {
+                    automationEditorDraft = nil
+                }
+            )
+        }
     }
 
     private var header: some View {
