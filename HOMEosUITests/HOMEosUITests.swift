@@ -291,7 +291,12 @@ final class HOMEosUITests: XCTestCase {
         var swipes = 0
         while !(target.exists && target.isHittable) && swipes < maximumSwipes {
             sheet.swipeUp()
-            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+            // Swipe deceleration outlasts the gesture: hittability evaluated
+            // mid-inertia is meaningless both ways — a moving element can
+            // report hittable and then slide away from the synthesised tap,
+            // or report unhittable while still travelling towards rest.
+            // 0.9 s is enough for standard scroll inertia to decay.
+            RunLoop.current.run(until: Date().addingTimeInterval(0.9))
             swipes += 1
         }
         XCTAssertTrue(
@@ -300,6 +305,13 @@ final class HOMEosUITests: XCTestCase {
             file: file,
             line: line
         )
+        // Scrolling decelerates with inertia after the gesture ends: the
+        // element keeps moving, so a tap synthesised from the frame at query
+        // time can land where the element used to be rather than where it is
+        // — the failure recording showed exactly that (tap at y=525 for a
+        // button resting at y=352-393). Reuse the harness settle primitive
+        // before allowing any interaction with the target.
+        _ = waitForSettledFrame(of: target)
     }
 
     func testDeviceDetailAutomationReadOnlySampleAlert() throws {
@@ -338,6 +350,37 @@ final class HOMEosUITests: XCTestCase {
 
         scrollDetailSheetUntilVisible(app: app, identifier: "automation.awayMode.add")
         attachScreenshot(named: "automation-detail-portrait", app: app)
+    }
+
+    func testDeviceDetailAutomationEditorsRenderInSampleMode() throws {
+        let app = launchSampleApp()
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+
+        element(in: app, identifier: "shell.tile.detail.sample.tapo:kitchen-lamp").tap()
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Weekdays · Turn on"].waitForExistence(timeout: 10))
+
+        // The editors open read-write even in sample mode; the honest
+        // read-only boundary is at save time, so composing a rule is always
+        // reviewable. Each editor is captured for visual review.
+        scrollDetailSheetUntilVisible(app: app, identifier: "automation.schedule.add")
+        element(in: app, identifier: "automation.schedule.add").tap()
+        XCTAssertTrue(element(in: app, identifier: "automation.editor.save").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "automation.editor.day.0").exists)
+        attachScreenshot(named: "automation-editor-schedule", app: app)
+        element(in: app, identifier: "automation.editor.cancel").tap()
+
+        scrollDetailSheetUntilVisible(app: app, identifier: "automation.timer.set")
+        element(in: app, identifier: "automation.timer.set").tap()
+        XCTAssertTrue(element(in: app, identifier: "automation.editor.save").waitForExistence(timeout: 5))
+        attachScreenshot(named: "automation-editor-timer", app: app)
+        element(in: app, identifier: "automation.editor.cancel").tap()
+
+        scrollDetailSheetUntilVisible(app: app, identifier: "automation.awayMode.add")
+        element(in: app, identifier: "automation.awayMode.add").tap()
+        XCTAssertTrue(element(in: app, identifier: "automation.editor.save").waitForExistence(timeout: 5))
+        attachScreenshot(named: "automation-editor-away-mode", app: app)
+        element(in: app, identifier: "automation.editor.cancel").tap()
     }
 
     private func attachScreenshot(named name: String, app: XCUIApplication) {
