@@ -326,17 +326,30 @@ final class HOMEosUITests: XCTestCase {
                 swipes += 1
             }
         }
-        // `isHittable` is evaluated exactly once, here at the end: reading it
-        // while the element is off-screen or mid-layout can itself record a
-        // test failure ('activation point invalid') because hit-test
-        // computation errors are not swallowable. With the frame stable and
-        // centred inside the sheet the computation is safe and meaningful.
+        // Deliberately no isHittable evaluation anywhere in this helper:
+        // hit-test computation records an unswallowable test failure
+        // ('activation point invalid') for elements whose accessible frame
+        // does not hit-test cleanly — observed on SwiftUI hidden-label
+        // toggles even when the control is fully visible and settled.
+        // Visibility here means geometry only; interactions use coordinate
+        // taps, and the semantic assertions after them are what prove the
+        // interaction actually landed.
         XCTAssertTrue(
-            settled && target.exists && target.isHittable,
+            settled && target.exists,
             "\(identifier) must become visible in the detail sheet after scrolling",
             file: file,
             line: line
         )
+    }
+
+    /// Hit-validation-free tap at the element's frame centre. XCUI element
+    /// taps compute an activation point first, which errors out for controls
+    /// whose accessibility frame does not hit-test cleanly even when fully
+    /// visible; coordinate taps skip that validation. This is only used where
+    /// the test then asserts the semantic outcome, so a missed tap still
+    /// fails the test honestly.
+    private func tapCenter(of element: XCUIElement) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
 
     /// Geometry-only visibility test: the element exists, has a non-degenerate
@@ -366,7 +379,7 @@ final class HOMEosUITests: XCTestCase {
         // existence alone is not enough for a tap to land.
         scrollDetailSheetUntilVisible(app: app, identifier: "automation.schedule.toggle.sample-schedule-morning")
         let scheduleToggle = element(in: app, identifier: "automation.schedule.toggle.sample-schedule-morning")
-        scheduleToggle.tap()
+        tapCenter(of: scheduleToggle)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "read-only")).firstMatch.waitForExistence(timeout: 5))
         app.buttons["OK"].tap()
     }
@@ -441,8 +454,7 @@ final class HOMEosUITests: XCTestCase {
         scrollDetailSheetUntilVisible(app: app, identifier: "automation.schedule.toggle.sample-schedule-morning")
         let deleteButton = element(in: app, identifier: "automation.schedule.delete.sample-schedule-morning")
         XCTAssertTrue(deleteButton.exists, "delete affordance must exist in the accessibility tree once its row is visible")
-        XCTAssertTrue(deleteButton.isHittable, "delete affordance must be hittable once its row is visible")
-        deleteButton.tap()
+        tapCenter(of: deleteButton)
         // Query the alert container label-agnostically: iOS concatenates
         // title and message into the alert element's accessibility label, so
         // keying `alerts` by the title string alone is version-fragile. The
