@@ -33,7 +33,7 @@ Live-verification record: OAuth email/password + owner-entered SMS 2FA verified 
 - **dgreif/ring** (`ring-client-api` 15.x) — <https://github.com/dgreif/ring>; inspected at current master for this document. The primary wire evidence for session/device REST APIs, live-call signalling and push-receiver alerts.
 - **python-ring-doorbell** — <https://github.com/python-ring-doorbell/python-ring-doorbell>; independent REST evidence.
 - **Home Assistant core `ring` integration** — <https://github.com/home-assistant/core/tree/dev/homeassistant/components/ring>; UX/behaviour evidence incl. WebRTC live view in the browser frontend.
-- **HOMEos's own WebRTC protocol evidence** — `docs/research-notes/ring-webrtc.md` (committed on the spike branch, pending merge): line-referenced analysis of both signalling paths and the media stack requirements.
+- **HOMEos's own WebRTC protocol evidence** — `docs/research-notes/ring-webrtc.md`: line-referenced analysis of both signalling paths, the media stack requirements, compile/link results and the foreground-push spike.
 - Official Ring documentation: support.ring.com feature articles per device class.
 
 ---
@@ -72,7 +72,7 @@ Key endpoints used by the reference clients and their HOMEos state:
 
 ### 2.3 Live view media path — protocol evidenced, implementation pending
 
-Full evidence in `docs/research-notes/ring-webrtc.md`: Ring live view is client-side WebRTC — the camera and the client exchange SDP offer/answer and trickle ICE candidates through Ring-operated websocket/REST signalling, then media flows peer-to-peer (or TURN-relayed) as standard WebRTC RTP. **No HOMEos server is required; the hard problem is embedding a native WebRTC stack on iPadOS 15/A8**, not the no-server constraint. Two-way talk is the send direction of the WebRTC audio track plus a speaker-activation signalling message. The spike branch is measuring the framework/compile feasibility; the matrix rows below reference that verdict.
+Full evidence in `docs/research-notes/ring-webrtc.md`: Ring live view is client-side WebRTC — the camera and the client exchange SDP offer/answer and trickle ICE candidates through Ring-operated websocket/REST signalling, then media flows peer-to-peer (or TURN-relayed) as standard WebRTC RTP. **No HOMEos server is required; the hard problem is validating a native WebRTC stack on iPadOS 15/A8**, not the no-server constraint. Two-way talk is the send direction of the WebRTC audio track plus a speaker-activation signalling message. The spike has positive compile/link evidence for stasel WebRTC M159 and a Ring-shaped SDP; physical runtime validation is still missing.
 
 ---
 
@@ -83,7 +83,7 @@ Full evidence in `docs/research-notes/ring-webrtc.md`: Ring live view is client-
 | Function | Wire path | No-server feasible | A8 cost | Priority | Status |
 |---|---|---|---|---|---|
 | Camera grid with recent snapshots | snapshot endpoints: Ring cameras upload periodic/event snapshots when the plan allows; clients poll `clients_api/doorbots` timestamp fields and fetch image bytes | yes | low — static JPEG decode, one tile refresh cadence | **P0** | `implemented` (snapshot capability + refresh pipeline fixture-tested); **live snapshot fetch not yet exercised** |
-| Live view | WebRTC SDP/ICE over Ring signalling websocket (or REST SDP exchange); media direct | yes — protocol proven client-side; framework feasibility under measurement on the spike branch | **high** — H.264 hardware decode required, memory ceiling tight on 2 GB A8; one stream at a time mandatory | **P0** | `drafted` — protocol evidence complete; embedding evidence in progress (`ring-webrtc.md` sections 5-8) |
+| Live view | WebRTC SDP/ICE over Ring signalling websocket (or REST SDP exchange); media direct | yes — protocol proven client-side; native framework compile/link evidence positive | **high** — H.264 hardware decode required, memory ceiling tight on 2 GB A8; one stream at a time mandatory | **P0** | `drafted` — protocol and compile/link evidence complete; physical iPad/Ring validation pending (`ring-webrtc.md` sections 5-8) |
 | Two-way talk | WebRTC audio send track from iPad mic + speaker-activate message | yes — same evidence | moderate — audio encode/decode CPU | **P0** | `drafted` — same spike dependency; Home Assistant treats Ring audio as full-duplex, so the idiomatic implementation is a mic-backed RTCAudioTrack |
 | Motion/ding event history | `doorbots/history` paginated metadata | yes | trivial | **P0** | `implemented` fixture-tested incl. expiry/dedup; live read pending |
 | Recorded clip playback | per-event VOD signed URL fetch, then HLS/mp4 playback in AVPlayer — **no transcoding needed, Ring serves playable mp4/HLS directly** | yes, **if plan allows** — owner subscription flags ambiguous | low — hardware H.264 playback | **P0** "if his plan allows" | `drafted` — first read-only playback probe will settle plan reality; playback itself is native AVPlayer, cheap |
@@ -108,7 +108,7 @@ Wire evidence: `ring-client-api` uses the FCM push-receiver library (`@eneris/pu
 
 | Function | Wire path | A8 cost | Priority | Status |
 |---|---|---|---|---|
-| Foreground motion/ding delivery | `dings/active` polling (implemented) or persistent push-receiver socket while foregrounded | low at sane cadences | **P0-adjacent** — needed for "someone at the door" immediacy | `implemented` for polling; push-receiver socket `drafted` — **iOS-specific feasibility of the FCM protocol client needs its own spike note** |
+| Foreground motion/ding delivery | `dings/active` polling (implemented) or persistent push-receiver socket while foregrounded | low at sane cadences | **P0-adjacent** — needed for "someone at the door" immediacy | `implemented` for polling; push-receiver socket `drafted` — CryptoKit/protobuf/MCS compile evidence positive in `ring-webrtc.md` section 7, but real registration/socket validation pending |
 | Alert presentation while dashboard is up | app-side banner/tile highlight | — | P0 UX | `implemented` partially via event pipeline; dedicated alert UX `drafted` |
 
 ### 3.4 Account/app-level features — honest exclusions
@@ -124,7 +124,7 @@ Wire evidence: `ring-client-api` uses the FCM push-receiver library (`@eneris/pu
 
 ## 4. Parity gaps in priority order
 
-1. **P0 media path**: live view + two-way talk — everything hinges on the WebRTC embedding spike currently running. If A8 can't sustain it, fallback honesty: snapshots + rapid refresh, documented evidence.
+1. **P0 media path**: live view + two-way talk — compile/link evidence is now positive, but everything still hinges on physical iPad/Ring validation. If A8 can't sustain it, fallback honesty: snapshots + rapid refresh, documented evidence.
 2. **P0 playback**: settle the subscription question with one read-only recording fetch; then implement the event-detail playback UI (AVPlayer, trivial) — the ring-media-ui worktree already contains a subagent's draft playback model (uncommitted, pending salvage review).
 3. **P0 snapshot grid polish**: tiles already render snapshots; live-verification of the fetch path on real devices is the remaining gap.
 4. **P1 foreground alert UX**: banner + tile highlight when dings arrive; polling cadence tuning for battery devices.

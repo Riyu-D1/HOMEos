@@ -29,12 +29,15 @@ struct ShellSensitiveCommandConfirmation: Identifiable, Equatable {
 
 enum DeviceDetailSheetAlert: Identifiable {
     case sensitive(ShellSensitiveCommandConfirmation)
+    case automationDeletion(AutomationDeletionRequest)
     case sampleReadOnly
 
     var id: String {
         switch self {
         case .sensitive(let confirmation):
             return "sensitive.\(confirmation.requestID.uuidString)"
+        case .automationDeletion(let request):
+            return "automation-deletion.\(request.id.uuidString)"
         case .sampleReadOnly:
             return "sample-read-only"
         }
@@ -53,6 +56,24 @@ struct DeviceDetailSheet: View {
     @Environment(\.presentationMode) private var presentationMode
     @Environment(\.sizeCategory) private var sizeCategory
     @State private var activeAlert: DeviceDetailSheetAlert?
+    @StateObject private var automationModel: DeviceAutomationModel
+
+    init(detail: ShellDeviceDetailPresentation, actions: ShellActions, ringMediaCoordinator: RingMediaCoordinator) {
+        self.detail = detail
+        self.actions = actions
+        self.ringMediaCoordinator = ringMediaCoordinator
+        // The model is sheet-scoped: automation rules are read on demand for
+        // this device only and are never part of polling state. The resolver
+        // goes back through ShellActions every time so reauthentication can
+        // never strand writes on a replaced adapter.
+        let deviceID = detail.id
+        _automationModel = StateObject(wrappedValue: DeviceAutomationModel(
+            deviceID: deviceID,
+            resolveAdapter: { id in
+                try await actions.automationAdapter(for: id)
+            }
+        ))
+    }
 
     private static let favouriteFootnote = "Favourites are stored only in this app on this iPad. They do not sync to other devices."
 
@@ -89,6 +110,13 @@ struct DeviceDetailSheet: View {
                 onPropose: { proposal in
                     submitProposal(proposal)
                 },
+                automation: automationModel.viewState,
+                onAutomationIntent: { intent in
+                    submitAutomationIntent(intent)
+                },
+                onPresentAutomationDeletion: { request in
+                    activeAlert = .automationDeletion(request)
+                },
                 onRetryFailure: detail.commandFailure?.canRetry == true ? {
                     retryCommandFailure()
                 } : nil,
@@ -103,9 +131,35 @@ struct DeviceDetailSheet: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shell.detail")
         .alert(item: $activeAlert, content: makeAlert)
+        .onAppear {
+            loadAutomationIfSupported()
+        }
         .onDisappear {
+            automationModel.cancel()
             cancelUnconfirmedSensitiveRequest()
         }
+    }
+
+    private func loadAutomationIfSupported() {
+        let automationKinds: Set<CapabilityKind> = [.deviceSchedule, .countdownTimer, .awayMode]
+        guard detail.device.capabilities.contains(where: { automationKinds.contains($0.kind) }) else {
+            return
+        }
+        automationModel.load()
+    }
+
+    private func submitAutomationIntent(_ intent: DeviceAutomationIntent) {
+        // Refresh is a read and stays available in sample mode; writes are
+        // blocked with the same explicit read-only answer as other controls.
+        if case .refresh = intent {
+            automationModel.perform(intent)
+            return
+        }
+        guard !actions.isReadOnly else {
+            activeAlert = .sampleReadOnly
+            return
+        }
+        automationModel.perform(intent)
     }
 
     private var chrome: some View {
@@ -214,6 +268,21 @@ struct DeviceDetailSheet: View {
                     activeAlert = nil
                     _ = actions.cancelSensitiveCommand(id: confirmation.requestID)
                 }
+            )
+        case .automationDeletion(let request):
+            return Alert(
+                title: Text(request.title),
+                message: Text(request.message),
+                primaryButton: .destructive(Text("Delete")) {
+                    activeAlert = nil
+                    switch request.kind {
+                    case .scheduleRule(let id):
+                        submitAutomationIntent(.removeScheduleRule(id: id))
+                    case .awayModeRule(let id):
+                        submitAutomationIntent(.removeAwayModeRule(id: id))
+                    }
+                },
+                secondaryButton: .cancel()
             )
         case .sampleReadOnly:
             let notice = detail.sampleNotice ?? "Sample device data is read-only."

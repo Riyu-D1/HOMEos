@@ -22,6 +22,9 @@ public enum CapabilityKind: String, Codable, Sendable, CaseIterable {
     case contactSensor
     case cameraLight
     case siren
+    case deviceSchedule
+    case countdownTimer
+    case awayMode
 }
 
 public enum ThermostatMode: String, Codable, Sendable, CaseIterable {
@@ -165,6 +168,27 @@ public struct SirenCapability: Hashable, Codable, Sendable {
     public init() {}
 }
 
+/// Marker capability: the device reports a device-local schedule component.
+/// Rules are read and written through `DeviceAutomationControllingAdapter`
+/// helpers rather than `DeviceCommand`, because a rule list is richer than a
+/// single-value command.
+public struct DeviceScheduleCapability: Hashable, Codable, Sendable {
+    public init() {}
+}
+
+/// Marker capability: the device reports a device-local countdown timer
+/// component. Timers are managed through `DeviceAutomationControllingAdapter`.
+public struct CountdownTimerCapability: Hashable, Codable, Sendable {
+    public init() {}
+}
+
+/// Marker capability: the device reports a device-local away-mode (randomised
+/// presence simulation) component. Rules are managed through
+/// `DeviceAutomationControllingAdapter`.
+public struct AwayModeCapability: Hashable, Codable, Sendable {
+    public init() {}
+}
+
 public enum Capability: Hashable, Codable, Sendable {
     case power(PowerCapability)
     case brightness(BrightnessCapability)
@@ -187,6 +211,9 @@ public enum Capability: Hashable, Codable, Sendable {
     case contactSensor(ContactSensorCapability)
     case cameraLight(CameraLightCapability)
     case siren(SirenCapability)
+    case deviceSchedule(DeviceScheduleCapability)
+    case countdownTimer(CountdownTimerCapability)
+    case awayMode(AwayModeCapability)
 
     public var kind: CapabilityKind {
         switch self {
@@ -211,6 +238,9 @@ public enum Capability: Hashable, Codable, Sendable {
         case .contactSensor: return .contactSensor
         case .cameraLight: return .cameraLight
         case .siren: return .siren
+        case .deviceSchedule: return .deviceSchedule
+        case .countdownTimer: return .countdownTimer
+        case .awayMode: return .awayMode
         }
     }
 }

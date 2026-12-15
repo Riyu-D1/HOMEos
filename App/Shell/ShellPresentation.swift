@@ -1506,6 +1506,9 @@ enum ShellPresentationFactory {
         case .contactSensor: return "contact state"
         case .cameraLight: return "camera light"
         case .siren: return "siren state"
+        case .deviceSchedule: return "schedules"
+        case .countdownTimer: return "timers"
+        case .awayMode: return "away mode"
         }
     }
 

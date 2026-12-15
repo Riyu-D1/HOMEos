@@ -69,7 +69,7 @@ flowchart LR
     HC <-->|redacted capability/state tools| LLM
 ```
 
-Every integration connection terminates in HomeCore on the iPad. There is no HOMEos service, Home Assistant server, relay, bridge or always-on helper. Features that cannot be implemented inside that boundary — currently Ring realtime push and practical Ring live view on the A8 target — are absent or degraded capabilities rather than hidden server dependencies.
+Every integration connection terminates in HomeCore on the iPad. There is no HOMEos service, Home Assistant server, relay, bridge or always-on helper. Features that cannot be implemented inside that boundary — most importantly dependable background/screen-off Ring realtime push — are absent or degraded capabilities rather than hidden server dependencies. Ring foreground push and endpoint-native WebRTC live view are not categorically impossible after the 2026-12-15 spike, but they remain unvalidated experimental work and are not part of the supported baseline.
 
 ---
 
@@ -345,7 +345,7 @@ Polling is centralised per adapter/account. Adapters must avoid unbounded parall
 - `offline(lastError, retryAt)`
 - `unsupported(reason)`
 
-This is critical for honest UX. For example, Ring can be `degraded` with native devices working while realtime push/live view remain unavailable inside the no-server/no-bridge constraint. When normal adapter operation definitively detects rejected or expired credentials, the adapter suspends its polling loop until interactive authentication succeeds, preventing expired credentials from generating continuous cloud/local request failures. User-initiated authentication prompts, cancellations or failed replacement sign-ins do not by themselves pause an existing working session.
+This is critical for honest UX. For example, Ring can be `degraded` with native devices working while realtime push/live view remain unavailable in the supported baseline. Even if the experimental foreground-alert/live-view paths later validate, background realtime cannot be promised. When normal adapter operation definitively detects rejected or expired credentials, the adapter suspends its polling loop until interactive authentication succeeds, preventing expired credentials from generating continuous cloud/local request failures. User-initiated authentication prompts, cancellations or failed replacement sign-ins do not by themselves pause an existing working session.
 
 ---
 
@@ -580,7 +580,7 @@ Never store the Ring password after token acquisition. Store refresh token/hardw
 
 ### Event and media limits
 
-Ring motion/ding events come from cloud history polling and are delayed; they are not realtime push. Snapshot and recording metadata/download support is limited by connectivity, subscription, Ring Edge/end-to-end encryption and Ring service behaviour. WebRTC live view is not implemented: embedding WebRTC/RTP/transcoding in the iPad mini 4 target is high-risk, and the user forbids the server/bridge path that mature references use. The frontend must hide or disable live-view controls instead of implying availability.
+Ring motion/ding events come from cloud history polling and are delayed; they are not realtime push. Snapshot and recording metadata/download support is limited by connectivity, subscription, Ring Edge/end-to-end encryption and Ring service behaviour. WebRTC live view is not implemented. The 2026-12-15 evidence spike shows that an endpoint-native WebRTC design does not require a HOMEos server or transcoder and can compile/link for iOS 15 arm64, but physical iPad/Ring validation, packaging and legal review are still missing. The frontend must therefore continue to hide or disable live-view controls instead of implying availability.
 
 End-to-end encrypted Ring video is detected/reported unsupported rather than mis-decoded.
 
@@ -965,7 +965,7 @@ The CLI must be used against the user's real devices before claiming live suppor
 | Tapo direct local first | HA proves mature local behaviour; no bridge needed | routing through HA or user server |
 | TPAP unsupported initially | pinned HA/python-kasa matrix does not support it; detect honestly | half-implement SPAKE2+ before basic control works |
 | Hive cloud only | no credible local control path; HA is cloud polling | claiming local hub access |
-| Ring direct native baseline | native REST/auth/history/control are feasible; realtime push/WebRTC/A8 live video are not | pretending fully native Ring events/live view are simple or adding a forbidden server/bridge |
+| Ring direct native baseline | native REST/auth/history/control are feasible; dependable background realtime is not, and foreground push/WebRTC live video remain experimental until physical validation | pretending currently native Ring events/live view are simple or adding a forbidden server/bridge |
 | No Home Assistant adapter/server | direct first-party adapters are the product requirement; HA is reference evidence only | embedding/running HA or requiring a user-run server |
 | AsyncStream event bus | iOS 15-safe, small, testable | Observation framework (iOS 17) or unnecessary Combine dependency |
 | AI confirmation outside model | deterministic safety boundary | trusting model judgement for heating/security/bulk actions |
@@ -982,6 +982,6 @@ The CLI must be used against the user's real devices before claiming live suppor
 4. Ring native adapter: auth/session/devices/history/media metadata and documented realtime/live-view limits.
 5. AI provider layer and deterministic confirmations.
 6. iOS build/IPA script/CI/progress and frontend contract documentation.
-7. App shell: design-system foundations, `HomeAppCore` app model, integrations/detail/activity/Ask components, landscape-first dashboard shell, settings wiring and truthful summary capsules — merged through PR #67; simulator-validated only, with accessibility polish, the visual-review harness and all physical-hardware validation still open at that point.
+7. App shell: design-system foundations, `HomeAppCore` app model, integrations/detail/activity/Ask components, landscape-first dashboard shell, settings wiring and truthful summary capsules — merged through PR #67; accessibility polish merged through PR #68. The F9 visual capture harness is separate simulator-only review evidence; all physical-hardware validation remains open.
 
 No milestone is “done” merely because it compiles; progress docs must distinguish fixture-tested, live-tested and untested behaviour. Milestone 7 is implemented and merged but not yet validated on the physical iPad mini 4, so its performance/honesty budgets remain acceptance targets rather than verified results.

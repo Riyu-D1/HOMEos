@@ -54,6 +54,9 @@ func makeAllCapabilitiesFixture() -> [Capability] {
         .energyMetering(EnergyMeteringCapability(measurementKeys: ["currentPowerWatts", "todayEnergyKWh", "monthEnergyKWh"])),
         .contactSensor(ContactSensorCapability()),
         .cameraLight(CameraLightCapability()),
-        .siren(SirenCapability())
+        .siren(SirenCapability()),
+        .deviceSchedule(DeviceScheduleCapability()),
+        .countdownTimer(CountdownTimerCapability()),
+        .awayMode(AwayModeCapability())
     ]
 }

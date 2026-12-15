@@ -14,6 +14,7 @@ final class ShellActions {
     private let approveSensitiveHandler: (UUID) -> CommandSubmissionOutcome?
     private let cancelSensitiveHandler: (UUID) -> Bool
     private let refreshActivityHandler: () -> Void
+    private let automationAdapterResolver: (DeviceID) async throws -> any DeviceAutomationControllingAdapter
 
     /// True only for the deterministic sample model. Views use this to answer
     /// a user interaction with explicit read-only copy instead of silently
@@ -27,6 +28,9 @@ final class ShellActions {
         approveSensitive: @escaping (UUID) -> CommandSubmissionOutcome? = { _ in nil },
         cancelSensitive: @escaping (UUID) -> Bool = { _ in false },
         refreshActivity: @escaping () -> Void = {},
+        automationAdapterResolver: @escaping (DeviceID) async throws -> any DeviceAutomationControllingAdapter = { _ in
+            throw HomeCoreError.unsupported("Device-local automation is unavailable here")
+        },
         isReadOnly: Bool = false
     ) {
         self.submitHandler = submit
@@ -35,6 +39,7 @@ final class ShellActions {
         self.approveSensitiveHandler = approveSensitive
         self.cancelSensitiveHandler = cancelSensitive
         self.refreshActivityHandler = refreshActivity
+        self.automationAdapterResolver = automationAdapterResolver
         self.isReadOnly = isReadOnly
     }
 
@@ -59,15 +64,25 @@ final class ShellActions {
                 Task {
                     await store.refreshAll()
                 }
+            },
+            automationAdapterResolver: { deviceID in
+                try await store.automationAdapter(for: deviceID)
             }
         )
     }
 
     static func readOnly() -> ShellActions {
-        ShellActions(
+        let sampleAdapter = SampleAutomationAdapter()
+        return ShellActions(
             submit: { _, _ in nil },
             toggleFavourite: { _ in false },
             clearError: { _ in },
+            automationAdapterResolver: { deviceID in
+                guard SampleAutomationData.snapshot(for: deviceID) != nil else {
+                    throw HomeCoreError.unsupported("Sample device has no automation components")
+                }
+                return sampleAdapter
+            },
             isReadOnly: true
         )
     }
@@ -105,6 +120,13 @@ final class ShellActions {
     /// so the reusable activity view remains synchronous and timer-free.
     func refreshActivity() {
         refreshActivityHandler()
+    }
+
+    /// Resolves the current automation adapter for one device. Resolution is
+    /// fresh per call so reauthentication never leaves writes going to a
+    /// stale adapter object.
+    func automationAdapter(for deviceID: DeviceID) async throws -> any DeviceAutomationControllingAdapter {
+        try await automationAdapterResolver(deviceID)
     }
 }
 
