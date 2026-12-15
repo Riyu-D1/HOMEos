@@ -193,6 +193,17 @@ struct HomeModelHelperTests {
         #expect(SampleHomeData.gardenSensorUnknown.state[.temperatureCelsius] == nil)
         #expect(SampleHomeData.legacyUnsupportedDevice.capabilities.isEmpty)
 
+        // Sample automation snapshots exist exactly for sample devices that
+        // report automation capabilities — never invented for the others.
+        let automationKinds: Set<CapabilityKind> = [.deviceSchedule, .countdownTimer, .awayMode]
+        for device in SampleHomeData.devices {
+            let hasAutomationCapability = device.capabilities.contains { automationKinds.contains($0.kind) }
+            #expect((SampleAutomationData.snapshot(for: device.id) != nil) == hasAutomationCapability)
+        }
+        let lampSnapshot = SampleAutomationData.snapshot(for: SampleHomeData.kitchenLampOn.id)
+        #expect(lampSnapshot?.schedule?.rules.isEmpty == false)
+        #expect(lampSnapshot?.awayMode?.rules.isEmpty == false)
+
         for device in SampleHomeData.devices {
             #expect(device.metadata["homeos.sample"] == "true")
             if device.state[.power] != nil {

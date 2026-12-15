@@ -157,6 +157,14 @@ enum SymbolCatalog {
             )
         case .siren:
             return SymbolSpec(active: "speaker.wave.3.fill", availability: "14.0")
+        case .deviceSchedule:
+            // `calendar` has no filled/outline pair on iPadOS 15.
+            return SymbolSpec(active: "calendar", availability: "13.0")
+        case .countdownTimer:
+            // `timer` has no filled/outline pair on iPadOS 15.
+            return SymbolSpec(active: "timer", availability: "13.0")
+        case .awayMode:
+            return SymbolSpec(active: "moon.fill", inactive: "moon", availability: "13.0")
         }
     }
 
