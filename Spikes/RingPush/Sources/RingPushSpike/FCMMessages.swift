@@ -1,0 +1,214 @@
+import Foundation
+#if canImport(Network)
+import Network
+#endif
+
+public enum RingFCMEndpoints {
+    public static let gcmCheckinURL = "https://android.clients.google.com/checkin"
+    public static let gcmRegisterURL = "https://android.clients.google.com/c2dm/register3"
+    public static let fcmInstallationsURL = "https://firebaseinstallations.googleapis.com/v1/"
+    public static let fcmRegistrationsURL = "https://fcmregistrations.googleapis.com/v1/"
+    public static let mcsHost = "mtalk.google.com"
+    public static let mcsPort = 5228
+}
+
+public struct AndroidCheckinCredentials: Sendable, Equatable {
+    public var androidID: UInt64
+    public var securityToken: UInt64
+
+    public init(androidID: UInt64, securityToken: UInt64) {
+        self.androidID = androidID
+        self.securityToken = securityToken
+    }
+}
+
+public struct FCMDataMessage: Sendable, Equatable {
+    public var appData: [String: String]
+    public var persistentID: String?
+    public var rawData: Data?
+
+    public init(appData: [String: String], persistentID: String?, rawData: Data?) {
+        self.appData = appData
+        self.persistentID = persistentID
+        self.rawData = rawData
+    }
+}
+
+public enum MCSMessageTag: UInt8, Sendable {
+    case heartbeatPing = 0
+    case heartbeatAck = 1
+    case loginRequest = 2
+    case loginResponse = 3
+    case close = 4
+    case iqStanza = 7
+    case dataMessageStanza = 8
+    case streamErrorStanza = 10
+}
+
+/// Encoders/decoders for the subset of Google's MCS protocol exercised by
+/// `@eneris/push-receiver` and `firebase-messaging`. The schemas are proto2,
+/// but these messages use only varints, fixed64, strings, bytes and nested
+/// length-delimited messages.
+public enum FCMMCSWire {
+    public static let mcsVersion: UInt8 = 41
+
+    /// AndroidCheckinRequest for a Chrome-browser-style checkin. This mirrors
+    /// the reverse-engineered browser registration shape used by both upstream
+    /// receivers; it is compile/test evidence only and does not contact Google.
+    public static func encodeAndroidCheckinRequest(
+        chromeVersion: String,
+        existingCredentials: AndroidCheckinCredentials? = nil
+    ) -> Data {
+        var chromeBuild = ProtoWriter()
+        chromeBuild.writeVarintField(1, 3) // PLATFORM_LINUX in the reference implementations
+        chromeBuild.writeStringField(2, chromeVersion)
+        chromeBuild.writeVarintField(3, 1) // CHANNEL_STABLE
+
+        var checkin = ProtoWriter()
+        checkin.writeVarintField(12, 3) // DEVICE_CHROME_BROWSER
+        checkin.writeMessageField(13, chromeBuild)
+
+        var request = ProtoWriter()
+        request.writeMessageField(4, checkin)
+        if let existingCredentials {
+            request.writeVarintField(2, existingCredentials.androidID)
+            request.writeFixed64Field(13, existingCredentials.securityToken)
+        }
+        request.writeVarintField(14, 3) // checkin protocol version
+        request.writeVarintField(20, 0) // fragment
+        request.writeVarintField(22, 0) // user serial number
+        return request.data
+    }
+
+    public static func decodeAndroidCheckinResponse(_ data: Data) throws -> AndroidCheckinCredentials {
+        let fields = try ProtoReader.parse(data)
+        guard let androidID = fields.firstFixed64(7),
+              let securityToken = fields.firstFixed64(8) else {
+            throw RingPushSpikeError.missingRequiredProtobufField
+        }
+        return AndroidCheckinCredentials(androidID: androidID, securityToken: securityToken)
+    }
+
+    public static func encodeLoginRequest(
+        credentials: AndroidCheckinCredentials,
+        chromeVersion: String,
+        heartbeatIntervalMilliseconds: Int,
+        receivedPersistentIDs: [String] = []
+    ) -> Data {
+        var heartbeatStat = ProtoWriter()
+        heartbeatStat.writeStringField(1, "")
+        heartbeatStat.writeBoolField(2, true)
+        heartbeatStat.writeVarintField(3, UInt64(heartbeatIntervalMilliseconds))
+
+        var setting = ProtoWriter()
+        setting.writeStringField(1, "new_vc")
+        setting.writeStringField(2, "1")
+
+        var login = ProtoWriter()
+        login.writeStringField(1, "chrome-\(chromeVersion)")
+        login.writeStringField(2, "mcs.android.com")
+        let androidIDString = String(credentials.androidID)
+        login.writeStringField(3, androidIDString)
+        login.writeStringField(4, androidIDString)
+        login.writeStringField(5, String(credentials.securityToken))
+        login.writeStringField(6, "android-" + String(credentials.androidID, radix: 16))
+        login.writeMessageField(8, setting)
+        for persistentID in receivedPersistentIDs {
+            login.writeStringField(10, persistentID)
+        }
+        login.writeBoolField(12, false)
+        login.writeMessageField(13, heartbeatStat)
+        login.writeBoolField(14, true)
+        login.writeVarintField(16, 2) // ANDROID_ID auth service
+        login.writeVarintField(17, 1) // network type used by upstream clients
+        return login.data
+    }
+
+    public static func frame(
+        tag: MCSMessageTag,
+        payload: Data,
+        includeVersion: Bool
+    ) -> Data {
+        var frame = Data()
+        if includeVersion {
+            frame.append(mcsVersion)
+        }
+        frame.append(tag.rawValue)
+        var length = ProtoWriter()
+        length.writeRawVarint(UInt64(payload.count))
+        frame.append(length.data)
+        frame.append(payload)
+        return frame
+    }
+
+    public static func decodeFramedPayloadMetadata(
+        _ frame: Data,
+        includesVersion: Bool
+    ) throws -> (tag: UInt8, payloadLength: Int, payloadStartIndex: Data.Index) {
+        var index = frame.startIndex
+        if includesVersion {
+            guard index < frame.endIndex else {
+                throw RingPushSpikeError.truncatedProtobufMessage
+            }
+            index = frame.index(after: index)
+        }
+        guard index < frame.endIndex else {
+            throw RingPushSpikeError.truncatedProtobufMessage
+        }
+        let tag = frame[index]
+        index = frame.index(after: index)
+        let length = try ProtoReader.varintLengthPrefixedPayloadLength(frame, startingAt: index)
+        return (tag, length.length, length.nextIndex)
+    }
+
+    public static func decodeDataMessageStanza(_ data: Data) throws -> FCMDataMessage {
+        let fields = try ProtoReader.parse(data)
+        var appData: [String: String] = [:]
+        for nested in fields.values(for: 7) {
+            guard case let .lengthDelimited(appDataBytes) = nested,
+                  let keyValue = try? ProtoReader.parse(appDataBytes),
+                  let key = keyValue.firstString(1),
+                  let value = keyValue.firstString(2) else {
+                continue
+            }
+            appData[key] = value
+        }
+        return FCMDataMessage(
+            appData: appData,
+            persistentID: fields.firstString(9),
+            rawData: fields.firstLengthDelimited(21)
+        )
+    }
+
+    public static func encodeDataMessageStanzaForTesting(
+        appData: [String: String],
+        persistentID: String,
+        rawData: Data
+    ) -> Data {
+        var message = ProtoWriter()
+        for key in appData.keys.sorted() {
+            var nested = ProtoWriter()
+            nested.writeStringField(1, key)
+            nested.writeStringField(2, appData[key] ?? "")
+            message.writeMessageField(7, nested)
+        }
+        message.writeStringField(9, persistentID)
+        message.writeLengthDelimitedField(21, rawData)
+        return message.data
+    }
+
+    #if canImport(Network)
+    /// Compile-level proof that iOS can open the TLS/TCP shape required by MCS.
+    /// The returned connection is intentionally not started by the spike.
+    public static func makeUnstartedMCSConnection() throws -> NWConnection {
+        guard let port = NWEndpoint.Port(rawValue: UInt16(RingFCMEndpoints.mcsPort)) else {
+            throw RingPushSpikeError.invalidNetworkPort
+        }
+        return NWConnection(
+            host: NWEndpoint.Host(RingFCMEndpoints.mcsHost),
+            port: port,
+            using: .tls
+        )
+    }
+    #endif
+}
