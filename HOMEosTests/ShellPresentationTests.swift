@@ -378,6 +378,7 @@ struct ShellPresentationTests {
         let doorbellDetail = try #require(presentation.detailsByDeviceID[SampleHomeData.frontDoorbell.id])
 
         #expect(doorbellDetail.integrationKind == .ring)
+        #expect(tile(named: "Front Doorbell", in: presentation)?.integrationKind == .ring)
         #expect(doorbellDetail.events.map(\.kind) == [.motion])
         #expect(doorbellDetail.events.first?.summary?.contains("delayed history") == true)
         #expect(doorbellDetail.events.first?.occurredAt == SampleHomeData.referenceDate.addingTimeInterval(-120))

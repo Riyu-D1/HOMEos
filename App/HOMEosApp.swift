@@ -26,11 +26,13 @@ struct HOMEosApp: App {
                             startupError: model.startupError,
                             integrationSettingsCoordinator: nil,
                             askHomeCoordinator: model.sampleAskHomeCoordinator,
+                            ringMediaCoordinator: model.sampleRingMediaCoordinator,
                             aiProviderSettingsContent: nil,
                             diagnosticsContent: diagnostics
                         )
                     } else if let integrationSettingsCoordinator = model.integrationSettingsCoordinator,
                               let askHomeCoordinator = model.askHomeCoordinator,
+                              let ringMediaCoordinator = model.ringMediaCoordinator,
                               let aiProviderSettingsCoordinator = model.aiProviderSettingsCoordinator {
                         LiveShellRootContainer(
                             shellModel: shellModel,
@@ -38,6 +40,7 @@ struct HOMEosApp: App {
                             startupError: model.startupError,
                             integrationSettingsCoordinator: integrationSettingsCoordinator,
                             askHomeCoordinator: askHomeCoordinator,
+                            ringMediaCoordinator: ringMediaCoordinator,
                             aiProviderSettingsCoordinator: aiProviderSettingsCoordinator,
                             diagnosticsContent: diagnostics
                         )
@@ -81,6 +84,7 @@ final class HOMEosAppModel: ObservableObject {
     @Published private(set) var shellModel: HomeStoreShellModel?
     @Published private(set) var integrationSettingsCoordinator: IntegrationSettingsCoordinator?
     @Published private(set) var askHomeCoordinator: AskHomeCoordinator?
+    @Published private(set) var ringMediaCoordinator: RingMediaCoordinator?
     @Published private(set) var aiProviderSettingsCoordinator: AIProviderSettingsCoordinator?
     @Published private(set) var startupMessage: String?
     @Published private(set) var startupError: String?
@@ -88,6 +92,7 @@ final class HOMEosAppModel: ObservableObject {
     let usesSampleUI = CommandLine.arguments.contains("--sample-ui")
     lazy var sampleShellModel = SampleShellModel()
     lazy var sampleAskHomeCoordinator = AskHomeCoordinator(operations: .readOnlySample())
+    lazy var sampleRingMediaCoordinator = RingMediaCoordinator.disabled()
 
     private var startupTask: Task<Void, Never>?
     private var lifecycleTask: Task<Void, Never>?
@@ -117,7 +122,9 @@ final class HOMEosAppModel: ObservableObject {
             guard let self, let store = self.store else { return }
             if foreground {
                 await store.applicationDidEnterForeground()
+                ringMediaCoordinator?.resumeVisibleMedia()
             } else {
+                await ringMediaCoordinator?.clearInMemoryMedia()
                 await store.applicationDidEnterBackground()
             }
         }
@@ -152,12 +159,21 @@ final class HOMEosAppModel: ObservableObject {
             let aiProviderSettingsCoordinator = AIProviderSettingsCoordinator(
                 backend: HomeControllerAIProviderSettingsBackend(controller: controller)
             )
+            // One app-wide narrow Ring media boundary. It uses only the three
+            // documented adapter-specific helpers through HomeController lookup;
+            // views receive this coordinator/value state, never the adapter.
+            let ringMediaCoordinator = RingMediaCoordinator(
+                service: RingMediaService(
+                    backend: HomeControllerRingMediaBackend(controller: controller)
+                )
+            )
 
             self.controller = controller
             self.store = store
             self.shellModel = shellModel
             self.integrationSettingsCoordinator = integrationSettingsCoordinator
             self.askHomeCoordinator = askHomeCoordinator
+            self.ringMediaCoordinator = ringMediaCoordinator
             self.aiProviderSettingsCoordinator = aiProviderSettingsCoordinator
 
             enqueueLifecycleTransition(foreground: isInForeground)

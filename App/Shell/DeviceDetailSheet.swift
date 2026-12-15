@@ -48,12 +48,33 @@ enum DeviceDetailSheetAlert: Identifiable {
 struct DeviceDetailSheet: View {
     let detail: ShellDeviceDetailPresentation
     let actions: ShellActions
+    let ringMediaCoordinator: RingMediaCoordinator
 
     @Environment(\.presentationMode) private var presentationMode
     @Environment(\.sizeCategory) private var sizeCategory
     @State private var activeAlert: DeviceDetailSheetAlert?
 
     private static let favouriteFootnote = "Favourites are stored only in this app on this iPad. They do not sync to other devices."
+
+    private var ringMediaContent: AnyView? {
+        guard detail.device.supports(.camera) else { return nil }
+        if ringMediaCoordinator.isEnabled,
+           RingMediaEligibility.supportsSnapshot(device: detail.device, explicitIntegrationKind: detail.integrationKind)
+               || RingMediaEligibility.supportsEventHistory(device: detail.device, explicitIntegrationKind: detail.integrationKind) {
+            return AnyView(
+                RingCameraMediaDetailView(
+                    device: detail.device,
+                    integrationKind: detail.integrationKind,
+                    now: detail.now,
+                    coordinator: ringMediaCoordinator
+                )
+            )
+        }
+        if detail.sampleNotice != nil, detail.integrationKind == .ring {
+            return AnyView(RingSampleCameraMediaNotice())
+        }
+        return nil
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -73,7 +94,8 @@ struct DeviceDetailSheet: View {
                 } : nil,
                 onDismissFailure: detail.commandFailure == nil ? nil : {
                     dismissCommandFailure()
-                }
+                },
+                additionalMediaContent: ringMediaContent
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

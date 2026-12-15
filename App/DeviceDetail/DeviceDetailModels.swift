@@ -629,32 +629,64 @@ enum DeviceDetailPresentation {
         integrationKind: IntegrationKind? = nil
     ) -> [ReadOnlyValueRow] {
         let isRing = resolvedIntegrationKind(device: device, explicit: integrationKind) == .ring
+        let isSampleDevice = device.metadata["homeos.sample"] == "true"
         let liveDetail: String
         if capability.supportsLiveStream {
             liveDetail = "The integration reports live-stream capability, but no live-view surface is attached here."
         } else if device.metadata["ring.liveViewDisabled"] == "true" {
-            liveDetail = "Live view is disabled in Ring settings and isn’t available in HOMEos."
+            liveDetail = "Ring reports live view is disabled for this camera. Live view isn’t available in HOMEos."
         } else if isRing {
-            liveDetail = "Ring live view isn’t available in HOMEos."
+            liveDetail = "Live view isn’t available in HOMEos. It is being assessed separately."
         } else {
             liveDetail = "Live view isn’t available for this camera."
         }
 
         let snapshotDetail: String
-        if capability.supportsSnapshot {
+        if capability.supportsSnapshot, isRing, isSampleDevice {
+            snapshotDetail = "Sample mode does not fetch snapshots; no fake snapshot is shown."
+        } else if capability.supportsSnapshot, isRing {
+            snapshotDetail = "HOMEos can fetch a still snapshot on demand. It is never live view. Availability can depend on connection, subscription and encryption."
+        } else if capability.supportsSnapshot {
             snapshotDetail = "Snapshot access is adapter-specific and never implies live view. Availability can depend on connection, subscription and encryption."
         } else {
             snapshotDetail = "Snapshot isn’t available for this camera."
         }
 
         var recordingDetail: String
-        if capability.supportsRecordingHistory {
+        if capability.supportsRecordingHistory, isRing, isSampleDevice {
+            recordingDetail = "Sample mode does not fetch recordings; no fake recording is shown."
+        } else if capability.supportsRecordingHistory, isRing {
+            recordingDetail = "Eligible Ring events may offer recording playback. Availability depends on connection, subscription and encryption."
+        } else if capability.supportsRecordingHistory {
             recordingDetail = "Recording history depends on connection, subscription and encryption."
+        } else if isRing && device.metadata["ring.recordingSubscriptionInactive"] == "true" {
+            recordingDetail = "Recording isn’t available for this camera. Ring reports no active recording subscription."
         } else {
             recordingDetail = "Recording isn’t available for this camera."
         }
+        if device.metadata["ring.videoEndToEndEncryption"] == "true" {
+            recordingDetail += " Ring reports video end-to-end encryption. Encrypted recordings can’t be played in HOMEos; older unencrypted recordings may remain available."
+        }
         if device.metadata["ring.edgeLocalStorage"] == "true" {
             recordingDetail += " Ring Edge/local storage can affect availability."
+        }
+
+        let snapshotValue: String
+        if !capability.supportsSnapshot {
+            snapshotValue = "Unavailable"
+        } else if isRing && isSampleDevice {
+            snapshotValue = "Not fetched in sample"
+        } else {
+            snapshotValue = isRing ? "Available on demand" : "Adapter-specific"
+        }
+
+        let recordingValue: String
+        if !capability.supportsRecordingHistory {
+            recordingValue = "Unavailable"
+        } else if isRing && isSampleDevice {
+            recordingValue = "Not fetched in sample"
+        } else {
+            recordingValue = isRing ? "Depends on event/access" : "Depends on subscription"
         }
 
         return [
@@ -668,14 +700,14 @@ enum DeviceDetailPresentation {
             ReadOnlyValueRow(
                 id: "camera.snapshot",
                 title: "Snapshot",
-                value: capability.supportsSnapshot ? "Adapter-specific" : "Unavailable",
+                value: snapshotValue,
                 detail: snapshotDetail,
                 symbolName: SymbolCatalog.spec(for: .camera).inactiveName
             ),
             ReadOnlyValueRow(
                 id: "camera.recording",
                 title: "Recording",
-                value: capability.supportsRecordingHistory ? "Depends on subscription" : "Unavailable",
+                value: recordingValue,
                 detail: recordingDetail,
                 symbolName: SymbolCatalog.spec(for: .camera).inactiveName
             )

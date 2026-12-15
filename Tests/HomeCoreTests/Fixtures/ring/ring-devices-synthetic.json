@@ -33,7 +33,11 @@
           "cv_processing_enabled": null,
           "local_storage_enabled": false
         },
-        "server_settings": { "ring_media_server_enabled": true }
+        "server_settings": { "ring_media_server_enabled": true },
+        "video_settings": {
+          "encryption_enabled": false,
+          "encryption_method": 1
+        }
       },
       "owner": {
         "id": 1,
@@ -89,7 +93,11 @@
           "cv_processing_enabled": null,
           "local_storage_enabled": true
         },
-        "server_settings": { "ring_media_server_enabled": false }
+        "server_settings": { "ring_media_server_enabled": false },
+        "video_settings": {
+          "encryption_enabled": true,
+          "encryption_method": 1
+        }
       },
       "owner": {
         "id": 1,

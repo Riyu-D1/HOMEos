@@ -117,8 +117,11 @@ public struct RingAPIClient: Sendable {
         components?.queryItems = [URLQueryItem(name: "disable_redirect", value: "true")]
         guard let url = components?.url else { throw RingError.invalidResponse("Invalid Ring recording URL") }
         let object = try await jsonGET(url: url, accessToken: accessToken, hardwareID: hardwareID, operation: "Ring recording URL fetch")
-        guard let urlString = object["url"]?.stringValue, let recordingURL = URL(string: urlString) else {
-            throw RingError.invalidResponse("Ring recording response did not contain a URL")
+        guard let urlString = object["url"]?.stringValue,
+              let recordingURL = URL(string: urlString),
+              recordingURL.scheme?.lowercased() == "https",
+              recordingURL.host != nil else {
+            throw RingError.invalidResponse("Ring recording response did not contain a valid HTTPS URL")
         }
         return recordingURL
     }

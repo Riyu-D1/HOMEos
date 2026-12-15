@@ -9,12 +9,35 @@ struct DeviceTileView: View {
     let tile: DeviceTilePresentation
     let actions: ShellActions
     let opensDetail: () -> Void
+    /// Capability-specific shell media content. The color argument is the
+    /// tile's already-resolved accessible secondary text color, so media status
+    /// text remains truthful on active/bright fills without the media view
+    /// owning tile-fill policy.
+    let mediaContent: ((Color) -> AnyView?)?
+    let mediaAccessibilityValue: String?
+    let mediaStateText: String?
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.layoutDirection) private var layoutDirection
+
+    init(
+        tile: DeviceTilePresentation,
+        actions: ShellActions,
+        opensDetail: @escaping () -> Void,
+        mediaContent: ((Color) -> AnyView?)? = nil,
+        mediaAccessibilityValue: String? = nil,
+        mediaStateText: String? = nil
+    ) {
+        self.tile = tile
+        self.actions = actions
+        self.opensDetail = opensDetail
+        self.mediaContent = mediaContent
+        self.mediaAccessibilityValue = mediaAccessibilityValue
+        self.mediaStateText = mediaStateText
+    }
 
     private var appearance: ThemeAppearance {
         ThemeAppearance(colorScheme: colorScheme)
@@ -93,7 +116,7 @@ struct DeviceTileView: View {
         .buttonStyle(.homeosTile(state: tile.visualState))
         .contentShape(TileBodyHitRegionShape(layoutDirection: layoutDirection))
         .accessibilityLabel(tile.accessibilityLabel)
-        .accessibilityValue(tile.accessibilityValue)
+        .accessibilityValue(mediaAccessibilityValue ?? tile.accessibilityValue)
         .accessibilityHint(tile.accessibilityHint)
         .accessibilityIdentifier("shell.tile.body.\(tile.id.rawValue)")
     }
@@ -106,6 +129,11 @@ struct DeviceTileView: View {
                 .frame(height: Theme.Tile.symbolSize)
             Spacer()
                 .frame(height: 10)
+            if let mediaContent, let resolvedMediaContent = mediaContent(textResolution.secondaryText.color) {
+                resolvedMediaContent
+                Spacer()
+                    .frame(height: 10)
+            }
             Text(tile.device.name)
                 .font(.headline)
                 .foregroundColor(textResolution.primaryText.color)
@@ -134,7 +162,7 @@ struct DeviceTileView: View {
                 foreground: textResolution.secondaryText
             )
         } else {
-            Text(tile.stateText)
+            Text(mediaStateText ?? tile.stateText)
                 .font(.callout)
                 .foregroundColor(textResolution.secondaryText.color)
                 .multilineTextAlignment(.leading)

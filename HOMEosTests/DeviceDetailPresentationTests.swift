@@ -288,9 +288,9 @@ struct DeviceDetailPresentationTests {
         let rows = DeviceDetailPresentation.cameraRows(device: device, capability: capability)
         #expect(rows[0].title == "Live view")
         #expect(rows[0].value == "Unavailable")
-        #expect(rows[0].detail == "Ring live view isn’t available in HOMEos.")
-        #expect(rows[1].value == "Adapter-specific")
-        #expect(rows[2].value == "Depends on subscription")
+        #expect(rows[0].detail == "Live view isn’t available in HOMEos. It is being assessed separately.")
+        #expect(rows[1].value == "Available on demand")
+        #expect(rows[2].value == "Depends on event/access")
     }
 
     @Test func reportedLiveStreamCapabilityIsNotMisrepresentedAsWiredMedia() {
@@ -305,7 +305,7 @@ struct DeviceDetailPresentationTests {
         let capability = CameraCapability(supportsSnapshot: false, supportsLiveStream: false, supportsRecordingHistory: false)
         let device = makeDeviceDetailFixture(capabilities: [.camera(capability)], integrationID: "opaque.instance")
         let rows = DeviceDetailPresentation.cameraRows(device: device, capability: capability, integrationKind: .ring)
-        #expect(rows[0].detail == "Ring live view isn’t available in HOMEos.")
+        #expect(rows[0].detail == "Live view isn’t available in HOMEos. It is being assessed separately.")
     }
 
     @Test func unsupportedSnapshotAndRecordingAreExplicit() {
@@ -326,7 +326,45 @@ struct DeviceDetailPresentationTests {
             metadata: ["ring.liveViewDisabled": "true"]
         )
         let rows = DeviceDetailPresentation.cameraRows(device: device, capability: capability)
-        #expect(rows[0].detail == "Live view is disabled in Ring settings and isn’t available in HOMEos.")
+        #expect(rows[0].detail == "Ring reports live view is disabled for this camera. Live view isn’t available in HOMEos.")
+    }
+
+    @Test func inactiveRingSubscriptionIsNamedInRecordingCapabilityCopy() {
+        let capability = CameraCapability(supportsSnapshot: true, supportsLiveStream: false, supportsRecordingHistory: false)
+        let device = makeDeviceDetailFixture(
+            capabilities: [.camera(capability)],
+            integrationID: "ring.main",
+            metadata: ["ring.recordingSubscriptionInactive": "true"]
+        )
+        let rows = DeviceDetailPresentation.cameraRows(device: device, capability: capability)
+        #expect(rows[2].detail == "Recording isn’t available for this camera. Ring reports no active recording subscription.")
+    }
+
+    @Test func ringEncryptionMetadataIsExplainedWithoutClaimingEveryRecordingIsMissing() {
+        let capability = CameraCapability(supportsSnapshot: true, supportsLiveStream: false, supportsRecordingHistory: true)
+        let device = makeDeviceDetailFixture(
+            capabilities: [.camera(capability)],
+            integrationID: "ring.main",
+            metadata: ["ring.videoEndToEndEncryption": "true"]
+        )
+        let rows = DeviceDetailPresentation.cameraRows(device: device, capability: capability, integrationKind: .ring)
+        #expect(rows[2].detail?.contains("Ring reports video end-to-end encryption") == true)
+        #expect(rows[2].detail?.contains("Encrypted recordings can’t be played in HOMEos") == true)
+        #expect(rows[2].detail?.contains("older unencrypted recordings may remain available") == true)
+    }
+
+    @Test func sampleRingCameraDoesNotClaimMediaIsFetched() {
+        let capability = CameraCapability(supportsSnapshot: true, supportsLiveStream: false, supportsRecordingHistory: true)
+        let device = makeDeviceDetailFixture(
+            capabilities: [.camera(capability)],
+            integrationID: "sample.ring",
+            metadata: ["homeos.sample": "true"]
+        )
+        let rows = DeviceDetailPresentation.cameraRows(device: device, capability: capability, integrationKind: .ring)
+        #expect(rows[1].value == "Not fetched in sample")
+        #expect(rows[1].detail == "Sample mode does not fetch snapshots; no fake snapshot is shown.")
+        #expect(rows[2].value == "Not fetched in sample")
+        #expect(rows[2].detail == "Sample mode does not fetch recordings; no fake recording is shown.")
     }
 
     @Test func ringEventUsesAgeAndDelayContext() {

@@ -15,6 +15,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
     let startupError: String?
     let integrationSettingsCoordinator: IntegrationSettingsCoordinator?
     let askHomeCoordinator: AskHomeCoordinator
+    let ringMediaCoordinator: RingMediaCoordinator
     let aiProviderSettingsContent: AnyView?
     let diagnosticsContent: DiagnosticsContent
 
@@ -54,6 +55,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                 DeviceDetailSheetHost(
                     shellModel: shellModel,
                     deviceID: selected.id,
+                    ringMediaCoordinator: ringMediaCoordinator,
                     dismiss: {
                         selectedDevice = nil
                     }
@@ -178,7 +180,8 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                 focusRoom: focus,
                 gridOrientation: gridOrientation,
                 actions: shellModel.actions,
-                opensDetail: openDevice
+                opensDetail: openDevice,
+                ringMediaCoordinator: ringMediaCoordinator
             )
             // The merged overlay measures the exact rendered bar and reserves
             // that bottom inset itself. Dashboard content no longer carries a
@@ -199,7 +202,8 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                 presentation: shellModel.presentation.favourites,
                 gridOrientation: gridOrientation,
                 actions: shellModel.actions,
-                opensDetail: openDevice
+                opensDetail: openDevice,
+                ringMediaCoordinator: ringMediaCoordinator
             )
         case .activity:
             ShellActivityView(
@@ -248,11 +252,16 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
 private struct DeviceDetailSheetHost<ShellModel: ShellPresentationProviding>: View {
     @ObservedObject var shellModel: ShellModel
     let deviceID: DeviceID
+    let ringMediaCoordinator: RingMediaCoordinator
     let dismiss: () -> Void
 
     var body: some View {
         if let detail = shellModel.presentation.detailsByDeviceID[deviceID] {
-            DeviceDetailSheet(detail: detail, actions: shellModel.actions)
+            DeviceDetailSheet(
+                detail: detail,
+                actions: shellModel.actions,
+                ringMediaCoordinator: ringMediaCoordinator
+            )
         } else {
             VStack(spacing: Theme.Spacing.sectionSpacing) {
                 Spacer()
@@ -279,6 +288,7 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
     let startupError: String?
     let integrationSettingsCoordinator: IntegrationSettingsCoordinator
     let askHomeCoordinator: AskHomeCoordinator
+    let ringMediaCoordinator: RingMediaCoordinator
     let aiProviderSettingsCoordinator: AIProviderSettingsCoordinator
     let diagnosticsContent: DiagnosticsContent
 
@@ -289,6 +299,7 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
             startupError: startupError,
             integrationSettingsCoordinator: integrationSettingsCoordinator,
             askHomeCoordinator: askHomeCoordinator,
+            ringMediaCoordinator: ringMediaCoordinator,
             aiProviderSettingsContent: AnyView(
                 AIProviderSettingsCoordinatorView(coordinator: aiProviderSettingsCoordinator)
                     .navigationTitle("AI provider")
