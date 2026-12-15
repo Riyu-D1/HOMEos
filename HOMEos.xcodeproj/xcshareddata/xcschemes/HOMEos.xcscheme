@@ -61,6 +61,11 @@
                BlueprintName = "HOMEosUITests"
                ReferencedContainer = "container:HOMEos.xcodeproj">
             </BuildableReference>
+            <SkippedTests>
+               <Test
+                  Identifier = "HOMEosVisualScreenshotTests">
+               </Test>
+            </SkippedTests>
          </TestableReference>
       </Testables>
       <CommandLineArguments>

@@ -6,10 +6,10 @@ This repository is the complete handoff source for the next session. Do not rely
 
 ## Current state — 2026-12-14
 
-- `main` is `8eacacc` (merge of PR #68). Everything through #68 is in: the backend stack, the backend refinements (#39–#47) and the frontend shell implementation/accessibility polish (#48–#68). A few numbers were closed as superseded duplicates rather than merged directly (#34/#55/#59 superseded by #35/#56/#60); no open pre-frontend work remains. GitHub Actions CI passed on `main` at this head (the `macos-build-test-ios` job: generated-project drift check, `swift build`, `swift test`, iPad-simulator `xcodebuild test`, unsigned IPA build, simulator smoke test).
+- `main` is `c177a5b` (merge of PR #69, a documentation-only handoff update). Product code through #68 is in: the backend stack, the backend refinements (#39–#47) and the frontend shell implementation/accessibility polish (#48–#68). A few numbers were closed as superseded duplicates rather than merged directly (#34/#55/#59 superseded by #35/#56/#60); no open pre-frontend work remains. GitHub Actions CI passed on `main` at the #68 product-code head (the `macos-build-test-ios` job: generated-project drift check, `swift build`, `swift test`, iPad-simulator `xcodebuild test`, unsigned IPA build, simulator smoke test).
 - **The app is now the product shell, not a diagnostics host.** It boots the live SwiftUI dashboard (sidebar navigation, room-grouped device grid, favourites, summary capsules, activity timeline, integrations management, settings, floating Ask HOMEos bar, device detail sheets) over the single `HomeStore`/`HomeController` write path. The plain diagnostics controller remains behind **Settings → Advanced → Diagnostics** and as the startup-failure fallback. Launching with `--sample-ui` selects the deterministic read-only sample presentation used by UI tests; production installs never do.
 - **Not merged / not verified, do not overclaim:**
-  - F9 visual-review/screenshot harness is in progress locally; nothing is committed.
+  - The F9 visual-review/screenshot harness is implemented and locally simulator-verified on `devin/f9-visual-screenshots` but is not yet merged to `main`; its captures are review evidence only, not owner visual signoff or physical-device validation.
   - No physical iPad mini 4/TrollStore installation has ever been performed. Runtime Swift-library compatibility, real iPadOS 15.8 behaviour, local-network permission, Keychain entitlements, memory/thermal/battery behaviour and actual device control from the iPad are all unverified.
   - Live-account validation is still narrow: Tapo LAN discovery/list plus P100 power/L900 brightness verified from the macOS CLI on 2026-12-13; Hive positive login/device state and Ring positive account/device behaviour remain fixture-only. No AI provider has been contacted with a real key.
 - Frontend milestone detail with per-PR verification evidence is in `docs/progress.md` (“Frontend shell milestones”). Architecture layering (HomeCore/HomeAppCore/shell responsibilities, single write path, sample-mode truthfulness, AI flow) is in `docs/architecture.md` section 14A. The backend/UI boundary remains `docs/frontend-contract.md`; visual/interaction authority is `docs/design/design-system.md`.
@@ -61,6 +61,15 @@ xcodebuild test -project HOMEos.xcodeproj -scheme HOMEos \
 
 `scripts/select-ipad-simulator.py` prefers the exact iPad mini 5 device type — the same 1024×768 point size as the iPad mini 4 target — on the newest available iOS runtime, creates a `HOMEos iPad mini 5 size` simulator when none exists, and falls back to any available iPad only when that exact-size type is unavailable.
 
+Opt-in visual-review capture matrix:
+
+```bash
+./scripts/capture-visual-screenshots.sh                  # full 14-pass/34-PNG matrix
+./scripts/capture-visual-screenshots.sh landscape-dark   # selected pass(es)
+```
+
+The capture matrix uses the dedicated `HOMEosVisualScreenshots` scheme and deterministic read-only sample shell; the ordinary `HOMEos` scheme skips it. Review artifacts and logs stay under ignored `build/visual-screenshots/`. They are local simulator evidence, not committed baselines or physical-device validation.
+
 End-to-end scripts:
 
 ```bash
@@ -78,7 +87,7 @@ The simulator smoke test builds the app, verifies the linker-embedded entitlemen
 
 ## Next concrete steps, in order
 
-1. Finish the F9 visual-review/screenshot harness; do not claim it until merged and verified.
+1. Review and merge the F9 visual-review/screenshot harness branch; do not claim it as mainline until merged. Use its captures for human visual review, but do not treat them as physical-device validation.
 2. Physical validation on the owner's iPad mini 4 through TrollStore per `docs/trollstore-debug-install.md`: first-launch shell behaviour, local-network permission timing, sign-in restoration, safe-control confirmation, foreground soak with diagnostics memory/battery/thermal counters, Wi-Fi drop/recovery, foreground/background recovery, plus the design-system section-14 hardware gates (SF Symbols, composited contrast, AX sizes, VoiceOver, A8 performance budgets).
 3. Live-account validation: valid Hive login/SMS/remembered-device/Beekeeper behaviour and valid Ring login/device/history behaviour through `homecore-cli` (credentials typed into interactive terminal prompts only, never chat), then the same through the app UI after physical install. Use `HOMECORE_CAPTURE_DIR` outside the repository for sanitized diagnostic captures.
 4. Broader Tapo live coverage beyond the narrow verified paths: colour/light-effect writes, energy metering, hub/child/TRV behaviour, device churn/IP changes, iPad-local UDP discovery.

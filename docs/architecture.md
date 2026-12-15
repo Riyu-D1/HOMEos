@@ -978,6 +978,6 @@ The CLI must be used against the user's real devices before claiming live suppor
 4. Ring native adapter: auth/session/devices/history/media metadata and documented realtime/live-view limits.
 5. AI provider layer and deterministic confirmations.
 6. iOS build/IPA script/CI/progress and frontend contract documentation.
-7. App shell: design-system foundations, `HomeAppCore` app model, integrations/detail/activity/Ask components, landscape-first dashboard shell, settings wiring and truthful summary capsules — merged through PR #67; simulator-validated only, with accessibility polish, the visual-review harness and all physical-hardware validation still open at that point.
+7. App shell: design-system foundations, `HomeAppCore` app model, integrations/detail/activity/Ask components, landscape-first dashboard shell, settings wiring and truthful summary capsules — merged through PR #67; accessibility polish merged through PR #68. The F9 visual capture harness is separate simulator-only review evidence; all physical-hardware validation remains open.
 
 No milestone is “done” merely because it compiles; progress docs must distinguish fixture-tested, live-tested and untested behaviour. Milestone 7 is implemented and merged but not yet validated on the physical iPad mini 4, so its performance/honesty budgets remain acceptance targets rather than verified results.

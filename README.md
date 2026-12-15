@@ -81,6 +81,15 @@ xcodebuild test \
   -derivedDataPath build/xcode-ui-test/DerivedData
 ```
 
+Visual-review captures are explicitly opt-in and are not part of the ordinary `HOMEos` UI-test scheme. The capture harness uses the deterministic read-only sample shell, the dedicated `HOMEosVisualScreenshots` scheme, and device-level appearance/accessibility overrides. It validates that every expected test passed and that the exported PNG names, counts, exact dimensions and orientations match the deterministic matrix before reporting success:
+
+```bash
+./scripts/capture-visual-screenshots.sh                  # full matrix
+./scripts/capture-visual-screenshots.sh landscape-dark   # selected pass(es)
+```
+
+Review artifacts are written under ignored `build/visual-screenshots/artifacts/` and logs under `build/visual-screenshots/logs/`. They are local simulator review evidence, not committed baselines and not physical iPad mini 4 validation.
+
 End-to-end scripts:
 
 ```bash
