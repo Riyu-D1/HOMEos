@@ -57,7 +57,13 @@ targets:
     scheme:
       testTargets:
         - HOMEosTests
-        - HOMEosUITests
+        - name: HOMEosUITests
+          skippedTests:
+            # The visual capture matrix is an explicit review harness, not a
+            # product assertion suite. It runs through the dedicated
+            # HOMEosVisualScreenshots scheme/scripts instead of every ordinary
+            # test invocation.
+            - HOMEosVisualScreenshotTests
 
   HOMEosTests:
     type: bundle.unit-test
@@ -102,3 +108,21 @@ targets:
         PROVISIONING_PROFILE_SPECIFIER: ""
         DEAD_CODE_STRIPPING: YES
         TEST_TARGET_NAME: HOMEos
+
+# Dedicated opt-in scheme for the visual-review capture matrix. The ordinary
+# HOMEos scheme skips HOMEosVisualScreenshotTests so local/CI product UI tests
+# do not pay the screenshot-matrix cost.
+schemes:
+  HOMEosVisualScreenshots:
+    build:
+      targets:
+        HOMEos: all
+    test:
+      config: Debug
+      macroExpansion: HOMEos
+      captureScreenshotsAutomatically: false
+      preferredScreenCaptureFormat: screenshots
+      targets:
+        - name: HOMEosUITests
+          selectedTests:
+            - HOMEosVisualScreenshotTests

@@ -10,7 +10,7 @@ The backend target is iOS/iPadOS 15.0. HomeCore is Swift concurrency (`async`/`a
 
 ## 1. Startup and lifecycle
 
-Use `HomeController` as the facade. Direct adapter access is allowed only for interactive authentication and explicitly documented adapter-specific Hive schedule and Ring media helpers.
+Use `HomeController` as the facade. Direct adapter access is allowed only for interactive authentication and explicitly documented adapter-specific Hive schedule/holiday-mode and Ring media helpers.
 
 ```swift
 let controller = try await HomeController.makeDefault()
@@ -451,7 +451,7 @@ Health may include a redacted message, retry time and affected capabilities. Do 
 - Interactive Cognito login may require SMS 2FA and remembered-device registration.
 - Canonical internal temperature is Celsius. Fahrenheit account conversion occurs at the adapter boundary.
 - Current implementation covers mapped heating/TRV control, hot water, active plugs, supported lights, contact sensors and motion sensors.
-- Weekly heating/TRV and hot-water schedule read/replace is implemented through the adapter-specific helpers below. Heat on Demand is exposed as `.heatOnDemand` only on heating products that report `props.autoBoost`; writes send `autoBoost` as `ENABLED`/`DISABLED`, matching pyhive/Home Assistant. TRV `autoBoost` fields are inputs to that zone-level feature, not separate TRV controls. Sense safety events, alarm/siren panel semantics and Hive actions are not implemented.
+- Weekly heating/TRV and hot-water schedule read/replace plus account-level holiday mode are implemented through the adapter-specific helpers below. Heat on Demand is exposed as `.heatOnDemand` only on heating products that report `props.autoBoost`; writes send `autoBoost` as `ENABLED`/`DISABLED`, matching pyhive/Home Assistant. The `.heatOnDemandEnabled` state reads the feature setting echoed in `state.autoBoost`; `props.autoBoost.active` only means a heat-on-demand boost is firing right now (the owner's live thermostat reports the feature ENABLED while `active` is false whenever idle) and is used only as a fallback when a product does not echo the setting. TRV `autoBoost` fields are inputs to that zone-level feature, not separate TRV controls. Sense safety events, alarm/siren panel semantics and Hive actions are not implemented.
 
 
 #### Hive weekly schedules
@@ -514,6 +514,33 @@ For file interchange and `homecore-cli schedule hive ... --set-file`, use the JS
 
 All seven lowercase weekday arrays must be present in that JSON. The CLI requires `--yes` for replacement.
 
+#### Hive holiday mode
+
+Holiday mode is adapter-specific **account/home-level** state, not a device capability and not a `DeviceCommand`. Do not attach it to a thermostat card as though it were per-device state. Cast the configured adapter to the public protocol:
+
+```swift
+if let hive = adapter as? any HiveHolidayModeAdapter {
+    let current = try await hive.holidayMode()
+    try await hive.scheduleHolidayMode(startsAt: start, endsAt: end, temperatureCelsius: 12)
+    try await hive.cancelHolidayMode()
+}
+```
+
+`POST` replaces any existing holiday window; there is no patch operation. `scheduleHolidayMode` therefore means schedule/replace. Cancellation affects the whole home. Require explicit user confirmation before either write even though these calls are outside the generic sensitive-command model.
+
+Truthful state semantics:
+
+- `HiveHolidayMode.enabled` and `.active` are retained separately because Hive reports both. The derived `status` is `.active` when `active` is true, `.scheduled` when it is enabled but not yet active, and `.off` when neither flag is true.
+- Disabled or otherwise partial Hive responses can retain, omit or null out window/temperature fields. Optional values remain optional; the backend does not invent dates or temperatures, and a completely empty state or missing `enabled`/`active` booleans is malformed rather than reported as safely off.
+- `startsAt` and `endsAt` are absolute-instant `Date` values decoded from epoch milliseconds. They are not minute offsets and are not converted through the account timezone.
+- Scheduling validates that the end is after the start and validates the temperature against Hive's physical 5–32 °C heating range. Upstream live evidence indicates Hive accepts a start already in the past even though its own app UI disallows that, so HomeCore does not invent an additional start-must-be-future requirement; its core window invariant is end-after-start.
+- Internal values are canonical Celsius. Fahrenheit-labelled accounts convert only at the adapter wire boundary, matching thermostat/schedule handling. If holiday mode is read/scheduled before normal discovery has populated the account unit, the adapter performs a whole-home fetch first rather than silently assuming Celsius.
+- Writes use the same Cognito freshness/unauthorized re-authentication/retry semantics as other Hive writes. After an accepted write the adapter forces a whole-home refresh and then verifies the authoritative holiday endpoint; scheduling compares the stored window/temperature and cancellation requires both booleans false. A verification mismatch or failure throws instead of claiming success.
+- Empty or near-empty write response bodies such as `{}` are tolerated because the endpoint is verified afterwards. Read responses still must contain truthful state.
+- Hive remains delayed cloud polling, not realtime. A successful write can change heating behaviour immediately at the cloud, but ordinary device-state presentation still has the normal polling/staleness constraints.
+
+`homecore-cli holiday hive [--json]` is a read-only inspection command. Holiday writes are deliberately not exposed through the CLI in this milestone; if a write command is added later it must use the same explicit `--yes` gate as other sensitive writes.
+
 ### Ring
 
 - Native reverse-engineered cloud baseline only.
@@ -548,6 +575,7 @@ Public errors are typed but still need UI copy. Important categories:
 - `CommandValidationError.unsupportedCapability` — device does not expose the capability;
 - `CommandValidationError.invalidValue` — value outside capability/ecosystem constraints;
 - `HiveScheduleValidationError` — incomplete/malformed weekly schedule input or a heating/hot-water kind mismatch;
+- `HiveHolidayModeValidationError` — inverted, non-finite or unrepresentable holiday window values or a temperature outside Hive's physical heating range;
 - `AICommandParseError` — malformed/unsupported provider command JSON;
 - `AIProviderError` — provider HTTP/schema failure;
 - `HomeCoreError.commandRejected` — expired/rejected confirmation, excessive/unknown AI command proposal or empty prompt;
@@ -574,9 +602,9 @@ These are product gaps, not hidden functionality.
 ## 13. UI implementation rules
 
 1. Use `HomeController` for snapshots, rooms, commands, refresh and lifecycle.
-2. Use adapter objects directly only for interactive authentication, the documented Hive schedule helpers and the documented Ring media/history helpers.
+2. Use adapter objects directly only for interactive authentication, the documented Hive schedule/holiday-mode helpers and the documented Ring media/history helpers.
 3. Render controls from capabilities, never product-name guesses.
-4. Require explicit confirmation for sensitive direct commands, Hive schedule replacement and every AI confirmation; render exact stored AI commands before approval.
+4. Require explicit confirmation for sensitive direct commands, Hive schedule replacement, Hive holiday-mode scheduling/cancellation and every AI confirmation; render exact stored AI commands before approval.
 5. Show polling delay/staleness and degraded health honestly.
 6. Never write secrets to UserDefaults, files, SQLite, logs, analytics or the repository.
 7. Keep the UI value-type oriented and small enough for the iPad mini 4/A8/2 GB RAM target; avoid unbounded event/model copies in memory.

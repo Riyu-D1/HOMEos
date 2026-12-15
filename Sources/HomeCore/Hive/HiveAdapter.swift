@@ -11,7 +11,7 @@ struct HiveDeviceContext: Sendable {
     var accountTimeZoneIdentifier: String
 }
 
-public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, SigningOutAdapter, HiveSchedulingAdapter {
+public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, SigningOutAdapter, HiveSchedulingAdapter, HiveHolidayModeAdapter {
     public typealias Sleep = @Sendable (TimeInterval) async -> Void
 
     public let integrationID: IntegrationID
@@ -40,6 +40,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     private var pendingChallenge: JSONValue?
     private var pendingPassword: String?
     private var contexts: [DeviceID: HiveDeviceContext] = [:]
+    private var accountTemperatureUnit = "C"
     private var pollingTask: Task<Void, Never>?
     private var lastWholeHomeFetchAt: Date?
     private var started = false
@@ -184,6 +185,55 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         try await replaceSchedule(deviceID: deviceID, schedule: schedule, kind: .hotWater, supportedProductTypes: ["hotwater"])
     }
 
+    public func holidayMode() async throws -> HiveHolidayMode {
+        try await ensureAccountTemperatureUnitLoaded()
+        let response = try await authorizedHolidayRequest { client, idToken in
+            try await client.getHolidayMode(idToken: idToken)
+        }
+        return try HiveHolidayModeCodec.decode(response, temperatureUnit: holidayTemperatureUnit)
+    }
+
+    public func scheduleHolidayMode(startsAt: Date, endsAt: Date, temperatureCelsius: Double) async throws {
+        // Reuse the value model's validation. Upstream live evidence shows Hive itself
+        // accepts a past start, so HOMEos validates ordering/range but does not invent
+        // an additional start-must-be-future rule.
+        _ = try HiveHolidayMode.scheduled(startsAt: startsAt, endsAt: endsAt, temperatureCelsius: temperatureCelsius)
+        try await ensureAccountTemperatureUnitLoaded()
+        let startMilliseconds = HiveHolidayModeCodec.epochMilliseconds(for: startsAt)
+        let endMilliseconds = HiveHolidayModeCodec.epochMilliseconds(for: endsAt)
+        let wireTemperature = HiveHolidayModeCodec.celsiusToHiveWireTemperature(temperatureCelsius, unit: holidayTemperatureUnit)
+        _ = try await authorizedHolidayRequest { client, idToken in
+            try await client.setHolidayMode(
+                idToken: idToken,
+                startMilliseconds: startMilliseconds,
+                endMilliseconds: endMilliseconds,
+                temperature: wireTemperature
+            )
+        }
+        _ = try await fetchWholeHome(force: true)
+        let verified = try await holidayMode()
+        guard verified.enabled || verified.active,
+              let verifiedStartsAt = verified.startsAt,
+              let verifiedEndsAt = verified.endsAt,
+              HiveHolidayModeCodec.epochMilliseconds(for: verifiedStartsAt) == startMilliseconds,
+              HiveHolidayModeCodec.epochMilliseconds(for: verifiedEndsAt) == endMilliseconds,
+              let verifiedTemperature = verified.temperatureCelsius,
+              abs(verifiedTemperature - temperatureCelsius) <= 0.01 else {
+            throw HiveError.api("Hive accepted the holiday-mode write but verification did not match")
+        }
+    }
+
+    public func cancelHolidayMode() async throws {
+        _ = try await authorizedHolidayRequest { client, idToken in
+            try await client.cancelHolidayMode(idToken: idToken)
+        }
+        _ = try await fetchWholeHome(force: true)
+        let verified = try await holidayMode()
+        guard !verified.enabled && !verified.active else {
+            throw HiveError.api("Hive accepted the holiday-mode cancellation but verification did not match")
+        }
+    }
+
     public func beginAuthentication(_ input: AuthenticationInput) async throws -> AuthenticationContinuation {
         guard case .usernamePassword(let username, let password) = input else {
             return .needsPassword(prompt: "Enter the Hive account username and password")
@@ -268,6 +318,8 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         pendingPassword = nil
         pendingAuthService = nil
         contexts = [:]
+        accountTemperatureUnit = "C"
+        lastWholeHomeFetchAt = nil
         let emptySession: HiveStoredSession? = nil
         try await credentialStore.setValue(emptySession, for: credentialKey())
         publishHealth(.notConfigured)
@@ -371,6 +423,8 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         guard productCount > 0, deviceCount > 0 else {
             throw HiveError.reauthenticationRequired
         }
+        accountTemperatureUnit = response["user"]?["temperatureUnit"]?.stringValue ?? "C"
+        let accountTimeZoneIdentifier = response["user"]?["timezone"]?.stringValue ?? TimeZone.current.identifier
         let mapped = HiveDeviceMapper.devices(from: response, integrationID: integrationID)
         if mapped.isEmpty {
             contexts = [:]
@@ -379,7 +433,6 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             return []
         }
 
-        let accountTimeZoneIdentifier = response["user"]?["timezone"]?.stringValue ?? TimeZone.current.identifier
         var devices: [Device] = []
         var newContexts: [DeviceID: HiveDeviceContext] = [:]
         for item in mapped {
@@ -576,6 +629,37 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                     throw CommandValidationError.invalidValue("Hive heating schedule target must be \(trimmedNumber(thermostat.minimumCelsius))...\(trimmedNumber(thermostat.maximumCelsius)) °C")
                 }
             }
+        }
+    }
+
+    private var holidayTemperatureUnit: String {
+        contexts.values.first?.temperatureUnit ?? accountTemperatureUnit
+    }
+
+    private func ensureAccountTemperatureUnitLoaded() async throws {
+        if storedSession == nil {
+            // Adapter operations normally happen after start(), but holiday mode is
+            // account-level and can be useful immediately after restoration/login.
+            // Load the persisted session with the same epoch protection as other
+            // credential mutations rather than silently using the Celsius fallback.
+            let epoch = credentialEpoch
+            let loadedSession = try await loadSession()
+            guard credentialEpoch == epoch else { throw HiveError.reauthenticationRequired }
+            storedSession = loadedSession
+        }
+        guard lastWholeHomeFetchAt == nil else { return }
+        _ = try await fetchWholeHome(force: true)
+    }
+
+    private func authorizedHolidayRequest(_ operation: @Sendable (HiveAPIClient, String) async throws -> JSONValue) async throws -> JSONValue {
+        let epoch = credentialEpoch
+        let session = try await ensureFreshSession()
+        do {
+            return try await operation(apiClient(), session.tokens.idToken)
+        } catch HiveError.unauthorized {
+            try await retryLogin(expectedEpoch: epoch)
+            let refreshedSession = try await ensureFreshSession()
+            return try await operation(apiClient(), refreshedSession.tokens.idToken)
         }
     }
 

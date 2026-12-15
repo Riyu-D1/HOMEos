@@ -19,6 +19,7 @@
   `xcodebuild build -project HOMEos.xcodeproj -scheme HOMEos -destination 'generic/platform=iOS Simulator' -derivedDataPath build/xcode-simulator/DerivedData CODE_SIGNING_ALLOWED=NO`
 - Run the app UI tests on a dynamically selected iPad simulator:
   `xcodebuild test -project HOMEos.xcodeproj -scheme HOMEos -destination "platform=iOS Simulator,id=$(python3 scripts/select-ipad-simulator.py)" -derivedDataPath build/xcode-ui-test/DerivedData`
+- Capture opt-in visual-review screenshots with `./scripts/capture-visual-screenshots.sh` (or pass individual capture names). Artifacts stay under ignored `build/visual-screenshots/`; the ordinary `HOMEos` scheme skips these capture tests and the dedicated `HOMEosVisualScreenshots` scheme selects them.
 - Run the simulator smoke test with `./scripts/test-ios-simulator.sh`; it must print the exact `HOMEOS_SIMULATOR_TEST: PASS` result.
 - Build the TrollStore package with `./scripts/build-unsigned-ipa.sh`; output belongs at `build/unsigned-ipa/HOMEos-unsigned.ipa`.
 - Regenerate the original app icon with `swift scripts/render-app-icon.swift` when its drawing intentionally changes.

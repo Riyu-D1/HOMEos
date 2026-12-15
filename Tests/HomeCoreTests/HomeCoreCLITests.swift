@@ -50,6 +50,8 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
     private(set) var capturedOneTimeCode: String?
     private let heatingScheduleFixture: HiveWeeklySchedule?
     private let hotWaterScheduleFixture: HiveWeeklySchedule?
+    private let holidayModeFixture: HiveHolidayMode?
+    private let automationSnapshotFixture: DeviceAutomationSnapshot?
     private(set) var replacedHeatingSchedules: [HiveWeeklySchedule] = []
     private(set) var replacedHotWaterSchedules: [HiveWeeklySchedule] = []
     var initialContinuation: AuthenticationContinuation
@@ -59,7 +61,9 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         devices: [Device],
         initialContinuation: AuthenticationContinuation = .authenticated,
         heatingSchedule: HiveWeeklySchedule? = nil,
-        hotWaterSchedule: HiveWeeklySchedule? = nil
+        hotWaterSchedule: HiveWeeklySchedule? = nil,
+        holidayMode: HiveHolidayMode? = nil,
+        automationSnapshot: DeviceAutomationSnapshot? = nil
     ) {
         self.kind = kind
         integrationID = IntegrationID(rawValue: "\(kind.rawValue).test")
@@ -67,6 +71,8 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         self.initialContinuation = initialContinuation
         heatingScheduleFixture = heatingSchedule
         hotWaterScheduleFixture = hotWaterSchedule
+        holidayModeFixture = holidayMode
+        automationSnapshotFixture = automationSnapshot
     }
 
     func start() async throws {
@@ -149,9 +155,89 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         }
         return device
     }
+
+    func holidayMode() async throws -> HiveHolidayMode {
+        guard let holidayModeFixture else { throw HomeCoreError.unsupported("No holiday-mode fixture") }
+        return holidayModeFixture
+    }
+
+    func scheduleHolidayMode(startsAt: Date, endsAt: Date, temperatureCelsius: Double) async throws {
+        throw HomeCoreError.unsupported("The CLI test adapter does not write holiday mode")
+    }
+
+    func cancelHolidayMode() async throws {
+        throw HomeCoreError.unsupported("The CLI test adapter does not write holiday mode")
+    }
 }
 
-extension FakeCLIAdapter: HiveSchedulingAdapter {}
+extension FakeCLIAdapter: HiveSchedulingAdapter, HiveHolidayModeAdapter {}
+
+extension FakeCLIAdapter: DeviceAutomationControllingAdapter {
+    func automationSnapshot(deviceID: DeviceID) async throws -> DeviceAutomationSnapshot {
+        guard let automationSnapshotFixture else { throw HomeCoreError.unsupported("No automation fixture") }
+        return automationSnapshotFixture
+    }
+
+    func addScheduleRule(_ rule: DeviceScheduleRule, deviceID: DeviceID) async throws -> DeviceScheduleRule {
+        throw HomeCoreError.unsupported("Schedule writes are not implemented by the CLI fixture")
+    }
+
+    func editScheduleRule(_ rule: DeviceScheduleRule, deviceID: DeviceID) async throws {
+        throw HomeCoreError.unsupported("Schedule writes are not implemented by the CLI fixture")
+    }
+
+    func removeScheduleRules(ids: [String], deviceID: DeviceID) async throws {
+        throw HomeCoreError.unsupported("Schedule writes are not implemented by the CLI fixture")
+    }
+
+    func removeAllScheduleRules(deviceID: DeviceID) async throws {
+        throw HomeCoreError.unsupported("Schedule writes are not implemented by the CLI fixture")
+    }
+
+    func setScheduleEnabled(_ enabled: Bool, deviceID: DeviceID) async throws {
+        throw HomeCoreError.unsupported("Schedule writes are not implemented by the CLI fixture")
+    }
+
+    func addCountdownTimer(delaySeconds: Int, desiredStates: [String: JSONValue], deviceID: DeviceID) async throws -> DeviceCountdownRule {
+        throw HomeCoreError.unsupported("Timer writes are not implemented by the CLI fixture")
+    }
+
+    func editCountdownTimer(_ rule: DeviceCountdownRule, deviceID: DeviceID) async throws {
+        throw HomeCoreError.unsupported("Timer writes are not implemented by the CLI fixture")
+    }
+
+    func removeCountdownTimers(ids: [String], deviceID: DeviceID) async throws {
+        throw HomeCoreError.unsupported("Timer writes are not implemented by the CLI fixture")
+    }
+
+    func removeAllCountdownTimers(deviceID: DeviceID) async throws {
+        throw HomeCoreError.unsupported("Timer writes are not implemented by the CLI fixture")
+    }
+
+    func replaceCountdownTimer(delaySeconds: Int, desiredStates: [String: JSONValue], deviceID: DeviceID) async throws -> DeviceCountdownRule {
+        throw HomeCoreError.unsupported("Timer writes are not implemented by the CLI fixture")
+    }
+
+    func addAwayModeRule(_ rule: DeviceAwayModeRule, deviceID: DeviceID) async throws -> DeviceAwayModeRule {
+        throw HomeCoreError.unsupported("Away-mode writes are not implemented by the CLI fixture")
+    }
+
+    func editAwayModeRule(_ rule: DeviceAwayModeRule, deviceID: DeviceID) async throws {
+        throw HomeCoreError.unsupported("Away-mode writes are not implemented by the CLI fixture")
+    }
+
+    func removeAwayModeRules(ids: [String], deviceID: DeviceID) async throws {
+        throw HomeCoreError.unsupported("Away-mode writes are not implemented by the CLI fixture")
+    }
+
+    func removeAllAwayModeRules(deviceID: DeviceID) async throws {
+        throw HomeCoreError.unsupported("Away-mode writes are not implemented by the CLI fixture")
+    }
+
+    func setAwayModeEnabled(_ enabled: Bool, deviceID: DeviceID) async throws {
+        throw HomeCoreError.unsupported("Away-mode writes are not implemented by the CLI fixture")
+    }
+}
 
 struct HomeCoreCLITests {
     private func fixtureDevice(capabilities: [Capability] = [.power(PowerCapability())]) -> Device {
@@ -295,6 +381,108 @@ struct HomeCoreCLITests {
         #expect(acceptedCode == 0)
         #expect(await adapter.replacedHeatingSchedules == [schedule])
         #expect(recorder.output.contains("completed"))
+    }
+
+    @Test func hiveHolidayReadPrintsTruthfulTextState() async throws {
+        let mode = try HiveHolidayMode.scheduled(
+            startsAt: Date(timeIntervalSince1970: 1_783_006_500),
+            endsAt: Date(timeIntervalSince1970: 1_783_296_000),
+            temperatureCelsius: 12
+        )
+        let adapter = FakeCLIAdapter(kind: .hive, devices: [], holidayMode: mode)
+        let recorder = CLIRecorder()
+
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["holiday", "hive"])
+
+        #expect(code == 0)
+        #expect(await adapter.startCount == 1)
+        #expect(recorder.output.contains("status=scheduled"))
+        #expect(recorder.output.contains("enabled=true"))
+        #expect(recorder.output.contains("active=false"))
+        #expect(recorder.output.contains("temperature=12C"))
+        #expect(!recorder.output.contains("start=unknown"))
+    }
+
+    @Test func hiveHolidayReadCanEmitCanonicalJSON() async throws {
+        let mode = try HiveHolidayMode.scheduled(
+            startsAt: Date(timeIntervalSince1970: 1_783_006_500.123),
+            endsAt: Date(timeIntervalSince1970: 1_783_296_000.456),
+            temperatureCelsius: 12.5
+        )
+        let adapter = FakeCLIAdapter(kind: .hive, devices: [], holidayMode: mode)
+        let recorder = CLIRecorder()
+
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["holiday", "hive", "--json"])
+
+        #expect(code == 0)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { valueDecoder in
+            let container = try valueDecoder.singleValueContainer()
+            let text = try container.decode(String.self)
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            guard let date = formatter.date(from: text) else {
+                throw DecodingError.dataCorruptedError(in: container, debugDescription: "Invalid fractional ISO-8601 date")
+            }
+            return date
+        }
+        let decoded = try decoder.decode(HiveHolidayMode.self, from: Data(recorder.output.utf8))
+        #expect(decoded.enabled == mode.enabled)
+        #expect(decoded.active == mode.active)
+        #expect(decoded.temperatureCelsius == mode.temperatureCelsius)
+        #expect(abs((decoded.startsAt ?? .distantPast).timeIntervalSince1970 - (mode.startsAt ?? .distantPast).timeIntervalSince1970) < 0.0005)
+        #expect(abs((decoded.endsAt ?? .distantPast).timeIntervalSince1970 - (mode.endsAt ?? .distantPast).timeIntervalSince1970) < 0.0005)
+    }
+
+    @Test func tapoAutomationPrintsHumanReadableRuleSummary() async {
+        let snapshot = DeviceAutomationSnapshot(
+            schedule: DeviceScheduleRuleList(isEnabled: true, maximumRules: 32, rules: [
+                DeviceScheduleRule(
+                    id: "S1",
+                    isEnabled: true,
+                    time: .clock(hour: 7, minute: 30),
+                    repeatDays: .weekdays,
+                    desiredStates: ["on": .bool(true), "brightness": .number(80)]
+                )
+            ]),
+            countdown: DeviceCountdownRuleList(isEnabled: false, maximumRules: 1, rules: []),
+            awayMode: DeviceAwayModeRuleList(isEnabled: false, maximumRules: 1, rules: [
+                DeviceAwayModeRule(
+                    id: "A1",
+                    isEnabled: false,
+                    startTime: .sunset(offsetMinutes: -15),
+                    endTime: .clock(hour: 23, minute: 0),
+                    repeatDays: .everyDay,
+                    frequency: 5
+                )
+            ])
+        )
+        let adapter = FakeCLIAdapter(kind: .tapo, devices: [fixtureDevice()], automationSnapshot: snapshot)
+        let recorder = CLIRecorder()
+
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["automation", "tapo", "Kitchen Plug"])
+
+        #expect(code == 0)
+        #expect(recorder.output.contains("schedule\tenabled=true\tmax=32\trules=1"))
+        #expect(recorder.output.contains("S1\tenabled\t07:30\tweekdays\tstates=brightness=80,on=true"))
+        #expect(recorder.output.contains("timer\tenabled=false\tmax=1\trules=0"))
+        #expect(recorder.output.contains("A1\tdisabled\tsunset-15m to 23:00\tdaily\tfrequency=5"))
+    }
+
+    @Test func tapoAutomationCanEmitCanonicalJSON() async throws {
+        let snapshot = DeviceAutomationSnapshot(
+            schedule: DeviceScheduleRuleList(isEnabled: true, maximumRules: 32, rules: [
+                DeviceScheduleRule(id: "S1", time: .clock(hour: 7, minute: 30), repeatDays: .everyDay, desiredStates: ["on": .bool(true)])
+            ])
+        )
+        let adapter = FakeCLIAdapter(kind: .tapo, devices: [fixtureDevice()], automationSnapshot: snapshot)
+        let recorder = CLIRecorder()
+
+        let code = await cli(adapter: adapter, recorder: recorder).run(arguments: ["automation", "tapo", "Kitchen Plug", "--json"])
+
+        #expect(code == 0)
+        let decoded = try JSONDecoder().decode(DeviceAutomationSnapshot.self, from: Data(recorder.output.utf8))
+        #expect(decoded == snapshot)
     }
 
     @Test func controlRejectsDuplicateDeviceNamesInsteadOfChoosingOne() async {
