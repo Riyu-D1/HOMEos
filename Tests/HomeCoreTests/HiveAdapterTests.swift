@@ -205,11 +205,12 @@ actor HiveFixtureCloud {
             return
         }
         if key == "autoBoost" {
-            guard var props = product["props"]?.objectValue else { return }
-            var autoBoost = props["autoBoost"]?.objectValue ?? [:]
-            autoBoost["active"] = .bool(value.stringValue == "ENABLED")
-            props["autoBoost"] = .object(autoBoost)
-            product["props"] = .object(props)
+            // Live evidence: the setting echoes in state.autoBoost
+            // ("ENABLED"/"DISABLED"). props.autoBoost.active is a separate
+            // transient firing signal the device drives itself.
+            guard var state = product["state"]?.objectValue else { return }
+            state["autoBoost"] = value
+            product["state"] = .object(state)
         } else {
             guard var state = product["state"]?.objectValue else { return }
             state[key] = value
@@ -799,12 +800,14 @@ struct HiveAdapterTests {
         let enableResult = try await adapter.execute(.setHeatOnDemand(true), on: heating.id)
         #expect(enableResult.status == .completed)
         #expect(enableResult.refreshPerformed)
-        let enabledAutoBoost = try #require(await server.productProps(productID: "heating-synthetic-1", key: "autoBoost"))
-        #expect(enabledAutoBoost["active"]?.boolValue == true)
+        let enabledAutoBoost = try #require(await server.productState(productID: "heating-synthetic-1", key: "autoBoost"))
+        #expect(enabledAutoBoost.stringValue == "ENABLED")
+        let reloadedEnabled = try await adapter.discoverDevices().first { $0.nativeID == "heating-synthetic-1" }
+        #expect(reloadedEnabled?.state[.heatOnDemandEnabled]?.boolValue == true)
 
         _ = try await adapter.execute(.setHeatOnDemand(false), on: heating.id)
-        let disabledAutoBoost = try #require(await server.productProps(productID: "heating-synthetic-1", key: "autoBoost"))
-        #expect(disabledAutoBoost["active"]?.boolValue == false)
+        let disabledAutoBoost = try #require(await server.productState(productID: "heating-synthetic-1", key: "autoBoost"))
+        #expect(disabledAutoBoost.stringValue == "DISABLED")
 
         let posts = await client.requests().filter { $0.method == .post && $0.url.path == "/1.0/nodes/heating/heating-synthetic-1" }
         #expect(posts.count == 2)
