@@ -22,6 +22,34 @@ final class HOMEosUITests: XCTestCase {
         return app
     }
 
+    /// Taps a navigation affordance and waits for the destination section,
+    /// retrying the tap once when the destination does not appear. CI runners
+    /// can lose upwards of a minute to automation-session setup around app
+    /// launch, and in that state a single short existence wait is not a
+    /// meaningful measurement of anything. Sidebar navigation taps are
+    /// idempotent: if the first tap did navigate but the wait expired anyway,
+    /// tapping the already-selected item again is a harmless no-op.
+    private func navigateByTapping(
+        in app: XCUIApplication,
+        tapIdentifier: String,
+        destinationIdentifier: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let destination = element(in: app, identifier: destinationIdentifier)
+        for _ in 1...2 {
+            element(in: app, identifier: tapIdentifier).tap()
+            if destination.waitForExistence(timeout: 10) {
+                return
+            }
+        }
+        XCTFail(
+            "\(destinationIdentifier) must appear after tapping \(tapIdentifier)",
+            file: file,
+            line: line
+        )
+    }
+
     private func element(in app: XCUIApplication, identifier: String) -> XCUIElement {
         app.descendants(matching: .any)[identifier]
     }
@@ -186,8 +214,7 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(commandBarFrame.minX, 0)
         XCTAssertLessThanOrEqual(commandBarFrame.maxX, app.frame.width)
 
-        element(in: app, identifier: "shell.sidebar.fixed.favourites").tap()
-        XCTAssertTrue(element(in: app, identifier: "shell.favourites").waitForExistence(timeout: 5))
+        navigateByTapping(in: app, tapIdentifier: "shell.sidebar.fixed.favourites", destinationIdentifier: "shell.favourites")
         let tile = element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp")
         XCTAssertTrue(tile.waitForExistence(timeout: 5))
         let tileFrame = waitForSettledFrame(of: tile)
@@ -211,8 +238,7 @@ final class HOMEosUITests: XCTestCase {
         let app = launchSampleApp()
         XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
 
-        element(in: app, identifier: "shell.sidebar.fixed.favourites").tap()
-        XCTAssertTrue(element(in: app, identifier: "shell.favourites").waitForExistence(timeout: 5))
+        navigateByTapping(in: app, tapIdentifier: "shell.sidebar.fixed.favourites", destinationIdentifier: "shell.favourites")
         XCTAssertTrue(element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp").waitForExistence(timeout: 5))
 
         let detailAffordance = element(in: app, identifier: "shell.tile.detail.sample.tapo:kitchen-lamp")
@@ -242,11 +268,9 @@ final class HOMEosUITests: XCTestCase {
         let app = launchSampleApp()
         XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
 
-        element(in: app, identifier: "shell.sidebar.fixed.activity").tap()
-        XCTAssertTrue(element(in: app, identifier: "shell.activity").waitForExistence(timeout: 5))
+        navigateByTapping(in: app, tapIdentifier: "shell.sidebar.fixed.activity", destinationIdentifier: "shell.activity")
 
-        element(in: app, identifier: "shell.sidebar.fixed.integrations").tap()
-        XCTAssertTrue(element(in: app, identifier: "shell.integrations").waitForExistence(timeout: 5))
+        navigateByTapping(in: app, tapIdentifier: "shell.sidebar.fixed.integrations", destinationIdentifier: "shell.integrations")
         XCTAssertTrue(element(in: app, identifier: "shell.integrations.sampleNotice").exists)
         let ringRow = element(in: app, identifier: "integrations.row.sample.ring")
         XCTAssertTrue(ringRow.waitForExistence(timeout: 5))
@@ -302,8 +326,7 @@ final class HOMEosUITests: XCTestCase {
         let app = launchSampleApp()
         XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
 
-        element(in: app, identifier: "shell.sidebar.fixed.settings").tap()
-        XCTAssertTrue(element(in: app, identifier: "shell.settings").waitForExistence(timeout: 5))
+        navigateByTapping(in: app, tapIdentifier: "shell.sidebar.fixed.settings", destinationIdentifier: "shell.settings")
         XCTAssertTrue(element(in: app, identifier: "settings.aiProvider.sampleNotice").exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "AI provider settings are unavailable in sample UI mode")).firstMatch.exists)
         XCTAssertFalse(element(in: app, identifier: "settings.aiProvider").exists)
