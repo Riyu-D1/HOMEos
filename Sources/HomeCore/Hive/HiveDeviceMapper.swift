@@ -239,6 +239,10 @@ enum HiveDeviceMapper {
         unit.uppercased() == "F" ? (value - 32) * 5 / 9 : value
     }
 
+    static func hiveTemperatureToCelsius(_ value: Double, unit: String) -> Double {
+        temperatureToCelsius(value, unit: unit)
+    }
+
     static func celsiusToHiveTemperature(_ celsius: Double, unit: String) -> Double {
         unit.uppercased() == "F" ? celsius * 9 / 5 + 32 : celsius
     }
