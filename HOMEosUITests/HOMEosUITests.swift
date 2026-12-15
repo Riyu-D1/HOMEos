@@ -311,9 +311,11 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Weekdays · Turn on"].waitForExistence(timeout: 10))
 
         // Toggling a schedule rule in sample mode surfaces the read-only truth
-        // rather than pretending to write.
+        // rather than pretending to write. The rule rows sit below the fold,
+        // so scroll the sheet until the toggle is genuinely hittable —
+        // existence alone is not enough for a tap to land.
+        scrollDetailSheetUntilVisible(app: app, identifier: "automation.schedule.toggle.sample-schedule-morning")
         let scheduleToggle = element(in: app, identifier: "automation.schedule.toggle.sample-schedule-morning")
-        XCTAssertTrue(scheduleToggle.waitForExistence(timeout: 5))
         scheduleToggle.tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "read-only")).firstMatch.waitForExistence(timeout: 5))
         app.buttons["OK"].tap()
