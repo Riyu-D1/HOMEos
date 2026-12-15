@@ -79,6 +79,7 @@ struct PillSlider: View {
     let onCommit: (Double) -> Void
 
     @State private var model: PillSliderModel
+    @State private var activeDragAxis: PillSliderDragAxis = .undecided
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.colorScheme) private var colorScheme
@@ -197,7 +198,12 @@ struct PillSlider: View {
         }
         .clipShape(shape)
         .contentShape(shape)
-        .gesture(dragGesture(width: width))
+        // The pill lives inside the vertically scrolling detail surface. A
+        // simultaneous direction-locked drag lets a vertical pan continue to
+        // scroll instead of the zero-distance pill gesture capturing the touch
+        // and committing an accidental value on release. Horizontal drags
+        // still manipulate the pill locally and commit once on release.
+        .simultaneousGesture(dragGesture(width: width))
         // Expose the pill as one adjustable control rather than a confusing
         // cluster of decorative endpoint children. The visible endpoint
         // buttons remain real pointer/touch controls; assistive technologies
@@ -253,6 +259,10 @@ struct PillSlider: View {
         DragGesture(minimumDistance: 0)
             .onChanged { gesture in
                 guard !isDisabled else { return }
+                if activeDragAxis == .undecided {
+                    activeDragAxis = PillSliderModel.dragAxis(translation: gesture.translation)
+                }
+                guard activeDragAxis == .horizontal else { return }
                 model.updateDirectManipulation(
                     fraction: PillSliderModel.dragFraction(
                         locationX: gesture.location.x,
@@ -262,8 +272,23 @@ struct PillSlider: View {
                     )
                 )
             }
-            .onEnded { _ in
-                guard !isDisabled else { return }
+            .onEnded { gesture in
+                if activeDragAxis == .undecided {
+                    activeDragAxis = PillSliderModel.dragAxis(translation: gesture.translation)
+                }
+                let finishedAxis = activeDragAxis
+                activeDragAxis = .undecided
+                guard !isDisabled else {
+                    model.cancelDirectManipulation()
+                    return
+                }
+                guard finishedAxis == .horizontal else {
+                    // A vertical pan is the detail surface's scroll gesture.
+                    // It must neither move the committed value nor leave a
+                    // half-active direct manipulation behind.
+                    model.cancelDirectManipulation()
+                    return
+                }
                 commit(model.endDirectManipulation())
             }
     }

@@ -33,7 +33,9 @@ struct ShellPresentationTests {
 
         let climate = try #require(presentation.dashboard.capsules.first { $0.kind == .climate })
         #expect(climate.valueText == "1 heating active")
-        #expect(climate.detailText == "2 devices · 1 unavailable, stale or unknown")
+        // The deterministic hot-water receiver is also a climate device; it
+        // remains separate from the unavailable garden sensor count.
+        #expect(climate.detailText == "3 devices · 1 unavailable, stale or unknown")
         #expect(climate.tone == .warning)
 
         let lights = try #require(presentation.dashboard.capsules.first { $0.kind == .lights })

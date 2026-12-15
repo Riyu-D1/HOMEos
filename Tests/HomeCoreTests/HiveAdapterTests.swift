@@ -396,10 +396,16 @@ struct HiveAdapterTests {
         let devices = try await adapter.discoverDevices()
         let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
         let replacement = try heatingSchedule(targetCelsius: 21.5, starts: [960, 300])
+        let getAllCountBeforeWrite = await server.getAllCount
 
-        try await adapter.replaceHeatingSchedule(deviceID: heating.id, with: replacement)
+        let refreshedHeating = try await adapter.replaceHeatingSchedule(deviceID: heating.id, with: replacement)
 
+        #expect(refreshedHeating.id == heating.id)
         #expect(await server.writeCount == 1)
+        // One forced read validates current product context before the write;
+        // another forced read performs exact post-write verification. Neither
+        // may be satisfied by the adapter's ordinary short-interval cache.
+        #expect(await server.getAllCount == getAllCountBeforeWrite + 2)
         let requests = await client.requests()
         let write = try #require(requests.last { $0.method == .post && $0.url.path == "/1.0/nodes/heating/heating-synthetic-1" })
         let body = try JSONValue.decode(data: try #require(write.body))
@@ -413,6 +419,32 @@ struct HiveAdapterTests {
         await adapter.stop()
     }
 
+
+    @Test func scheduleReplacementValidatesFreshlyRefreshedOfflineDevice() async throws {
+        let server = try HiveFixtureCloud()
+        await server.setProductStateValue(productID: "heating-synthetic-1", key: "schedule", value: rawSchedule(value: .object(["target": .number(20)])))
+        let (adapter, _, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let devices = try await adapter.discoverDevices()
+        let heating = try #require(devices.first { $0.nativeID == "heating-synthetic-1" })
+        #expect(heating.connectivity == .online)
+
+        // The destructive write path must not validate against this just-read
+        // discovery snapshot if Hive reports the device offline immediately
+        // before replacement. Its own forced pre-write read must win.
+        await server.setDeviceOnline(deviceID: "thermostat-synthetic-1", online: false)
+        do {
+            try await adapter.replaceHeatingSchedule(deviceID: heating.id, with: heatingSchedule(targetCelsius: 21.5))
+            Issue.record("Expected freshly offline schedule replacement to be rejected")
+        } catch let error as HomeCoreError {
+            guard case .deviceUnavailable = error else {
+                Issue.record("Expected deviceUnavailable, got \(error)")
+                return
+            }
+        }
+        #expect(await server.writeCount == 0)
+        await adapter.stop()
+    }
 
     @Test func scheduleWriteFailsWhenHiveAcceptsButDoesNotStoreIt() async throws {
         let server = try HiveFixtureCloud()
@@ -464,8 +496,9 @@ struct HiveAdapterTests {
         let hotWater = try #require(devices.first { $0.nativeID == "hotwater-synthetic-1" })
         let replacement = try hotWaterSchedule(isOn: true, starts: [600, 300])
 
-        try await adapter.replaceHotWaterSchedule(deviceID: hotWater.id, with: replacement)
+        let refreshedHotWater = try await adapter.replaceHotWaterSchedule(deviceID: hotWater.id, with: replacement)
 
+        #expect(refreshedHotWater.id == hotWater.id)
         #expect(await server.writeCount == 1)
         let requests = await client.requests()
         let write = try #require(requests.last { $0.method == .post && $0.url.path == "/1.0/nodes/hotwater/hotwater-synthetic-1" })
@@ -544,6 +577,23 @@ struct HiveAdapterTests {
         #expect(await server.getAllCount == 2)
         try await adapter.refreshAll()
         #expect(await server.getAllCount == 2)
+        await adapter.stop()
+    }
+
+    @Test func explicitScheduleDataRefreshBypassesPollCoalescing() async throws {
+        let server = try HiveFixtureCloud()
+        let (adapter, _, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        _ = try await adapter.discoverDevices()
+        #expect(await server.getAllCount == 2)
+
+        try await adapter.refreshScheduleData()
+        #expect(await server.getAllCount == 3)
+
+        // Ordinary adapter refresh remains coalesced for polling/duplicate
+        // foreground refresh; only the destructive-schedule path bypasses it.
+        try await adapter.refreshAll()
+        #expect(await server.getAllCount == 3)
         await adapter.stop()
     }
 

@@ -460,11 +460,25 @@ Weekly schedules are adapter-specific value APIs, not generic capabilities and n
 
 ```swift
 if let hive = adapter as? any HiveSchedulingAdapter {
-    let heating = try await hive.heatingSchedule(deviceID: device.id)
-    try await hive.replaceHeatingSchedule(deviceID: device.id, with: editedHeating)
+    // Explicit destructive-schedule surfaces use this forced whole-home read
+    // rather than a recently coalesced poll snapshot. Ordinary polling/manual
+    // adapter refresh keeps its existing coalescing behaviour.
+    let refreshedDevices = try await hive.refreshScheduleData()
+    let currentDevice = refreshedDevices.first { $0.id == device.id } ?? device
 
-    let hotWater = try await hive.hotWaterSchedule(deviceID: device.id)
-    try await hive.replaceHotWaterSchedule(deviceID: device.id, with: editedHotWater)
+    let heating = try await hive.heatingSchedule(deviceID: currentDevice.id)
+    let heatingDeviceAfterWrite = try await hive.replaceHeatingSchedule(
+        deviceID: currentDevice.id,
+        with: editedHeating
+    )
+
+    let hotWater = try await hive.hotWaterSchedule(deviceID: currentDevice.id)
+    let hotWaterDeviceAfterWrite = try await hive.replaceHotWaterSchedule(
+        deviceID: currentDevice.id,
+        with: editedHotWater
+    )
+    // Use the returned after-write snapshots, rather than the pre-edit device,
+    // for any mode/range context shown after a successful replacement.
 }
 ```
 
@@ -474,8 +488,9 @@ Important semantics:
 
 - `timeZoneIdentifier` comes from the Hive account payload when available. Hive minute offsets are local schedule times; HomeCore does not convert them to UTC or perform DST arithmetic.
 - Canonical values are Celsius even for a Fahrenheit-labelled Hive account; conversion happens only at the adapter wire boundary.
-- Replacement is whole-week only. There is no partial day/slot patch API.
-- The adapter sends the nested weekly JSON Hive expects, performs an immediate forced whole-home refresh, and compares the stored normalized week exactly. If Hive accepts the write but does not store it, the call throws instead of claiming success.
+- Replacement is whole-week only. There is no partial day/slot patch API. It is also not a merge or compare-and-swap: changes made elsewhere after the last confirmed load are overwritten if the reviewed replacement succeeds, so destructive confirmation must state that consequence honestly.
+- `refreshScheduleData()` is the explicit schedule-surface refresh escape hatch: it forces a whole-home network read and returns the refreshed device snapshots so current mode/range context does not depend on poll timing. It does not change ordinary `refreshAll()` coalescing semantics.
+- Before writing, the adapter performs its own forced whole-home refresh so product type, online state and heating range validation use current context. It then sends the nested weekly JSON Hive expects, performs another immediate forced whole-home refresh, and compares the stored normalized week exactly. If Hive accepts the write but does not store it, the call throws instead of claiming success. On success the replacement methods return the device snapshot observed by that post-write verification refresh, so UI mode/range context is not reused from a stale pre-edit snapshot.
 - Require explicit user confirmation before replacing either schedule. These are sensitive household-behaviour changes even though they are outside the generic sensitive-command model.
 - Empty/missing upstream schedule objects are reported as unsupported/malformed rather than inventing a week.
 - A pyhive-style now/next/later derivation is available as pure backend model logic:
@@ -488,7 +503,7 @@ if let progression = heating.nowNextLater() {
 }
 ```
 
-  Each `HiveScheduleOccurrence` contains the weekday, original slot, absolute `startsAt` and `endsAt`. The week is interpreted in `timeZoneIdentifier` (falling back to the device timezone only if that identifier is invalid); `Date` values remain absolute instants for UI formatting. A slot starting exactly at the current minute is already `now`. `nowNextLater(at:)` returns `nil` only if calendar construction fails for an otherwise validated week; treat nil as unavailable rather than inventing a slot. DST/clock-change behaviour follows `Calendar` in the account timezone and needs real-device validation. Occurrences are generated directly around the query instant, so a slot rolled across a clock change cannot become active before it starts. If a nonexistent spring-forward minute resolves onto a real later slot, the exact real slot wins and the zero-length duplicate is omitted; a nonexistent minute without a real collision keeps Calendar's forward-shifted instant. Autumn repeated minutes use Calendar's first occurrence. The derivation is pure schedule arithmetic: it does not imply the product is currently in schedule mode, so the UI must still inspect the thermostat/hot-water mode before presenting it as active behaviour.
+  Each `HiveScheduleOccurrence` contains the weekday, original slot, absolute `startsAt` and `endsAt`. The week is interpreted in `timeZoneIdentifier` (falling back to the device timezone only if that identifier is invalid); `Date` values remain absolute instants for UI formatting. A slot starting exactly at the current minute is already `now`. `nowNextLater(at:)` returns `nil` only if calendar construction fails for an otherwise validated week; treat nil as unavailable rather than inventing a slot. DST/clock-change behaviour follows `Calendar` in the account timezone and needs real-device validation. Occurrences are generated directly around the query instant, so a slot rolled across a clock change cannot become active before it starts. If a nonexistent spring-forward minute resolves onto a real later slot, the exact real slot wins and the zero-length duplicate is omitted; a nonexistent minute without a real collision keeps Calendar's forward-shifted instant. Autumn repeated minutes use Calendar's first occurrence. The derivation is pure schedule arithmetic: it does not imply the product is currently in schedule mode, so the UI must still inspect the thermostat/hot-water mode and the device's online/reachable state before presenting it as active behaviour.
 
 For file interchange and `homecore-cli schedule hive ... --set-file`, use the JSON emitted by `homecore-cli schedule hive ... --json`. It is the `Codable` form of `HiveWeeklySchedule`; slot values use keys such as:
 

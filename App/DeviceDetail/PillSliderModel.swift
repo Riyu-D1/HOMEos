@@ -19,6 +19,16 @@ struct PillSliderCommit: Equatable, Sendable {
     var source: PillSliderCommitSource
 }
 
+/// Direction lock for a drag that begins on the large horizontal pill inside
+/// a vertically scrolling detail surface. Vertical movement must remain a
+/// scroll gesture rather than being interpreted as a value change merely
+/// because the user's finger started on the pill.
+enum PillSliderDragAxis: String, Equatable, Sendable {
+    case undecided
+    case horizontal
+    case vertical
+}
+
 /// Pure pill-slider stepping, clamping, direct-manipulation and commit
 /// semantics. The SwiftUI control is a thin rendering shell over this model so
 /// the owner-required "update locally while dragging, commit once on release"
@@ -108,6 +118,30 @@ struct PillSliderModel: Equatable, Sendable {
     static func fraction(forValue value: Double, minimum: Double, maximum: Double) -> Double {
         guard maximum > minimum else { return 0 }
         return min(max((value - minimum) / (maximum - minimum), 0), 1)
+    }
+
+    /// Resolves the initial direction of a pill drag without consuming a
+    /// vertical detail-scroll gesture. A small dead zone avoids classifying
+    /// ordinary touch jitter; once the dead zone is crossed, horizontal motion
+    /// must be clearly dominant before the pill starts moving its value. Ties
+    /// and mostly vertical diagonals deliberately favour scrolling: a missed
+    /// first horizontal point is recoverable, while an accidental thermostat
+    /// or brightness proposal caused by trying to scroll is not.
+    static func dragAxis(
+        translation: CGSize,
+        decisionDistance: CGFloat = 8,
+        horizontalDominanceRatio: CGFloat = 1.25
+    ) -> PillSliderDragAxis {
+        let horizontal = abs(translation.width)
+        let vertical = abs(translation.height)
+        guard horizontal.isFinite,
+              vertical.isFinite,
+              decisionDistance.isFinite,
+              horizontalDominanceRatio.isFinite else {
+            return .undecided
+        }
+        guard max(horizontal, vertical) >= decisionDistance else { return .undecided }
+        return horizontal > vertical * horizontalDominanceRatio ? .horizontal : .vertical
     }
 
     /// Converts a drag x-position inside the pill track into a normalized

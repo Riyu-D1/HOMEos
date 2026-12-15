@@ -23,6 +23,12 @@ struct DeviceDetailView: View {
     let formatters: DeviceDetailFormatters
     let now: Date
     let onPropose: (DeviceCommandProposal) -> Void
+    /// Adapter-specific Hive schedule entries already filtered through the
+    /// capability/integration boundary by the shell. They are values plus an
+    /// explicit open intent; no adapter or coordinator crosses into the
+    /// reusable detail component.
+    let scheduleEntries: [HiveScheduleEntry]
+    let onOpenSchedule: ((HiveScheduleEntry) -> Void)?
     /// Shell-owned recovery affordances for the already-redacted failure copy.
     /// They are callbacks rather than backend access, preserving the component's
     /// shell-agnostic proposal/execution-state contract. A nil retry means the
@@ -41,6 +47,8 @@ struct DeviceDetailView: View {
         formatters: DeviceDetailFormatters = .default,
         now: Date = Date(),
         onPropose: @escaping (DeviceCommandProposal) -> Void,
+        scheduleEntries: [HiveScheduleEntry] = [],
+        onOpenSchedule: ((HiveScheduleEntry) -> Void)? = nil,
         onRetryFailure: (() -> Void)? = nil,
         onDismissFailure: (() -> Void)? = nil
     ) {
@@ -52,6 +60,8 @@ struct DeviceDetailView: View {
         self.formatters = formatters
         self.now = now
         self.onPropose = onPropose
+        self.scheduleEntries = scheduleEntries
+        self.onOpenSchedule = onOpenSchedule
         self.onRetryFailure = onRetryFailure
         self.onDismissFailure = onDismissFailure
     }
@@ -84,13 +94,18 @@ struct DeviceDetailView: View {
                             executionState: executionState,
                             formatters: formatters,
                             now: now,
-                            onPropose: onPropose
+                            onPropose: onPropose,
+                            scheduleEntry: section.kind == .thermostat
+                                ? scheduleEntries.first { $0.kind == .heating }
+                                : (section.kind == .hotWater ? scheduleEntries.first { $0.kind == .hotWater } : nil),
+                            onOpenSchedule: onOpenSchedule
                         )
                     }
                 }
             }
             .padding(Theme.Detail.outerPadding)
         }
+        .accessibilityIdentifier("deviceDetail.scroll")
         .deviceDetailSurface()
         // Local draft state (colour/boost/hot-water adjustments) belongs to
         // this device identity. If a future shell reuses the same detail view

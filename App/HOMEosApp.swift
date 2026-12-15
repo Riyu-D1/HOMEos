@@ -25,11 +25,13 @@ struct HOMEosApp: App {
                             startupMessage: model.startupMessage,
                             startupError: model.startupError,
                             integrationSettingsCoordinator: nil,
+                            hiveScheduleCoordinator: model.sampleHiveScheduleCoordinator,
                             askHomeCoordinator: model.sampleAskHomeCoordinator,
                             aiProviderSettingsContent: nil,
                             diagnosticsContent: diagnostics
                         )
                     } else if let integrationSettingsCoordinator = model.integrationSettingsCoordinator,
+                              let hiveScheduleCoordinator = model.hiveScheduleCoordinator,
                               let askHomeCoordinator = model.askHomeCoordinator,
                               let aiProviderSettingsCoordinator = model.aiProviderSettingsCoordinator {
                         LiveShellRootContainer(
@@ -37,6 +39,7 @@ struct HOMEosApp: App {
                             startupMessage: model.startupMessage,
                             startupError: model.startupError,
                             integrationSettingsCoordinator: integrationSettingsCoordinator,
+                            hiveScheduleCoordinator: hiveScheduleCoordinator,
                             askHomeCoordinator: askHomeCoordinator,
                             aiProviderSettingsCoordinator: aiProviderSettingsCoordinator,
                             diagnosticsContent: diagnostics
@@ -80,6 +83,7 @@ final class HOMEosAppModel: ObservableObject {
     @Published private(set) var store: HomeStore?
     @Published private(set) var shellModel: HomeStoreShellModel?
     @Published private(set) var integrationSettingsCoordinator: IntegrationSettingsCoordinator?
+    @Published private(set) var hiveScheduleCoordinator: HiveScheduleCoordinator?
     @Published private(set) var askHomeCoordinator: AskHomeCoordinator?
     @Published private(set) var aiProviderSettingsCoordinator: AIProviderSettingsCoordinator?
     @Published private(set) var startupMessage: String?
@@ -88,6 +92,15 @@ final class HOMEosAppModel: ObservableObject {
     let usesSampleUI = CommandLine.arguments.contains("--sample-ui")
     lazy var sampleShellModel = SampleShellModel()
     lazy var sampleAskHomeCoordinator = AskHomeCoordinator(operations: .readOnlySample())
+    /// Deterministic sample schedules are explicitly read-only. The sample
+    /// backend never imitates or records a destructive replacement write.
+    lazy var sampleHiveScheduleCoordinator = HiveScheduleCoordinator(
+        backend: SampleHiveScheduleBackend(),
+        readOnly: true,
+        readOnlyNotice: "Sample Hive schedule data is read-only; no schedule replacement is sent or imitated.",
+        dateProvider: { ShellSampleData.generatedAt },
+        stateProvenanceCopy: "Sample fixture data is not live Hive state and does not update continuously."
+    )
 
     private var startupTask: Task<Void, Never>?
     private var lifecycleTask: Task<Void, Never>?
@@ -136,12 +149,17 @@ final class HOMEosAppModel: ObservableObject {
             await store.start()
             let shellModel = HomeStoreShellModel(store: store)
 
-            // Exactly one live integrations coordinator, one Ask coordinator and
-            // one AI-provider settings coordinator are owned beside the app-wide
-            // store. Each adapts the same live controller; views never receive
-            // adapters, persistence, credentials or a provider object directly.
+            // Exactly one live integrations coordinator, one Hive-schedule
+            // coordinator, one Ask coordinator and one AI-provider settings
+            // coordinator are owned beside the app-wide store. Each adapts the
+            // same live controller through its narrow interface; views never
+            // receive adapters, persistence, credentials or a provider object
+            // directly.
             let integrationSettingsCoordinator = IntegrationSettingsCoordinator(
                 backend: HomeControllerIntegrationSettingsBackend(controller: controller)
+            )
+            let hiveScheduleCoordinator = HiveScheduleCoordinator(
+                backend: HomeControllerHiveScheduleBackend(controller: controller)
             )
             let askHomeCoordinator = AskHomeCoordinator(
                 operations: .live(
@@ -157,6 +175,7 @@ final class HOMEosAppModel: ObservableObject {
             self.store = store
             self.shellModel = shellModel
             self.integrationSettingsCoordinator = integrationSettingsCoordinator
+            self.hiveScheduleCoordinator = hiveScheduleCoordinator
             self.askHomeCoordinator = askHomeCoordinator
             self.aiProviderSettingsCoordinator = aiProviderSettingsCoordinator
 

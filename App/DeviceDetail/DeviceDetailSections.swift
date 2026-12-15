@@ -56,6 +56,8 @@ struct DeviceDetailSectionView: View {
     let formatters: DeviceDetailFormatters
     let now: Date
     let onPropose: (DeviceCommandProposal) -> Void
+    let scheduleEntry: HiveScheduleEntry?
+    let onOpenSchedule: ((HiveScheduleEntry) -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
@@ -125,7 +127,9 @@ struct DeviceDetailSectionView: View {
                 capability: capability,
                 executionState: executionState,
                 formatters: formatters,
-                onPropose: onPropose
+                onPropose: onPropose,
+                scheduleEntry: scheduleEntry,
+                onOpenSchedule: onOpenSchedule
             )
         case .heatingBoost(let capability):
             HeatingBoostControl(
@@ -157,7 +161,9 @@ struct DeviceDetailSectionView: View {
                 capability: capability,
                 executionState: executionState,
                 formatters: formatters,
-                onPropose: onPropose
+                onPropose: onPropose,
+                scheduleEntry: scheduleEntry,
+                onOpenSchedule: onOpenSchedule
             )
         case .cameraLight:
             BinaryCapabilityControl(

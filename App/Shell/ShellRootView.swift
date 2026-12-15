@@ -14,6 +14,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
     let startupMessage: String?
     let startupError: String?
     let integrationSettingsCoordinator: IntegrationSettingsCoordinator?
+    let hiveScheduleCoordinator: HiveScheduleCoordinator?
     let askHomeCoordinator: AskHomeCoordinator
     let aiProviderSettingsContent: AnyView?
     let diagnosticsContent: DiagnosticsContent
@@ -54,6 +55,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                 DeviceDetailSheetHost(
                     shellModel: shellModel,
                     deviceID: selected.id,
+                    hiveScheduleCoordinator: hiveScheduleCoordinator,
                     dismiss: {
                         selectedDevice = nil
                     }
@@ -248,11 +250,16 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
 private struct DeviceDetailSheetHost<ShellModel: ShellPresentationProviding>: View {
     @ObservedObject var shellModel: ShellModel
     let deviceID: DeviceID
+    let hiveScheduleCoordinator: HiveScheduleCoordinator?
     let dismiss: () -> Void
 
     var body: some View {
         if let detail = shellModel.presentation.detailsByDeviceID[deviceID] {
-            DeviceDetailSheet(detail: detail, actions: shellModel.actions)
+            DeviceDetailSheet(
+                detail: detail,
+                actions: shellModel.actions,
+                hiveScheduleCoordinator: hiveScheduleCoordinator
+            )
         } else {
             VStack(spacing: Theme.Spacing.sectionSpacing) {
                 Spacer()
@@ -278,6 +285,7 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
     let startupMessage: String?
     let startupError: String?
     let integrationSettingsCoordinator: IntegrationSettingsCoordinator
+    let hiveScheduleCoordinator: HiveScheduleCoordinator
     let askHomeCoordinator: AskHomeCoordinator
     let aiProviderSettingsCoordinator: AIProviderSettingsCoordinator
     let diagnosticsContent: DiagnosticsContent
@@ -288,6 +296,7 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
             startupMessage: startupMessage,
             startupError: startupError,
             integrationSettingsCoordinator: integrationSettingsCoordinator,
+            hiveScheduleCoordinator: hiveScheduleCoordinator,
             askHomeCoordinator: askHomeCoordinator,
             aiProviderSettingsContent: AnyView(
                 AIProviderSettingsCoordinatorView(coordinator: aiProviderSettingsCoordinator)

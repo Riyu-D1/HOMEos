@@ -9,6 +9,8 @@ struct ThermostatControl: View {
     let executionState: DeviceDetailExecutionState
     let formatters: DeviceDetailFormatters
     let onPropose: (DeviceCommandProposal) -> Void
+    let scheduleEntry: HiveScheduleEntry?
+    let onOpenSchedule: ((HiveScheduleEntry) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
 
@@ -52,6 +54,19 @@ struct ThermostatControl: View {
                 Text("Target unknown. The indicator starts in the middle of the supported range until the device reports a target.")
                     .font(.footnote)
                     .foregroundColor(Theme.Colors.textSecondary.color)
+            }
+
+            // The whole-week surface is a primary management path, not a
+            // footnote below every target/mode action. Keep it directly after
+            // the reported state and before interactive controls so it remains
+            // visible without scrolling on the iPad-mini-sized detail surface.
+            if let scheduleEntry, let onOpenSchedule {
+                HiveScheduleEntryButton(
+                    entry: scheduleEntry,
+                    disabled: executionState.isExecuting
+                ) {
+                    onOpenSchedule(scheduleEntry)
+                }
             }
 
             PillSlider(
@@ -261,6 +276,8 @@ struct HotWaterControl: View {
     let executionState: DeviceDetailExecutionState
     let formatters: DeviceDetailFormatters
     let onPropose: (DeviceCommandProposal) -> Void
+    let scheduleEntry: HiveScheduleEntry?
+    let onOpenSchedule: ((HiveScheduleEntry) -> Void)?
 
     @State private var boostDurationDraft = BoostDurationDraft()
 
@@ -282,6 +299,15 @@ struct HotWaterControl: View {
                 Text("Mode unknown")
                     .font(.callout)
                     .foregroundColor(Theme.Colors.textSecondary.color)
+            }
+
+            if let scheduleEntry, let onOpenSchedule {
+                HiveScheduleEntryButton(
+                    entry: scheduleEntry,
+                    disabled: executionState.isExecuting
+                ) {
+                    onOpenSchedule(scheduleEntry)
+                }
             }
 
             ForEach(capability.modes, id: \.self) { mode in
