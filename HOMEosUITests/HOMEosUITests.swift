@@ -50,6 +50,15 @@ final class HOMEosUITests: XCTestCase {
         )
     }
 
+    /// Budget for post-interaction existence waits. The value is deliberately
+    /// generous: CI evidence shows shared runners losing upwards of a minute
+    /// to automation-session setup and scheduler noise, while the green path
+    /// returns as soon as the element appears, so generosity costs nothing
+    /// when the product is healthy. These assertions test that UI *eventually*
+    /// appears in response to interaction — there is no sub-second product
+    /// SLA being measured here.
+    private let interactionWait: TimeInterval = 15
+
     private func element(in app: XCUIApplication, identifier: String) -> XCUIElement {
         app.descendants(matching: .any)[identifier]
     }
@@ -119,8 +128,8 @@ final class HOMEosUITests: XCTestCase {
 
         XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
         XCTAssertTrue(element(in: app, identifier: "shell.sidebar").exists)
-        XCTAssertTrue(element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp").waitForExistence(timeout: 5))
-        XCTAssertTrue(element(in: app, identifier: "askHome.commandBar").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp").waitForExistence(timeout: interactionWait))
+        XCTAssertTrue(element(in: app, identifier: "askHome.commandBar").waitForExistence(timeout: interactionWait))
     }
 
 
@@ -134,13 +143,13 @@ final class HOMEosUITests: XCTestCase {
         let collectionSidebar = app.collectionViews["shell.sidebar"]
         let tableSidebar = app.tables["shell.sidebar"]
         let sidebar = collectionSidebar.exists ? collectionSidebar : tableSidebar
-        XCTAssertTrue(sidebar.waitForExistence(timeout: 5))
+        XCTAssertTrue(sidebar.waitForExistence(timeout: interactionWait))
 
         let sidebarFrame = waitForSettledFrame(of: sidebar)
         XCTAssertGreaterThanOrEqual(sidebarFrame.width, 260)
         XCTAssertLessThanOrEqual(sidebarFrame.width, 280)
         let tile = element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp")
-        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        XCTAssertTrue(tile.waitForExistence(timeout: interactionWait))
         let tileFrame = waitForSettledFrame(of: tile)
         XCTAssertGreaterThan(app.frame.width, app.frame.height, "The landscape-first geometry test must actually launch in landscape")
         // The dashboard accessibility identifier is deliberately attached
@@ -169,11 +178,11 @@ final class HOMEosUITests: XCTestCase {
     func testPortraitDashboardRemainsUsableWithPortraitColumnCap() throws {
         let app = launchSampleApp(orientation: .portrait)
         XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
-        XCTAssertTrue(element(in: app, identifier: "askHome.commandBar").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "askHome.commandBar").waitForExistence(timeout: interactionWait))
         XCTAssertLessThan(app.frame.width, app.frame.height, "The secondary portrait test must actually launch in portrait")
 
         let tile = element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp")
-        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        XCTAssertTrue(tile.waitForExistence(timeout: interactionWait))
         let tileFrame = waitForSettledFrame(of: tile)
         XCTAssertGreaterThanOrEqual(tileFrame.minX, 0)
         XCTAssertLessThanOrEqual(tileFrame.maxX, app.frame.width)
@@ -203,20 +212,20 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertGreaterThan(app.frame.width, app.frame.height, "The accessibility-size test must remain in the primary landscape orientation")
 
         let summary = element(in: app, identifier: "shell.summary.climate")
-        XCTAssertTrue(summary.waitForExistence(timeout: 5))
+        XCTAssertTrue(summary.waitForExistence(timeout: interactionWait))
         let summaryFrame = waitForSettledFrame(of: summary)
         XCTAssertGreaterThanOrEqual(summaryFrame.minX, 0)
         XCTAssertLessThanOrEqual(summaryFrame.maxX, app.frame.width)
 
         let commandBar = element(in: app, identifier: "askHome.commandBar")
-        XCTAssertTrue(commandBar.waitForExistence(timeout: 5))
+        XCTAssertTrue(commandBar.waitForExistence(timeout: interactionWait))
         let commandBarFrame = waitForSettledFrame(of: commandBar)
         XCTAssertGreaterThanOrEqual(commandBarFrame.minX, 0)
         XCTAssertLessThanOrEqual(commandBarFrame.maxX, app.frame.width)
 
         navigateByTapping(in: app, tapIdentifier: "shell.sidebar.fixed.favourites", destinationIdentifier: "shell.favourites")
         let tile = element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp")
-        XCTAssertTrue(tile.waitForExistence(timeout: 5))
+        XCTAssertTrue(tile.waitForExistence(timeout: interactionWait))
         let tileFrame = waitForSettledFrame(of: tile)
         XCTAssertGreaterThanOrEqual(tileFrame.minX, 0)
         XCTAssertLessThanOrEqual(tileFrame.maxX, app.frame.width)
@@ -239,26 +248,26 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
 
         navigateByTapping(in: app, tapIdentifier: "shell.sidebar.fixed.favourites", destinationIdentifier: "shell.favourites")
-        XCTAssertTrue(element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp").waitForExistence(timeout: interactionWait))
 
         let detailAffordance = element(in: app, identifier: "shell.tile.detail.sample.tapo:kitchen-lamp")
-        XCTAssertTrue(detailAffordance.waitForExistence(timeout: 5))
+        XCTAssertTrue(detailAffordance.waitForExistence(timeout: interactionWait))
         assertMinimumHitTarget(detailAffordance, "Tile detail affordance")
         detailAffordance.tap()
-        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: interactionWait))
         XCTAssertTrue(app.staticTexts["Kitchen Lamp"].exists)
         XCTAssertTrue(app.staticTexts["Favourites are stored only in this app on this iPad. They do not sync to other devices."].exists)
         XCTAssertTrue(app.staticTexts["Sample device data is read-only in this shell build."].exists)
 
         let turnOff = app.buttons["Kitchen Lamp, turn off"]
-        XCTAssertTrue(turnOff.waitForExistence(timeout: 5))
+        XCTAssertTrue(turnOff.waitForExistence(timeout: interactionWait))
         assertMinimumHitTarget(turnOff, "Device power control")
         turnOff.tap()
-        XCTAssertTrue(app.staticTexts["Sample data is read-only"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Sample data is read-only"].waitForExistence(timeout: interactionWait))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "No device command or favourite change was made")).firstMatch.exists)
         app.buttons["OK"].tap()
         let done = element(in: app, identifier: "shell.detail.done")
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        XCTAssertTrue(done.waitForExistence(timeout: interactionWait))
         assertMinimumHitTarget(done, "Detail Done button")
         done.tap()
     }
@@ -273,27 +282,27 @@ final class HOMEosUITests: XCTestCase {
         navigateByTapping(in: app, tapIdentifier: "shell.sidebar.fixed.integrations", destinationIdentifier: "shell.integrations")
         XCTAssertTrue(element(in: app, identifier: "shell.integrations.sampleNotice").exists)
         let ringRow = element(in: app, identifier: "integrations.row.sample.ring")
-        XCTAssertTrue(ringRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(ringRow.waitForExistence(timeout: interactionWait))
         assertMinimumHitTarget(ringRow, "Integration row")
         ringRow.tap()
-        XCTAssertTrue(element(in: app, identifier: "integrations.detail.sample.ring").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "integrations.detail.sample.ring").waitForExistence(timeout: interactionWait))
     }
 
     func testAskHomeCommandBarReportsReadOnlySampleTruthfully() throws {
         let app = launchSampleApp()
         XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
         let commandBar = element(in: app, identifier: "askHome.commandBar")
-        XCTAssertTrue(commandBar.waitForExistence(timeout: 5))
+        XCTAssertTrue(commandBar.waitForExistence(timeout: interactionWait))
         let commandBarFrame = waitForSettledFrame(of: commandBar)
         XCTAssertLessThanOrEqual(commandBarFrame.height, 96, "The collapsed Ask bar must remain compact in landscape")
 
         let prompt = app.textViews["Ask HOMEos command"]
-        XCTAssertTrue(prompt.waitForExistence(timeout: 5))
+        XCTAssertTrue(prompt.waitForExistence(timeout: interactionWait))
         let promptFrame = waitForSettledFrame(of: prompt)
         XCTAssertGreaterThanOrEqual(promptFrame.width, 300, "The prompt must have a real visible width in compact landscape")
         XCTAssertGreaterThanOrEqual(promptFrame.height, ShellUITestMetrics.minimumHitTarget)
         prompt.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: interactionWait))
         let clearanceDeadline = Date().addingTimeInterval(5)
         var keyboardTop = app.keyboards.firstMatch.frame.minY
         var commandBarBottom = commandBar.frame.maxY
@@ -307,7 +316,7 @@ final class HOMEosUITests: XCTestCase {
         prompt.typeText("Turn off Kitchen Lamp")
 
         let send = app.buttons["Send one-shot command"]
-        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertTrue(send.waitForExistence(timeout: interactionWait))
         assertMinimumHitTarget(send, "Ask Send button")
         XCTAssertGreaterThanOrEqual(send.frame.minX, 0)
         XCTAssertGreaterThanOrEqual(send.frame.minY, 0)
@@ -315,10 +324,10 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertLessThanOrEqual(send.frame.maxY, app.frame.height)
         send.tap()
 
-        XCTAssertTrue(app.staticTexts["Sample UI is read-only"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Sample UI is read-only"].waitForExistence(timeout: interactionWait))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "No AI provider was contacted and no device command was sent")).firstMatch.exists)
         let dismissError = app.buttons["Dismiss error"]
-        XCTAssertTrue(dismissError.waitForExistence(timeout: 5))
+        XCTAssertTrue(dismissError.waitForExistence(timeout: interactionWait))
         assertMinimumHitTarget(dismissError, "Ask Dismiss error button")
     }
 
@@ -331,9 +340,9 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "AI provider settings are unavailable in sample UI mode")).firstMatch.exists)
         XCTAssertFalse(element(in: app, identifier: "settings.aiProvider").exists)
         let diagnostics = element(in: app, identifier: "settings.diagnostics")
-        XCTAssertTrue(diagnostics.waitForExistence(timeout: 5))
+        XCTAssertTrue(diagnostics.waitForExistence(timeout: interactionWait))
         assertMinimumHitTarget(diagnostics, "Settings Diagnostics row")
         diagnostics.tap()
-        XCTAssertTrue(element(in: app, identifier: "diagnostics.status").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "diagnostics.status").waitForExistence(timeout: interactionWait))
     }
 }
