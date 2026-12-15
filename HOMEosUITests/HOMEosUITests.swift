@@ -59,6 +59,15 @@ final class HOMEosUITests: XCTestCase {
     /// SLA being measured here.
     private let interactionWait: TimeInterval = 15
 
+    /// Captures a full-screen PNG into the xcresult bundle for visual review.
+    private func attachScreenshot(named name: String, app: XCUIApplication) {
+        let screenshot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: screenshot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     private func element(in app: XCUIApplication, identifier: String) -> XCUIElement {
         app.descendants(matching: .any)[identifier]
     }
@@ -588,6 +597,36 @@ final class HOMEosUITests: XCTestCase {
         let dismissError = app.buttons["Dismiss error"]
         XCTAssertTrue(dismissError.waitForExistence(timeout: interactionWait))
         assertMinimumHitTarget(dismissError, "Ask Dismiss error button")
+    }
+
+    func testKioskAmbientEngagesAfterIdleAndAnyTouchRestores() throws {
+        let app = launchSampleApp(additionalLaunchArguments: ["--kiosk-ambient", "--kiosk-idle-timeout", "4"])
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+
+        // The ambient display must engage after the configured idle window.
+        // The wait itself does not touch the panel, so no interaction resets
+        // the idle clock meanwhile.
+        let ambient = element(in: app, identifier: "kiosk.ambient")
+        XCTAssertTrue(ambient.waitForExistence(timeout: 12))
+        attachScreenshot(named: "kiosk-ambient-engaged", app: app)
+
+        // Any touch wakes the panel. That waking touch is consumed by the
+        // overlay on purpose — it is a wake signal, not a command — so the
+        // dashboard interaction test below performs its own fresh tap.
+        ambient.tap()
+        // Dismissal must be immediate: poll briefly rather than asserting a
+        // fixed instant, because the fade-out still renders the element for a
+        // few frames after the state flips.
+        var dismissed = false
+        for _ in 1...10 {
+            if !element(in: app, identifier: "kiosk.ambient").exists {
+                dismissed = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
+        XCTAssertTrue(dismissed, "the ambient display must dismiss on interaction")
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").exists)
     }
 
     func testSettingsKeepsDiagnosticsReachable() throws {
