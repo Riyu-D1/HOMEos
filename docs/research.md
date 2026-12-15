@@ -24,11 +24,11 @@ This document is intentionally conservative. “Feasible” means a credible imp
 | TP-Link Tapo plugs/bulbs | Direct local reverse-engineered AES/KLAP client | **High** for KLAP and legacy `securePassthrough` | **No** | No public stable spec; firmware can migrate devices to TPAP; discovery needs local-network and multicast/broadcast permission; crypto/session bugs require real-device testing. |
 | TP-Link Tapo cameras | Direct RTSP/ONVIF using the camera account configured in the Tapo app | **Medium**; control plane and video are separate | **No for control**, optional for video transcoding | RTSP playback is not supported by AVPlayer; battery cameras often lack RTSP; official streams depend on model/settings. |
 | Hive | Direct cloud reverse-engineered Beekeeper API with AWS Cognito SRP | **Medium** | **No** | Undocumented API; complex SRP/device-registration flow; SMS 2FA recovery may require user interaction; polling only; unknown rate limits. |
-| Ring | Reverse-engineered native client for account/device/history/media metadata and capability-gated controls | **Medium** for REST/auth/media metadata; **low** for push/live WebRTC entirely in Swift | **No server/bridge is permitted**; realtime push and live view are unavailable | Unofficial APIs can break; FCM/WebRTC are substantial on iOS 15; recordings and official media access depend on subscription/encryption; official path requires a server backend and is mostly read-only for device configuration. |
+| Ring | Reverse-engineered native client for account/device/history/media metadata and capability-gated controls | **Medium** for REST/auth/media metadata; **conditional/unproven** for foreground push and live WebRTC with a native dependency; **impossible** for dependable background realtime | **No server/bridge is permitted**; realtime push and live view are unavailable in the supported baseline pending physical validation | Unofficial APIs can break; FCM/WebRTC are substantial on iOS 15; recordings and official media access depend on subscription/encryption; official path requires a server backend and is mostly read-only for device configuration. |
 | Home Assistant | Behavioural reference only; no runtime adapter or user-run server | N/A | **No** | Treating HA as a runtime dependency would violate the product constraint. |
 | AI assistant | Provider-independent HTTPS tool-calling layer (OpenAI-compatible and Anthropic-shaped providers) | **High** as a cloud client | **No HOMEos bridge** | Requires internet and user-supplied provider key; no useful on-device LLM on A8/2 GB; safety confirmations must be deterministic rather than delegated to the model. |
 
-The most important architectural consequence is unchanged: **Tapo and Hive can and should work fully inside the app. Ring is the only ecosystem where full realtime/video functionality would technically benefit from external infrastructure.**
+The most important architectural consequence is unchanged: **Tapo and Hive can and should work fully inside the app. Ring remains the riskiest ecosystem because dependable background realtime requires vendor cooperation/APNs support that does not exist; the later spike nevertheless shows that foreground alerts and endpoint-native live view are conditional possibilities rather than categorical impossibilities.**
 
 > Current-constraint correction (2026-12-11): the user now explicitly forbids a server or bridge of any kind. Later references in this document to an optional bridge, Node service, FFmpeg/go2rtc or official backend are retained only as technical evidence about what those features would require. They are not implementation permission and must not be built under the current constraints.
 
@@ -502,8 +502,8 @@ The first native Ring baseline now exists in `Sources/HomeCore/Ring/` and is fix
 Important limits verified by design rather than live devices:
 
 - no valid live Ring account or camera has been contacted;
-- realtime motion/ding push is not implemented because the reference implementation depends on Android FCM push-receiver semantics;
-- live view/WebRTC is not implemented because robust native WebRTC playback is a poor fit for the iPad mini 4/A8 target and the user forbids a server/bridge;
+- realtime motion/ding push is not implemented in the baseline because the reference implementation depends on reverse-engineered Android FCM push-receiver semantics; the later spike proves compile-level feasibility only for a foreground enhancement;
+- live view/WebRTC is not implemented in the baseline; the later spike makes endpoint-native playback plausible but leaves A8 performance, Ring interoperability, packaging and legal validation unresolved;
 - event freshness is therefore normally up to the one-minute poll interval plus Ring cloud/history latency;
 - exact subscription, Ring Edge/end-to-end-encryption and per-model light/siren behaviour still need real-account validation if the user later chooses to provide a test account interactively.
 
@@ -636,7 +636,7 @@ Options assessed:
 | `swift2rtc`/other pure Swift experiments | Unclear | Medium/low | Needs deeper validation before committing. |
 | Server/bridge RTSP/WebRTC → HLS | Yes technically | Rejected by product constraint | Technically proven, but forbidden because all connection logic must run in Swift inside the app. |
 
-**Decision for architecture:** HomeCore exposes stream metadata/capabilities, not a custom video decoder. Ring live view is unavailable in the native baseline. Tapo camera RTSP is a later frontend/playback decision (for example a native player library such as MobileVLCKit if acceptable), not a backend bridge feature.
+**Decision for architecture:** HomeCore currently exposes stream metadata/capabilities, not a custom video decoder. Ring live view is unavailable in the supported baseline, although the dedicated WebRTC spike may justify a later hidden experimental integration. Tapo camera RTSP is a later frontend/playback decision (for example a native player library such as MobileVLCKit if acceptable), not a backend bridge feature.
 
 ## 6.5 Swift/concurrency/platform APIs
 
@@ -734,7 +734,7 @@ No dependency should use `latest` or floating versions. Exact pins belong in `Pa
 | Hive SMS/2FA recovery requires user interaction | High | Medium | Implement remembered-device flow; clear re-authentication UI/CLI path; never pretend unattended recovery is guaranteed. |
 | Hive rate limiting/account lockout | Medium | Unknown | Conservative polling, jittered backoff, single-flight refresh, cache responses. |
 | Ring unofficial API breakage/token invalidation | High | Medium/high | Isolated adapter, persist rotating tokens, clear reauth path, honest adapter health. |
-| Ring FCM/WebRTC complexity cannot be solved inside the app | High | Medium | Do not implement realtime push/live view in the current product; document the limitation and revisit only if constraints change or a viable native dependency emerges. |
+| Ring FCM/WebRTC complexity prevents a dependable supported feature | High | Medium | Do not implement realtime push/live view in the current product; document the limitation. The spike's foreground/endpoint-native path may be revisited behind an experiment flag after physical validation, while dependable background realtime remains impossible. |
 | Ring subscription or E2EE prevents recordings/video | Medium | User-dependent | Detect capabilities/errors; document requirement; do not fake support. |
 | Ring official private-app onboarding is too burdensome/server-dependent | Medium | Medium | Exclude it under the current no-server constraint; baseline uses the unofficial native path. |
 | iPad suspension misses events | Medium | Certain | Accept/document the gap; use foreground resume refresh and persisted cloud history where the ecosystem retains it. |
@@ -755,11 +755,11 @@ These are not final implementation details, but they should constrain `docs/arch
 2. **Capabilities are evidence-driven.** Use component negotiation, fixture data and real model metadata; do not infer energy monitoring, colour or effects from product family alone.
 3. **Tapo is direct/local.** Follow HA/python-kasa 0.13.0: discovery + manual IP, KLAP v1/v2 and AES `securePassthrough`; TPAP-only devices are detected and reported unsupported in milestone 1.
 4. **Hive is direct/cloud.** Implement HA/pyhive 1.0.10 Cognito SRP, remembered-device login and token lifecycle natively. Use pyhive's effective conservative polling/retry behaviour and expose cloud staleness.
-5. **Ring is native and honestly degraded.** Follow HA/ring-doorbell 0.11.0 for native auth/session/device/history/media metadata. Realtime push, guaranteed missed-event capture and live view are unavailable under the no-server/no-bridge constraint; the official private-app backend mode is also out of scope.
+5. **Ring is native and honestly degraded.** Follow HA/ring-doorbell 0.11.0 for native auth/session/device/history/media metadata. Realtime push, guaranteed missed-event capture and live view are unavailable in the supported baseline; foreground push/live view are experimental possibilities after the spike, but dependable background realtime remains impossible and the official private-app backend mode is also out of scope.
 6. **Home Assistant is reference-only.** Do not implement a runtime HA adapter or require the user to run HA.
 7. **No bridge exists.** There is no Node service, LAN helper, server API, FFmpeg/go2rtc component or hidden always-on process in the HOMEos architecture.
 8. **The app is foreground-centred.** Persistence and refresh-on-resume are first-class. No promise of background execution on iPad.
-9. **Video is capability metadata plus honest availability.** HomeCore does not decode video. Ring live view is unavailable; any future Tapo camera playback decision must be native to the app/frontend.
+9. **Video is capability metadata plus honest availability.** HomeCore does not currently decode video. Ring live view is unavailable until the endpoint-native WebRTC spike is validated on hardware; any future Tapo camera playback decision must be native to the app/frontend.
 10. **Security boundaries are explicit.** Keychain for credentials; SQLite is not a secret store; AI never receives credentials; sensitive commands require typed confirmations.
 11. **Licence hygiene matters.** Do not vendor GPL Tapo code/fixtures. MIT upstream fixtures may be adapted with attribution.
 12. **Real-device validation gates completion.** Fixture-only success is useful but not proof. `docs/progress.md` must label what is unverified.

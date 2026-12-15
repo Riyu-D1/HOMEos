@@ -82,7 +82,7 @@ The simulator smoke test builds the app, verifies the linker-embedded entitlemen
 2. Physical validation on the owner's iPad mini 4 through TrollStore per `docs/trollstore-debug-install.md`: first-launch shell behaviour, local-network permission timing, sign-in restoration, safe-control confirmation, foreground soak with diagnostics memory/battery/thermal counters, Wi-Fi drop/recovery, foreground/background recovery, plus the design-system section-14 hardware gates (SF Symbols, composited contrast, AX sizes, VoiceOver, A8 performance budgets).
 3. Live-account validation: valid Hive login/SMS/remembered-device/Beekeeper behaviour and valid Ring login/device/history behaviour through `homecore-cli` (credentials typed into interactive terminal prompts only, never chat), then the same through the app UI after physical install. Use `HOMECORE_CAPTURE_DIR` outside the repository for sanitized diagnostic captures.
 4. Broader Tapo live coverage beyond the narrow verified paths: colour/light-effect writes, energy metering, hub/child/TRV behaviour, device churn/IP changes, iPad-local UDP discovery.
-5. Only after live validation, consider the deliberately deferred ecosystem work listed in `docs/progress.md` (Hive Sense/siren/actions, Ring realtime push/live view remains impossible under the no-server constraint, Tapo legacy XOR/camera transport).
+5. Only after live validation, consider the deliberately deferred ecosystem work listed in `docs/progress.md` (Hive Sense/siren/actions, experimental foreground-only Ring alerts/live view after the WebRTC spike's validation gate, Tapo legacy XOR/camera transport). Dependable background Ring realtime remains impossible without Ring sending APNs to HOMEos.
 
 ## User-action blockers
 
@@ -98,7 +98,7 @@ The pre-frontend handoff evidence (cloud-orientation corrections, the 58-to-195-
 
 ## Standing decisions that still constrain all work
 
-1. No server or bridge of any kind; unavailable ecosystem features (Ring realtime push/live view) are exposed honestly as degraded/unsupported.
+1. No server or bridge of any kind; currently unavailable ecosystem features (Ring realtime push/live view) are exposed honestly as degraded/unsupported even though the spike permits later experimental validation of foreground alerts and endpoint-native live view.
 2. Credentials never belong in SQLite, files, logs or repo content; they live behind `CredentialStore`/Keychain. AI providers receive only redacted snapshots with opaque per-request device references. Provider API keys are Keychain-only, and user-configured AI endpoints must be complete HTTPS URLs without embedded credentials.
 3. Capability-first truthfulness: controls come from reported capabilities; polling-derived/stale/unreachable state is never presented as realtime; unsupported Hive/Ring/Tapo product shapes are omitted rather than misrepresented.
 4. iOS/iPadOS 15.0 deployment target; GRDB `7.12.1` and BigInt `6.0.1` exact pins; no iOS 16+ API unless guarded with a real iOS 15 fallback.
