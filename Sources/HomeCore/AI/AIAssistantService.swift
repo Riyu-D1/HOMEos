@@ -155,7 +155,18 @@ public actor AIAssistantService {
     }
 
     private func expireDueConfirmations() async throws {
-        let now = dateProvider()
+        try await Self.expireDueConfirmations(
+            persistence: persistence,
+            controller: controller,
+            now: dateProvider()
+        )
+    }
+
+    static func expireDueConfirmations(
+        persistence: PersistenceController,
+        controller: HomeController,
+        now: Date
+    ) async throws {
         for confirmation in try await persistence.aiConfirmations(status: .pending) where confirmation.expiresAt <= now {
             if let expiredConfirmation = try await persistence.transitionAIConfirmationStatus(id: confirmation.id, from: .pending, to: .expired) {
                 await controller.publish(HomeEvent(kind: .aiConfirmationExpired, summary: "AI confirmation expired: \(expiredConfirmation.summary)", payload: confirmationPayload(expiredConfirmation)))
@@ -164,6 +175,10 @@ public actor AIAssistantService {
     }
 
     private func confirmationPayload(_ confirmation: AIPendingConfirmation) -> [String: StateValue] {
+        Self.confirmationPayload(confirmation)
+    }
+
+    private static func confirmationPayload(_ confirmation: AIPendingConfirmation) -> [String: StateValue] {
         [
             "ai.confirmationID": .string(confirmation.id.uuidString),
             "ai.commandCount": .int(confirmation.commands.count),

@@ -201,6 +201,55 @@ struct AIAssistantServiceTests {
         #expect(eventKinds.contains(.aiConfirmationApproved))
     }
 
+    @Test func controllerPendingConfirmationsRestoreAndExpireWithoutConfiguredProvider() async throws {
+        final class MutableDate: @unchecked Sendable {
+            var date = Date(timeIntervalSince1970: 1_000)
+        }
+        let mutableDate = MutableDate()
+        var state = DeviceState()
+        state[.targetTemperatureCelsius] = .double(18)
+        let device = Device(
+            id: DeviceID(integrationID: "mock", nativeID: "restore-thermostat"),
+            integrationID: "mock",
+            nativeID: "restore-thermostat",
+            name: "Hall thermostat",
+            capabilities: [.thermostat(ThermostatCapability(minimumCelsius: 5, maximumCelsius: 30))],
+            state: state
+        )
+        let (controller, persistence, _) = try await makeController(device: device)
+        let service = AIAssistantService(
+            controller: controller,
+            persistence: persistence,
+            provider: ScriptedAIProvider { _, snapshot in
+                let reference = try #require(snapshot.devices.first?.reference)
+                return AIProviderProposal(summary: "Set hall heating to 21°C", commands: [
+                    AIProviderCommand(device: reference, command: .object(["type": .string("setThermostatSetpoint"), "celsius": .number(21)]))
+                ])
+            },
+            confirmationLifetime: 10,
+            dateProvider: { mutableDate.date }
+        )
+
+        let outcome = try await service.propose(prompt: "warm the hall")
+        guard case .confirmationRequired(let confirmation) = outcome else {
+            Issue.record("Expected confirmation, got \(outcome)")
+            return
+        }
+        #expect(try await controller.pendingAIConfirmations(now: mutableDate.date).map(\.id) == [confirmation.id])
+
+        mutableDate.date = mutableDate.date.addingTimeInterval(11)
+        #expect(try await controller.pendingAIConfirmations(now: mutableDate.date).isEmpty)
+        #expect(try await persistence.aiConfirmation(id: confirmation.id)?.status == .expired)
+        #expect(await controller.recentEvents(limit: 100).map(\.kind).contains(.aiConfirmationExpired))
+
+        do {
+            _ = try await controller.makeConfiguredAIAssistantService()
+            Issue.record("Expected provider construction to remain unconfigured")
+        } catch {
+            #expect(String(describing: error).contains("Choose an AI provider"))
+        }
+    }
+
     @Test func rejectedConfirmationIsPersistedAndCannotExecute() async throws {
         let device = powerDevice()
         let (controller, persistence, _) = try await makeController(device: device)
