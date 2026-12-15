@@ -63,6 +63,9 @@ struct DeviceDetailSectionView: View {
     /// the detail root because iPadOS 15 cannot populate sheet content whose
     /// modifier lives inside the detail scroll tree.
     var onPresentAutomationEditor: (AutomationEditorDraft) -> Void = { _ in }
+    /// Deletion confirmations escalate alongside editors: nested `.alert`
+    /// presentations inside the scrolled content silently fail to appear.
+    var onPresentAutomationDeletion: (AutomationDeletionRequest) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
@@ -205,7 +208,8 @@ struct DeviceDetailSectionView: View {
                 automation: automation,
                 now: now,
                 onIntent: onAutomationIntent,
-                onPresentEditor: onPresentAutomationEditor
+                onPresentEditor: onPresentAutomationEditor,
+                onPresentDeletion: onPresentAutomationDeletion
             )
         case .camera, .motionSensor, .temperatureSensor, .humiditySensor, .motionEvents,
              .dingEvents, .battery, .connectivity, .energyMetering, .contactSensor:

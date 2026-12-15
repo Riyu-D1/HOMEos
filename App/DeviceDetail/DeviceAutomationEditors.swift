@@ -18,6 +18,23 @@ struct AutomationEditorDraft: Identifiable {
     let kind: Kind
 }
 
+/// Identity wrapper for the hoisted destructive-action confirmation. The
+/// alert must live beside the detail-root sheet for the same reason as the
+/// editors: iPadOS 15 does not reliably present nested confirmation alerts
+/// whose modifier is attached inside the scrolled detail content — the tap
+/// lands on the row and nothing ever appears.
+struct AutomationDeletionRequest: Identifiable {
+    enum Kind {
+        case scheduleRule(id: String)
+        case awayModeRule(id: String)
+    }
+
+    let id = UUID()
+    let kind: Kind
+    let title: String
+    let message: String
+}
+
 import HomeAppCore
 import HomeCore
 

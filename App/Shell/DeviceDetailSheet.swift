@@ -29,12 +29,15 @@ struct ShellSensitiveCommandConfirmation: Identifiable, Equatable {
 
 enum DeviceDetailSheetAlert: Identifiable {
     case sensitive(ShellSensitiveCommandConfirmation)
+    case automationDeletion(AutomationDeletionRequest)
     case sampleReadOnly
 
     var id: String {
         switch self {
         case .sensitive(let confirmation):
             return "sensitive.\(confirmation.requestID.uuidString)"
+        case .automationDeletion(let request):
+            return "automation-deletion.\(request.id.uuidString)"
         case .sampleReadOnly:
             return "sample-read-only"
         }
@@ -88,6 +91,9 @@ struct DeviceDetailSheet: View {
                 automation: automationModel.viewState,
                 onAutomationIntent: { intent in
                     submitAutomationIntent(intent)
+                },
+                onPresentAutomationDeletion: { request in
+                    activeAlert = .automationDeletion(request)
                 },
                 onRetryFailure: detail.commandFailure?.canRetry == true ? {
                     retryCommandFailure()
@@ -239,6 +245,21 @@ struct DeviceDetailSheet: View {
                     activeAlert = nil
                     _ = actions.cancelSensitiveCommand(id: confirmation.requestID)
                 }
+            )
+        case .automationDeletion(let request):
+            return Alert(
+                title: Text(request.title),
+                message: Text(request.message),
+                primaryButton: .destructive(Text("Delete")) {
+                    activeAlert = nil
+                    switch request.kind {
+                    case .scheduleRule(let id):
+                        submitAutomationIntent(.removeScheduleRule(id: id))
+                    case .awayModeRule(let id):
+                        submitAutomationIntent(.removeAwayModeRule(id: id))
+                    }
+                },
+                secondaryButton: .cancel()
             )
         case .sampleReadOnly:
             let notice = detail.sampleNotice ?? "Sample device data is read-only."

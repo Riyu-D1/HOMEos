@@ -30,14 +30,15 @@ final class HOMEosUITests: XCTestCase {
     /// split columns and measures the Ask editor. XCTest evaluates `frame`
     /// immediately, so exact-layout assertions use a short stability window
     /// rather than accidentally measuring a rotation/layout transition.
-    private func waitForSettledFrame(
+    /// Non-asserting frame-stability probe: returns the settled frame, or nil
+    /// when the geometry never stabilises inside the timeout. Scroll-acceptance
+    /// loops need the nil outcome as a retry signal rather than a test failure.
+    private func settledFrame(
         of element: XCUIElement,
         timeout: TimeInterval = 5,
         stabilityWindow: TimeInterval = 0.5,
-        tolerance: CGFloat = 0.5,
-        file: StaticString = #filePath,
-        line: UInt = #line
-    ) -> CGRect {
+        tolerance: CGFloat = 0.5
+    ) -> CGRect? {
         let deadline = Date().addingTimeInterval(timeout)
         var measuredFrame = element.frame
         var stableSince = Date()
@@ -57,8 +58,22 @@ final class HOMEosUITests: XCTestCase {
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         } while Date() < deadline
-        XCTFail("Geometry did not settle; last frame was \(measuredFrame)", file: file, line: line)
-        return measuredFrame
+        return nil
+    }
+
+    private func waitForSettledFrame(
+        of element: XCUIElement,
+        timeout: TimeInterval = 5,
+        stabilityWindow: TimeInterval = 0.5,
+        tolerance: CGFloat = 0.5,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> CGRect {
+        if let frame = settledFrame(of: element, timeout: timeout, stabilityWindow: stabilityWindow, tolerance: tolerance) {
+            return frame
+        }
+        XCTFail("Geometry did not settle; last frame was \(element.frame)", file: file, line: line)
+        return element.frame
     }
 
     private func assertMinimumHitTarget(
@@ -289,29 +304,34 @@ final class HOMEosUITests: XCTestCase {
         let target = element(in: app, identifier: identifier)
         let sheet = element(in: app, identifier: "shell.detail")
         var swipes = 0
-        while !(target.exists && target.isHittable) && swipes < maximumSwipes {
-            sheet.swipeUp()
-            // Swipe deceleration outlasts the gesture: hittability evaluated
-            // mid-inertia is meaningless both ways — a moving element can
-            // report hittable and then slide away from the synthesised tap,
-            // or report unhittable while still travelling towards rest.
-            // 0.9 s is enough for standard scroll inertia to decay.
-            RunLoop.current.run(until: Date().addingTimeInterval(0.9))
-            swipes += 1
+        var settled = false
+        while !settled && swipes < maximumSwipes {
+            if !(target.exists && target.isHittable) {
+                // Slow press-drags were tried here and did not scroll the
+                // sheet at all — XCUI's element swipe is the only reliable
+                // scroller. The inertia it imparts is instead neutralised by
+                // the acceptance gate below: hittability is only trusted
+                // after the frame proves stable across a sampling window.
+                sheet.swipeUp()
+                RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+                swipes += 1
+                continue
+            }
+            // The target reports hittable; confirm its frame is genuinely at
+            // rest and that it remains hittable afterwards before accepting.
+            // A non-settling episode is a retry signal, not yet a failure.
+            let restFrame = settledFrame(of: target, timeout: 2.5)
+            settled = restFrame != nil && target.exists && target.isHittable
+            if !settled {
+                swipes += 1
+            }
         }
         XCTAssertTrue(
-            target.exists && target.isHittable,
+            settled && target.exists && target.isHittable,
             "\(identifier) must become visible in the detail sheet after scrolling",
             file: file,
             line: line
         )
-        // Scrolling decelerates with inertia after the gesture ends: the
-        // element keeps moving, so a tap synthesised from the frame at query
-        // time can land where the element used to be rather than where it is
-        // — the failure recording showed exactly that (tap at y=525 for a
-        // button resting at y=352-393). Reuse the harness settle primitive
-        // before allowing any interaction with the target.
-        _ = waitForSettledFrame(of: target)
     }
 
     func testDeviceDetailAutomationReadOnlySampleAlert() throws {
@@ -381,6 +401,39 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertTrue(element(in: app, identifier: "automation.editor.save").waitForExistence(timeout: 5))
         attachScreenshot(named: "automation-editor-away-mode", app: app)
         element(in: app, identifier: "automation.editor.cancel").tap()
+    }
+
+    func testDeviceDetailAutomationDeletionAlertPresentsInSampleMode() throws {
+        let app = launchSampleApp()
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+
+        element(in: app, identifier: "shell.tile.detail.sample.tapo:kitchen-lamp").tap()
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Weekdays · Turn on"].waitForExistence(timeout: 10))
+
+        // The destructive-action confirmation alert is attached inside the
+        // scrolled automation section. iPadOS 15 nested presentations have
+        // already broken once in this surface, so the alert path is covered
+        // explicitly rather than assumed.
+        // Scroll-anchored on the row toggle rather than the delete button:
+        // the toggle is a proven-findable control in the same row, and rows
+        // near the top of the section can scroll out of reach if the search
+        // itself scrolls past them. Once the toggle is settled on screen the
+        // delete affordance shares its visibility window.
+        scrollDetailSheetUntilVisible(app: app, identifier: "automation.schedule.toggle.sample-schedule-morning")
+        let deleteButton = element(in: app, identifier: "automation.schedule.delete.sample-schedule-morning")
+        XCTAssertTrue(deleteButton.exists, "delete affordance must exist in the accessibility tree once its row is visible")
+        XCTAssertTrue(deleteButton.isHittable, "delete affordance must be hittable once its row is visible")
+        deleteButton.tap()
+        // Query the alert container label-agnostically: iOS concatenates
+        // title and message into the alert element's accessibility label, so
+        // keying `alerts` by the title string alone is version-fragile. The
+        // title is asserted as content inside whichever alert appears.
+        let confirmation = app.alerts.firstMatch
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5), "deletion confirmation alert must present")
+        XCTAssertTrue(confirmation.staticTexts["Delete this schedule?"].exists, "confirmation must name the schedule being deleted")
+        confirmation.buttons["Cancel"].tap()
+        XCTAssertTrue(app.staticTexts["Weekdays · Turn on"].waitForExistence(timeout: 5))
     }
 
     private func attachScreenshot(named name: String, app: XCUIApplication) {

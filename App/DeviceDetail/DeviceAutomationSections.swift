@@ -16,6 +16,7 @@ struct DeviceAutomationSectionContent: View {
     var now: Date = Date()
     let onIntent: (DeviceAutomationIntent) -> Void
     let onPresentEditor: (AutomationEditorDraft) -> Void
+    let onPresentDeletion: (AutomationDeletionRequest) -> Void
 
     var body: some View {
         switch automation.loadState {
@@ -58,7 +59,8 @@ struct DeviceAutomationSectionContent: View {
                     list: schedule,
                     isPerformingOperation: automation.isPerformingOperation,
                     onIntent: onIntent,
-                    onPresentEditor: onPresentEditor
+                    onPresentEditor: onPresentEditor,
+                    onPresentDeletion: onPresentDeletion
                 )
             }
         case .countdownTimer:
@@ -78,7 +80,8 @@ struct DeviceAutomationSectionContent: View {
                     list: awayMode,
                     isPerformingOperation: automation.isPerformingOperation,
                     onIntent: onIntent,
-                    onPresentEditor: onPresentEditor
+                    onPresentEditor: onPresentEditor,
+                    onPresentDeletion: onPresentDeletion
                 )
             }
         default:
@@ -103,8 +106,7 @@ struct ScheduleRuleListContent: View {
     let isPerformingOperation: Bool
     let onIntent: (DeviceAutomationIntent) -> Void
     let onPresentEditor: (AutomationEditorDraft) -> Void
-
-    @State private var rulePendingDeletion: AutomationScheduleRowPresentation?
+    let onPresentDeletion: (AutomationDeletionRequest) -> Void
 
     private var rows: [AutomationScheduleRowPresentation] {
         DeviceAutomationPresentationFactory.scheduleRows(list)
@@ -141,6 +143,8 @@ struct ScheduleRuleListContent: View {
                         isPerformingOperation: isPerformingOperation,
                         accessibilityEditHint: "Edit schedule",
                         toggleAccessibilityIdentifier: "automation.schedule.toggle.\(row.id)",
+                        editAccessibilityIdentifier: "automation.schedule.edit.\(row.id)",
+                        deleteAccessibilityIdentifier: "automation.schedule.delete.\(row.id)",
                         onToggle: { isEnabled in
                             guard let id = row.rule.id else { return }
                             onIntent(.setScheduleRuleEnabled(id: id, isEnabled: isEnabled))
@@ -151,7 +155,13 @@ struct ScheduleRuleListContent: View {
                             }
                         } : nil,
                         onDelete: row.rule.id == nil ? nil : {
-                            rulePendingDeletion = row
+                            if let id = row.rule.id {
+                                onPresentDeletion(AutomationDeletionRequest(
+                                    kind: .scheduleRule(id: id),
+                                    title: "Delete this schedule?",
+                                    message: "\(row.timeText), \(row.repeatText.lowercased()) · \(row.actionText.lowercased()). This change is written to the device straight away."
+                                ))
+                            }
                         }
                     )
                 }
@@ -164,18 +174,6 @@ struct ScheduleRuleListContent: View {
             .buttonStyle(.homeosDetail(.normal))
             .disabled(isPerformingOperation)
             .accessibilityIdentifier("automation.schedule.add")
-        }
-        .alert(item: $rulePendingDeletion) { row in
-            Alert(
-                title: Text("Delete this schedule?"),
-                message: Text("\(row.timeText), \(row.repeatText.lowercased()) · \(row.actionText.lowercased()). This change is written to the device straight away."),
-                primaryButton: .destructive(Text("Delete")) {
-                    if let id = row.rule.id {
-                        onIntent(.removeScheduleRule(id: id))
-                    }
-                },
-                secondaryButton: .cancel()
-            )
         }
     }
 }
@@ -267,8 +265,7 @@ struct AwayModeRuleListContent: View {
     let isPerformingOperation: Bool
     let onIntent: (DeviceAutomationIntent) -> Void
     let onPresentEditor: (AutomationEditorDraft) -> Void
-
-    @State private var rulePendingDeletion: AutomationAwayModeRowPresentation?
+    let onPresentDeletion: (AutomationDeletionRequest) -> Void
 
     private var rows: [AutomationAwayModeRowPresentation] {
         DeviceAutomationPresentationFactory.awayModeRows(list)
@@ -305,6 +302,8 @@ struct AwayModeRuleListContent: View {
                         isPerformingOperation: isPerformingOperation,
                         accessibilityEditHint: "Edit away-mode window",
                         toggleAccessibilityIdentifier: "automation.awayMode.toggle.\(row.id)",
+                        editAccessibilityIdentifier: "automation.awayMode.edit.\(row.id)",
+                        deleteAccessibilityIdentifier: "automation.awayMode.delete.\(row.id)",
                         onToggle: { isEnabled in
                             guard let id = row.rule.id else { return }
                             onIntent(.setAwayModeRuleEnabled(id: id, isEnabled: isEnabled))
@@ -315,7 +314,13 @@ struct AwayModeRuleListContent: View {
                             }
                         } : nil,
                         onDelete: row.rule.id == nil ? nil : {
-                            rulePendingDeletion = row
+                            if let id = row.rule.id {
+                                onPresentDeletion(AutomationDeletionRequest(
+                                    kind: .awayModeRule(id: id),
+                                    title: "Delete this away-mode window?",
+                                    message: "\(row.windowText), \(row.repeatText.lowercased()). This change is written to the device straight away."
+                                ))
+                            }
                         }
                     )
                 }
@@ -328,18 +333,6 @@ struct AwayModeRuleListContent: View {
             .buttonStyle(.homeosDetail(.normal))
             .disabled(isPerformingOperation)
             .accessibilityIdentifier("automation.awayMode.add")
-        }
-        .alert(item: $rulePendingDeletion) { row in
-            Alert(
-                title: Text("Delete this away-mode window?"),
-                message: Text("\(row.windowText), \(row.repeatText.lowercased()). This change is written to the device straight away."),
-                primaryButton: .destructive(Text("Delete")) {
-                    if let id = row.rule.id {
-                        onIntent(.removeAwayModeRule(id: id))
-                    }
-                },
-                secondaryButton: .cancel()
-            )
         }
     }
 }
@@ -357,6 +350,8 @@ struct AutomationRuleRow: View {
     let isPerformingOperation: Bool
     let accessibilityEditHint: String
     var toggleAccessibilityIdentifier: String? = nil
+    var editAccessibilityIdentifier: String? = nil
+    var deleteAccessibilityIdentifier: String? = nil
     let onToggle: (Bool) -> Void
     let onEdit: (() -> Void)?
     let onDelete: (() -> Void)?
@@ -384,6 +379,7 @@ struct AutomationRuleRow: View {
                 .buttonStyle(.plain)
                 .disabled(isPerformingOperation)
                 .accessibilityLabel(Text(accessibilityEditHint))
+                .accessibilityIdentifier(editAccessibilityIdentifier ?? "automation.rule.edit")
             }
             if let onDelete {
                 Button(action: onDelete) {
@@ -395,6 +391,7 @@ struct AutomationRuleRow: View {
                 .buttonStyle(.plain)
                 .disabled(isPerformingOperation)
                 .accessibilityLabel(Text("Delete"))
+                .accessibilityIdentifier(deleteAccessibilityIdentifier ?? "automation.rule.delete")
             }
             Toggle(isOn: Binding(
                 get: { isEnabled },

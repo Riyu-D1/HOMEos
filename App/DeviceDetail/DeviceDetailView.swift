@@ -30,6 +30,11 @@ struct DeviceDetailView: View {
     /// like `executionState`; intents flow out through `onAutomationIntent`.
     let automation: DeviceAutomationViewState
     let onAutomationIntent: (DeviceAutomationIntent) -> Void
+    /// Deletion confirmations are emitted, not presented: the shell owns
+    /// central sensitive-command confirmation and presents through its proven
+    /// alert host. iPadOS 15 does not reliably present alerts attached to this
+    /// view alongside the editor sheet — the confirmation never appears.
+    let onPresentAutomationDeletion: (AutomationDeletionRequest) -> Void
     /// Shell-owned recovery affordances for the already-redacted failure copy.
     /// They are callbacks rather than backend access, preserving the component's
     /// shell-agnostic proposal/execution-state contract. A nil retry means the
@@ -55,6 +60,7 @@ struct DeviceDetailView: View {
         onPropose: @escaping (DeviceCommandProposal) -> Void,
         automation: DeviceAutomationViewState = DeviceAutomationViewState(),
         onAutomationIntent: @escaping (DeviceAutomationIntent) -> Void = { _ in },
+        onPresentAutomationDeletion: @escaping (AutomationDeletionRequest) -> Void = { _ in },
         onRetryFailure: (() -> Void)? = nil,
         onDismissFailure: (() -> Void)? = nil
     ) {
@@ -68,6 +74,7 @@ struct DeviceDetailView: View {
         self.onPropose = onPropose
         self.automation = automation
         self.onAutomationIntent = onAutomationIntent
+        self.onPresentAutomationDeletion = onPresentAutomationDeletion
         self.onRetryFailure = onRetryFailure
         self.onDismissFailure = onDismissFailure
     }
@@ -105,7 +112,8 @@ struct DeviceDetailView: View {
                             onAutomationIntent: onAutomationIntent,
                             onPresentAutomationEditor: { draft in
                                 automationEditorDraft = draft
-                            }
+                            },
+                            onPresentAutomationDeletion: onPresentAutomationDeletion
                         )
                     }
                 }
@@ -122,6 +130,7 @@ struct DeviceDetailView: View {
         .sheet(item: $automationEditorDraft) { presentation in
             automationEditor(presentation)
         }
+
     }
 
     /// The hoisted automation editor. Save commits exactly one intent and
