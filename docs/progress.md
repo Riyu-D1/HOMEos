@@ -238,8 +238,8 @@ The backend implementation therefore reaches the requested code/test/package mil
 
 ### Ring
 
-- Realtime motion/ding push. The mature reference path uses Android FCM push-receiver semantics; the user's no-server/no-bridge constraint leaves only delayed native history polling in this phase.
-- Live view/WebRTC. Native A8 WebRTC playback is high-risk and no server/bridge may be used, so live view is explicitly unavailable rather than simulated.
+- Realtime motion/ding push. The mature reference path uses Android FCM push-receiver semantics. Delayed native history polling is the supported baseline; the 2026-12-15 spike makes a fragile foreground-only socket technically plausible, but background/screen-off realtime remains impossible.
+- Live view/WebRTC. Native A8 WebRTC playback is unproven and live view remains explicitly unavailable rather than simulated. The spike's compile/link evidence permits a later hidden experiment, not a supported feature.
 - Missed events while the iPad is suspended. Polled history can recover recent cloud history after resume, but there is no always-on receiver.
 - Ring motion/settings writes beyond camera light and siren.
 

@@ -1,6 +1,6 @@
 # HOMEos licensing and fixture provenance
 
-Last updated: 2026-12-11
+Last updated: 2026-12-15
 
 This file records the licenses of runtime dependencies, behavioural references and copied/adapted fixture material. It is a compliance and provenance note, not legal advice.
 
@@ -23,7 +23,19 @@ No dependency may be floated to an uncontrolled version. Any new dependency must
 
 ---
 
-## 2. Behavioural references that are not linked or embedded
+## 2. Spike-only binary dependencies
+
+These dependencies are used only by isolated spike packages and are **not linked into the HOMEos app or core package**. If one is promoted into the app, it must move into the direct-runtime table above and the IPA must carry the required notices.
+
+| Package | Exact pin | License evidence | Use in this repository |
+|---|---:|---|---|
+| [stasel/WebRTC](https://github.com/stasel/WebRTC) | `159.0.0`, packaging revision `bd2581ba9b7303ce058fc29bf8b387736991a930` | The xcframework contains the WebRTC BSD-style license at `WebRTC.xcframework/LICENSE`. The exact upstream text for the M159 build is at `https://webrtc.googlesource.com/src/+/e4a7ca72d35873b589b3b5cb85bb016c60b2534d/LICENSE`; the additional patent grant is at `https://webrtc.googlesource.com/src/+/e4a7ca72d35873b589b3b5cb85bb016c60b2534d/PATENTS`. The stasel packaging scripts themselves are BSD-3-Clause in `stasel/WebRTC/LICENSE.md`. | Compile/link-only proof in `Spikes/RingWebRTC`; no Ring network traffic and no HOMEos app integration. |
+
+Important compliance caveat: the stasel xcframework ships only the root WebRTC `LICENSE` file, while the binary contains statically linked third-party components such as BoringSSL, libsrtp, libvpx, Opus, Abseil and AV1 libraries. Those components are generally permissively licensed, but this spike did **not** perform a complete third-party attribution audit. Before any app distribution embeds WebRTC, collect the exact notices from the corresponding upstream `third_party` directories at commit `e4a7ca72d35873b589b3b5cb85bb016c60b2534d` and include them in the IPA/documentation. Codec patent exposure (especially H.264) is not resolved by the BSD license alone and remains a legal/distribution review item.
+
+---
+
+## 3. Behavioural references that are not linked or embedded
 
 HOMEos ports protocol behaviour into native Swift. These references inform behaviour but are not runtime dependencies of HOMEos and Home Assistant itself is never run or embedded.
 
@@ -38,13 +50,17 @@ HOMEos ports protocol behaviour into native Swift. These references inform behav
 | Pyhass/Pyhive PRs [#149](https://github.com/Pyhass/Pyhive/pull/149) and [#194](https://github.com/Pyhass/Pyhive/pull/194) | MIT project | Supplemental behavioural evidence for Hive's account-level `/holiday-mode` endpoint, request/response fields, empty-json-object DELETE body and near-empty write responses. HOMEos implements the behaviour clean-room and copies no source or fixture file. |
 | Pyhass/Hive-Custom-Component [PR #222](https://github.com/Pyhass/Hive-Custom-Component/pull/222) | MIT project | Supplemental behavioural evidence for active/scheduled/off presentation, intermittently omitted optional holiday fields and Hive's delayed active/off transitions. No source or fixture file is copied. |
 | [ring-doorbell](https://github.com/python-ring-doorbell/python-ring-doorbell), pinned behaviour `0.11.0` | LGPL-3.0-or-later | Behavioural reference for Ring OAuth/session/device/history/media semantics. Not copied or linked. |
-| [ring-client-api](https://github.com/dgreif/ring) | MIT | Implementation-oriented reference for Ring REST/auth/device/media details. Synthetic fixture shapes may be informed by public type definitions. |
+| [ring-client-api](https://github.com/dgreif/ring) | MIT | Implementation-oriented reference for Ring REST/auth/device/media/push-registration details. Synthetic fixture shapes may be informed by public type definitions. |
+| [@eneris/push-receiver](https://www.npmjs.com/package/@eneris/push-receiver) `4.4.0` | MIT | Behavioural reference for Ring's FCM credential registration, MCS persistent-socket lifecycle, heartbeat/reconnect shape and Web Push payload decryption. Not copied, linked or embedded. |
+| [firebase-messaging](https://pypi.org/project/firebase-messaging/) `0.4.0` | MIT | Independent behavioural reference for Android checkin/FCM registration, `mtalk.google.com:5228` MCS framing, login/heartbeat/data-message handling and payload decryption. Not copied, linked or embedded. |
+| [http_ece](https://pypi.org/project/http-ece/) `1.2.2` | MIT | Reference and independent decryption validator for the legacy Web Push `aesgcm` scheme used by Ring FCM payloads. The spike implements the derivation with CryptoKit and embeds only synthetic test keys/ciphertext. |
+| Chromium `checkin.proto`/`mcs.proto` schemas as vendored by `firebase-messaging` | BSD-style | Message/field-shape reference for the handwritten protobuf-wire subset in the spike. No `.proto` file, generated code or nontrivial source is copied into HOMEos. |
 
 GPL/LGPL projects are treated as behavioural references only. Do not copy nontrivial code, comments, fixtures or file structure from them into HOMEos. If a future change requires copying any permissively licensed material, preserve copyright/license attribution and record it here.
 
 ---
 
-## 3. Fixture provenance
+## 4. Fixture provenance
 
 ### Tapo fixtures
 
@@ -71,12 +87,12 @@ Attribution notes are in `Tests/HomeCoreTests/Fixtures/ring/README.md`.
 
 ---
 
-## 4. Security/privacy rule for fixtures and docs
+## 5. Security/privacy rule for fixtures and docs
 
 Never commit real account credentials, refresh/access tokens, session cookies, hardware IDs tied to real accounts, exact home addresses, device serials, recording URLs, snapshots or video/audio derived from a real user's devices. If live validation evidence is needed later, redact and minimise it before committing, and prefer synthetic fixtures.
 
 ---
 
-## 5. Distribution note
+## 6. Distribution note
 
 The current install target is an unsigned development `.ipa` for TrollStore validation. Adding third-party bundled resources, copied fonts/media, dynamic libraries or additional package dependencies may change distribution obligations. Update this file and the IPA packaging documentation before adding them.
