@@ -1,8 +1,9 @@
 import Foundation
 
-/// Cross-language test vector generated with Python `http_ece` using
-/// test-only, throwaway P-256 keys. It proves byte compatibility with the
-/// legacy aesgcm scheme; none of this material is a real credential.
+/// Cross-language test vector generated with test-only, throwaway P-256 keys
+/// and independently decrypted byte-for-byte with Python `http_ece` 1.2.2.
+/// It proves byte compatibility with the legacy aesgcm scheme; none of this
+/// material is a real credential.
 public enum RingPushTestVectors {
     public static let receiverPublicB64URL = "BM-5XR6DerMfYOBNwB4A3McG4DbAklJ2cn7MgIIbyuGIAOpjqF5u9cbAgbxE_wL4FtxbVQLXRSDRuNJQcFSabzg"
     public static let receiverPrivateX963B64URL = "BM-5XR6DerMfYOBNwB4A3McG4DbAklJ2cn7MgIIbyuGIAOpjqF5u9cbAgbxE_wL4FtxbVQLXRSDRuNJQcFSabzhB9hahcXYa9n82NjTOTZrw28oI5hr1nAFzOslRQOuPeA"

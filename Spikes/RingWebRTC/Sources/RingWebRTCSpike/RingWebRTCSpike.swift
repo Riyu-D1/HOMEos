@@ -54,11 +54,59 @@ public enum RingWebRTCSpike {
         "stun:stun4.l.google.com:19302"
     ]
 
+    /// Compile-level proof that Foundation can construct the ticket POST
+    /// transport shape used before opening Ring's signalling socket. A real
+    /// integration adds Ring authentication/session state; the spike never
+    /// resumes this request.
+    public static func makeSignalSocketTicketRequest() -> URLRequest {
+        var request = URLRequest(
+            url: URL(string: "https://prd-api-us.prd.rings.solutions/api/v1/clap/ticket/request/signalsocket")!
+        )
+        request.httpMethod = "POST"
+        request.setValue("android:com.ringapp", forHTTPHeaderField: "User-Agent")
+        return request
+    }
+
+    /// Constructs Ring's signalling websocket URL without opening it.
+    public static func makeSignallingWebSocketURL(ticket: String, clientID: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = "wss"
+        components.host = "api.prod.signalling.ring.devices.a2z.com"
+        components.port = 443
+        components.path = "/ws"
+        components.queryItems = [
+            URLQueryItem(name: "api_version", value: "4.0"),
+            URLQueryItem(name: "auth_type", value: "ring_solutions"),
+            URLQueryItem(name: "client_id", value: "ring_site-\(clientID)"),
+            URLQueryItem(name: "token", value: ticket)
+        ]
+        return components.url
+    }
+
+    /// Compile-level proof that iOS 15's `URLSessionWebSocketTask` accepts and
+    /// retains the User-Agent header Ring requires. The task is not resumed;
+    /// over-the-wire transmission is outside the evidence boundary.
+    public static func makeUnstartedSignallingWebSocketTask(
+        session: URLSession,
+        ticket: String,
+        clientID: String
+    ) -> URLSessionWebSocketTask? {
+        guard let url = makeSignallingWebSocketURL(ticket: ticket, clientID: clientID) else {
+            return nil
+        }
+        var request = URLRequest(url: url)
+        request.setValue("android:com.ringapp", forHTTPHeaderField: "User-Agent")
+        return session.webSocketTask(with: request)
+    }
+
     public static func makeICEConfiguration(useRingSTUNServers: Bool) -> RTCConfiguration {
         let configuration = RTCConfiguration()
         configuration.sdpSemantics = .unifiedPlan
         configuration.iceTransportPolicy = .all
-        configuration.bundlePolicy = .maxBundle
+        // Browser WebRTC defaults to balanced BUNDLE policy. That is closer to
+        // the browser clients Ring already accepts than either werift's
+        // nonstandard disabled-BUNDLE mode or the stricter max-bundle mode.
+        configuration.bundlePolicy = .balanced
         configuration.rtcpMuxPolicy = .require
         configuration.continualGatheringPolicy = .gatherOnce
         if useRingSTUNServers {
