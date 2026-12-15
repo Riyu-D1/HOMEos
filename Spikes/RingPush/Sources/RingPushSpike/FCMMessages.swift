@@ -22,6 +22,25 @@ public struct AndroidCheckinCredentials: Sendable, Equatable {
     }
 }
 
+/// The two reference clients intentionally do not emit identical checkin
+/// bytes. Keep both shapes explicit so the spike does not accidentally present
+/// a hybrid as upstream evidence.
+public enum AndroidCheckinReferenceShape: Sendable, Equatable {
+    /// `@eneris/push-receiver` 4.4.0: PLATFORM_MAC, explicit empty/default
+    /// optional fields, Europe/Prague time zone and fragment 0.
+    case enerisPushReceiverJavaScript
+    /// `firebase-messaging` 0.4.x: PLATFORM_LINUX and only the smaller set of
+    /// fields assigned by `_get_checkin_payload`.
+    case firebaseMessagingPython
+}
+
+/// `@eneris/push-receiver` prefixes the Chrome version in the MCS login id;
+/// `firebase-messaging` uses the bare version.
+public enum MCSLoginIDStyle: Sendable {
+    case chromePrefixedVersion
+    case bareVersion
+}
+
 public struct FCMDataMessage: Sendable, Equatable {
     public var appData: [String: String]
     public var persistentID: String?
@@ -52,30 +71,58 @@ public enum MCSMessageTag: UInt8, Sendable {
 public enum FCMMCSWire {
     public static let mcsVersion: UInt8 = 41
 
-    /// AndroidCheckinRequest for a Chrome-browser-style checkin. This mirrors
-    /// the reverse-engineered browser registration shape used by both upstream
-    /// receivers; it is compile/test evidence only and does not contact Google.
+    /// AndroidCheckinRequest for a Chrome-browser-style checkin. The caller
+    /// must choose which reverse-engineered reference payload shape to mirror;
+    /// this is compile/test evidence only and does not contact Google.
     public static func encodeAndroidCheckinRequest(
         chromeVersion: String,
+        shape: AndroidCheckinReferenceShape,
         existingCredentials: AndroidCheckinCredentials? = nil
     ) -> Data {
         var chromeBuild = ProtoWriter()
-        chromeBuild.writeVarintField(1, 3) // PLATFORM_LINUX in the reference implementations
+        switch shape {
+        case .enerisPushReceiverJavaScript:
+            chromeBuild.writeVarintField(1, 2) // PLATFORM_MAC
+        case .firebaseMessagingPython:
+            chromeBuild.writeVarintField(1, 3) // PLATFORM_LINUX
+        }
         chromeBuild.writeStringField(2, chromeVersion)
         chromeBuild.writeVarintField(3, 1) // CHANNEL_STABLE
 
         var checkin = ProtoWriter()
+        if shape == .enerisPushReceiverJavaScript {
+            checkin.writeVarintField(2, 0) // last_checkin_msec
+            checkin.writeStringField(6, "") // cell_operator
+            checkin.writeStringField(7, "") // sim_operator
+            checkin.writeStringField(8, "") // roaming
+            checkin.writeVarintField(9, 0) // user_number
+        }
         checkin.writeVarintField(12, 3) // DEVICE_CHROME_BROWSER
         checkin.writeMessageField(13, chromeBuild)
 
         var request = ProtoWriter()
-        request.writeMessageField(4, checkin)
         if let existingCredentials {
             request.writeVarintField(2, existingCredentials.androidID)
+        }
+        if shape == .enerisPushReceiverJavaScript {
+            request.writeStringField(3, "") // digest
+        }
+        request.writeMessageField(4, checkin)
+        if shape == .enerisPushReceiverJavaScript {
+            request.writeStringField(5, "") // desired_build
+            request.writeStringField(6, "") // locale
+            request.writeVarintField(7, 0) // logging_id
+            request.writeStringField(8, "") // market_checkin
+            request.writeStringField(12, "Europe/Prague") // reference default time zone
+        }
+        if let existingCredentials {
             request.writeFixed64Field(13, existingCredentials.securityToken)
         }
         request.writeVarintField(14, 3) // checkin protocol version
-        request.writeVarintField(20, 0) // fragment
+        if shape == .enerisPushReceiverJavaScript {
+            request.writeVarintField(20, 0) // fragment
+            request.writeStringField(21, "") // user_name
+        }
         request.writeVarintField(22, 0) // user serial number
         return request.data
     }
@@ -92,6 +139,7 @@ public enum FCMMCSWire {
     public static func encodeLoginRequest(
         credentials: AndroidCheckinCredentials,
         chromeVersion: String,
+        loginIDStyle: MCSLoginIDStyle,
         heartbeatIntervalMilliseconds: Int,
         receivedPersistentIDs: [String] = []
     ) -> Data {
@@ -105,7 +153,13 @@ public enum FCMMCSWire {
         setting.writeStringField(2, "1")
 
         var login = ProtoWriter()
-        login.writeStringField(1, "chrome-\(chromeVersion)")
+        let loginID = switch loginIDStyle {
+        case .chromePrefixedVersion:
+            "chrome-\(chromeVersion)"
+        case .bareVersion:
+            chromeVersion
+        }
+        login.writeStringField(1, loginID)
         login.writeStringField(2, "mcs.android.com")
         let androidIDString = String(credentials.androidID)
         login.writeStringField(3, androidIDString)

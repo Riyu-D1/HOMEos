@@ -27,6 +27,8 @@ public enum RingPushSpikeError: Error, Sendable, Equatable {
     case invalidBase64URL
     case invalidWebPushKeyMaterial
     case invalidWebPushPadding
+    case truncatedWebPushMessage
+    case missingWebPushHeaderParameter
     case invalidProtobufWireType
     case truncatedProtobufMessage
     case missingRequiredProtobufField
