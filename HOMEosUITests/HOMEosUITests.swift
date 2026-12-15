@@ -306,32 +306,50 @@ final class HOMEosUITests: XCTestCase {
         var swipes = 0
         var settled = false
         while !settled && swipes < maximumSwipes {
-            if !(target.exists && target.isHittable) {
+            if !isVisibleByFrame(target, in: sheet) {
                 // Slow press-drags were tried here and did not scroll the
                 // sheet at all — XCUI's element swipe is the only reliable
-                // scroller. The inertia it imparts is instead neutralised by
-                // the acceptance gate below: hittability is only trusted
-                // after the frame proves stable across a sampling window.
+                // scroller. The inertia it imparts is neutralised by the
+                // acceptance gate below: visibility is only trusted after the
+                // frame proves stable across a sampling window.
                 sheet.swipeUp()
                 RunLoop.current.run(until: Date().addingTimeInterval(0.4))
                 swipes += 1
                 continue
             }
-            // The target reports hittable; confirm its frame is genuinely at
-            // rest and that it remains hittable afterwards before accepting.
-            // A non-settling episode is a retry signal, not yet a failure.
+            // The target sits inside the visible sheet region; confirm its
+            // frame is genuinely at rest before accepting. A non-settling
+            // episode is a retry signal, not yet a failure.
             let restFrame = settledFrame(of: target, timeout: 2.5)
-            settled = restFrame != nil && target.exists && target.isHittable
+            settled = restFrame != nil && isVisibleByFrame(target, in: sheet)
             if !settled {
                 swipes += 1
             }
         }
+        // `isHittable` is evaluated exactly once, here at the end: reading it
+        // while the element is off-screen or mid-layout can itself record a
+        // test failure ('activation point invalid') because hit-test
+        // computation errors are not swallowable. With the frame stable and
+        // centred inside the sheet the computation is safe and meaningful.
         XCTAssertTrue(
             settled && target.exists && target.isHittable,
             "\(identifier) must become visible in the detail sheet after scrolling",
             file: file,
             line: line
         )
+    }
+
+    /// Geometry-only visibility test: the element exists, has a non-degenerate
+    /// frame, and its midpoint lies inside the container's frame. This never
+    /// performs hit-test computation, so it is safe to evaluate while scroll
+    /// inertia or layout animation is still in flight — unlike `isHittable`.
+    private func isVisibleByFrame(_ element: XCUIElement, in container: XCUIElement) -> Bool {
+        guard element.exists else { return false }
+        let frame = element.frame
+        guard !frame.isNull, !frame.isEmpty else { return false }
+        let containerFrame = container.frame
+        guard !containerFrame.isNull, !containerFrame.isEmpty else { return false }
+        return containerFrame.contains(CGPoint(x: frame.midX, y: frame.midY))
     }
 
     func testDeviceDetailAutomationReadOnlySampleAlert() throws {
