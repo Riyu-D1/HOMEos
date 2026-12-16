@@ -17,6 +17,7 @@ struct IntegrationAuthenticationView: View {
     let onCancel: () -> Void
     let onRetry: () -> Void
     let onDone: () -> Void
+    let onSignInWithPhone: (() -> Void)?
 
     init(
         state: IntegrationAuthenticationFlowState,
@@ -31,7 +32,8 @@ struct IntegrationAuthenticationView: View {
         onSubmitOneTimeCode: @escaping () -> Void = {},
         onCancel: @escaping () -> Void = {},
         onRetry: @escaping () -> Void = {},
-        onDone: @escaping () -> Void = {}
+        onDone: @escaping () -> Void = {},
+        onSignInWithPhone: (() -> Void)? = nil
     ) {
         self.state = state
         self.username = username
@@ -46,6 +48,7 @@ struct IntegrationAuthenticationView: View {
         self.onCancel = onCancel
         self.onRetry = onRetry
         self.onDone = onDone
+        self.onSignInWithPhone = onSignInWithPhone
     }
 
     var body: some View {
@@ -207,6 +210,14 @@ struct IntegrationAuthenticationView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityIdentifier("integrations.authentication.submitHint")
                 }
+                if let onSignInWithPhone, state.method == .usernamePassword {
+                    Button("Sign in with phone") {
+                        onSignInWithPhone()
+                    }
+                    .buttonStyle(.integrationAction(.secondary))
+                    .accessibilityHint("Shows a QR code to type your details on a phone on the same Wi-Fi")
+                    .accessibilityIdentifier("integrations.authentication.signInWithPhone")
+                }
             }
 
             if state.phase.acceptsOneTimeCodeSubmission {
@@ -339,10 +350,15 @@ struct IntegrationAuthenticationView: View {
 @MainActor
 struct IntegrationAuthenticationCoordinatorView: View {
     @ObservedObject var coordinator: IntegrationSettingsCoordinator
+    @StateObject private var phoneSignIn = PhoneSignInController()
 
     var body: some View {
         Group {
-            if let state = coordinator.activeAuthentication {
+            if let state = coordinator.activeAuthentication, phoneSignIn.isActive {
+                PhoneSignInView(controller: phoneSignIn, integrationName: state.integrationName) {
+                    phoneSignIn.reset()
+                }
+            } else if let state = coordinator.activeAuthentication {
                 IntegrationAuthenticationView(
                     state: state,
                     username: coordinator.authenticationUsernameBinding,
@@ -372,10 +388,14 @@ struct IntegrationAuthenticationCoordinatorView: View {
                     },
                     onDone: {
                         coordinator.dismissAuthentication()
+                    },
+                    onSignInWithPhone: {
+                        Task { await phoneSignIn.start(coordinator: coordinator) }
                     }
                 )
             }
         }
+        .onDisappear { phoneSignIn.reset() }
     }
 }
 

@@ -824,6 +824,40 @@ final class HOMEosUITests: XCTestCase {
         app.buttons["integrations.authentication.done"].tap()
     }
 
+    func testSignInWithPhoneShowsSingleUseQRCodeAndCancelStopsIt() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-test-scripted-auth"]
+        app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        navigateByTapping(in: app, tapIdentifier: "shell.sidebar.fixed.integrations", destinationIdentifier: "shell.integrations")
+        let existingSignIn = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier CONTAINS[c] %@", "integrations.signIn.", "hive")).firstMatch
+        if existingSignIn.waitForExistence(timeout: 3) {
+            existingSignIn.tap()
+        } else {
+            element(in: app, identifier: "integrations.addIntegration").tap()
+            let hive = app.buttons["Hive"]
+            XCTAssertTrue(hive.waitForExistence(timeout: interactionWait))
+            hive.tap()
+        }
+
+        let phone = app.buttons["integrations.authentication.signInWithPhone"]
+        XCTAssertTrue(phone.waitForExistence(timeout: interactionWait))
+        phone.tap()
+
+        XCTAssertTrue(element(in: app, identifier: "phoneSignIn").waitForExistence(timeout: interactionWait))
+        XCTAssertTrue(element(in: app, identifier: "phoneSignIn.qr").waitForExistence(timeout: 10))
+        let url = element(in: app, identifier: "phoneSignIn.url")
+        XCTAssertTrue(url.exists)
+        XCTAssertTrue(url.label.hasPrefix("http://"))
+        XCTAssertTrue(element(in: app, identifier: "phoneSignIn.status").label.contains("Waiting for your phone"))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "expires in 5 minutes")).firstMatch.exists)
+
+        app.buttons["phoneSignIn.close"].tap()
+        XCTAssertTrue(app.buttons["integrations.authentication.submitCredentials"].waitForExistence(timeout: interactionWait))
+        app.buttons["integrations.authentication.cancel"].tap()
+    }
+
     func testSidebarActivityAndIntegrationsOpenInSampleMode() throws {
         let app = launchSampleApp()
         XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
