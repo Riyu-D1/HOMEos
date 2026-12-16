@@ -234,7 +234,10 @@ public actor HomeController {
                     try? await persistence.saveDevice(device)
                 }
                 guard adapterGenerationIsCurrent(integrationID, generation: generation) else { return }
-                if changed {
+                if existing == nil {
+                    // The cache is seeded from persistence, so only a device never seen before lands here.
+                    await publish(HomeEvent(kind: .deviceAdded, integrationID: integrationID, deviceID: device.id, summary: "New device added: \(device.name)"))
+                } else if changed {
                     await publish(HomeEvent(kind: .deviceUpdated, integrationID: integrationID, deviceID: device.id, summary: "Device updated: \(device.name)"))
                 }
             }

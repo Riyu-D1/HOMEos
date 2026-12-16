@@ -274,7 +274,7 @@ struct ShellPresentationTests {
         #expect(garden.visualState == .off)
         #expect(garden.stateText == "State unknown")
 
-        let unsupported = try #require(tile(named: "Legacy Device", in: presentation))
+        let unsupported = try #require(tile(named: "Tapo C200", in: presentation))
         #expect(unsupported.visualState == .off)
         #expect(unsupported.stateText == "Unsupported device")
 
@@ -539,7 +539,7 @@ struct ShellPresentationTests {
         #expect(empty.emptyText == "No devices in Empty yet.")
 
         let unassigned = try #require(presentation.dashboard.rooms.first { $0.title == "Unassigned" })
-        #expect(unassigned.tiles.map(\.device.name) == ["Garden Sensor", "Legacy Device"])
+        #expect(unassigned.tiles.map(\.device.name) == ["Garden Sensor", "Tapo C200"])
         #expect(presentation.sidebarRooms.count == 7)
         #expect(presentation.sidebarRooms.first { $0.title == "Kitchen" }?.deviceCount == 1)
         #expect(presentation.sidebarRooms.last?.title == "Unassigned")

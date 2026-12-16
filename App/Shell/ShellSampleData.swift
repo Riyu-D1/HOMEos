@@ -44,6 +44,14 @@ enum ShellSampleData {
             occurredAt: SampleHomeData.referenceDate.addingTimeInterval(-150),
             summary: "Sample Ring integration is degraded",
             payload: ["state": .string(AdapterHealthState.degraded.rawValue)]
+        ),
+        HomeEvent(
+            id: uuid("00000000-0000-0000-0000-000000000004"),
+            kind: .deviceAdded,
+            integrationID: SampleHomeData.tapoIntegrationID,
+            deviceID: SampleHomeData.legacyUnsupportedDevice.id,
+            occurredAt: SampleHomeData.referenceDate.addingTimeInterval(-300),
+            summary: "Sample new device added: Tapo C200"
         )
     ]
 

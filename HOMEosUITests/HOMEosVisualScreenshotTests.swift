@@ -262,13 +262,14 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
     private func openKitchenDetailAndCapture(
         in app: XCUIApplication,
         screenshotName: String,
+        deviceID: String = "sample.tapo:kitchen-lamp",
         dismissAfterCapture: Bool = true,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
         let detailAffordance = requireElement(
             in: app,
-            identifier: "shell.tile.detail.sample.tapo:kitchen-lamp",
+            identifier: "shell.tile.detail.\(deviceID)",
             file: file,
             line: line
         )
@@ -323,6 +324,7 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
         darkAppearance: Bool,
         expectIncreaseContrast: Bool = false,
         expectReduceTransparency: Bool = false,
+        captureNewDevice: Bool = false,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
@@ -344,6 +346,20 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
         openKitchenDetailAndCapture(
             in: app,
             screenshotName: "02-\(passName)-device-detail-sheet",
+            file: file,
+            line: line
+        )
+        if captureNewDevice {
+            captureNewUnsupportedDevice(in: app, passName: passName, index: "03", file: file, line: line)
+        }
+    }
+
+    private func captureNewUnsupportedDevice(in app: XCUIApplication, passName: String, index: String, file: StaticString = #filePath, line: UInt = #line) {
+        element(in: app, identifier: "shell.sidebar.room.unassigned").tap()
+        openKitchenDetailAndCapture(
+            in: app,
+            screenshotName: "\(index)-\(passName)-new-unsupported-device-detail",
+            deviceID: "sample.tapo:legacy-device",
             file: file,
             line: line
         )
@@ -427,6 +443,7 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
             in: app,
             screenshotName: "02-landscape-light-device-detail-sheet"
         )
+        captureNewUnsupportedDevice(in: app, passName: "landscape-light", index: "08")
 
         element(in: app, identifier: "shell.sidebar.fixed.activity").tap()
         let activity = requireElement(in: app, identifier: "shell.activity")
@@ -472,7 +489,8 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
         captureDashboardAndDetailPass(
             named: "portrait-light",
             orientation: .portrait,
-            darkAppearance: false
+            darkAppearance: false,
+            captureNewDevice: true
         )
     }
 

@@ -975,11 +975,13 @@ struct HomeControllerTests {
         var initialEvent: HomeEvent?
         while initialEvent == nil {
             guard let event = await iterator.next() else { break }
-            if event.kind == .deviceUpdated {
+            if event.kind == .deviceAdded {
                 initialEvent = event
             }
         }
-        #expect(initialEvent?.kind == .deviceUpdated)
+        // A device the controller has never seen is announced as added (and kept in history).
+        #expect(initialEvent?.kind == .deviceAdded)
+        #expect(initialEvent?.summary == "New device added: Mock plug")
         #expect(recorder.count(containing: "INSERT INTO devices") == 1)
         let initialEventCount = try await initialActivityCount(in: persistence)
         recorder.reset()

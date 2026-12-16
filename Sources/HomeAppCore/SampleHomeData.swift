@@ -266,16 +266,17 @@ public enum SampleHomeData {
         metadata: sampleMetadata
     )
 
-    /// A device discovered with no currently modelled writable or readable capability.
-    /// It must remain inert rather than gaining invented controls from its name.
+    /// A newly discovered device of a type HOMEos does not support, shaped like
+    /// the Tapo adapter's discovery placeholder. It must remain inert rather
+    /// than gaining invented controls from its name or model.
     public static let legacyUnsupportedDevice = Device(
         id: "sample.tapo:legacy-device",
         integrationID: tapoIntegrationID,
         nativeID: "legacy-device",
         roomID: nil,
-        name: "Legacy Device",
-        manufacturer: "Sample",
-        model: "Unmodelled Device",
+        name: "Tapo C200",
+        manufacturer: "TP-Link",
+        model: "C200",
         capabilities: [],
         state: DeviceState(
             values: [:],
@@ -285,7 +286,7 @@ public enum SampleHomeData {
             source: "sample"
         ),
         connectivity: .unknown,
-        metadata: sampleMetadata
+        metadata: sampleMetadata.merging([Device.unsupportedReasonKey: "HOMEos does not support SMART.IPCAMERA devices yet."]) { $1 }
     )
 
     public static let devices: [Device] = [

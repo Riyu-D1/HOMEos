@@ -100,7 +100,7 @@ xcodebuild test -project HOMEos.xcodeproj -scheme HOMEos \
 Opt-in visual-review capture matrix:
 
 ```bash
-./scripts/capture-visual-screenshots.sh                  # full 14-pass/34-PNG matrix
+./scripts/capture-visual-screenshots.sh                  # full 14-pass/36-PNG matrix
 ./scripts/capture-visual-screenshots.sh landscape-dark   # selected pass(es)
 ```
 

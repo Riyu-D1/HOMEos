@@ -18,6 +18,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     public typealias DiscoveryProvider = @Sendable () async throws -> [TapoDiscoveredDevice]
 
     public let integrationID: IntegrationID
+    private var unsupportedDevices: [DeviceID: Device] = [:]
     public let kind: IntegrationKind = .tapo
     public var isStarted: Bool { started }
     public var healthSnapshot: AdapterHealth { healthBroadcaster.health() }
@@ -124,6 +125,15 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         var firstUnsupportedMessage: String?
 
         for endpoint in endpoints {
+            if !TapoDeviceMapper.isSupportedParentDevice(endpoint.deviceType),
+               let placeholder = TapoDeviceMapper.unsupportedDevice(endpoint: endpoint, integrationID: integrationID) {
+                var placeholder = placeholder
+                placeholder.roomID = unsupportedDevices[placeholder.id]?.roomID
+                unsupportedDevices[placeholder.id] = placeholder
+                devices.append(placeholder)
+                unsupported += 1
+                continue
+            }
             do {
                 let endpointContexts = try await initializeContexts(endpoint: endpoint, credentials: credentials)
                 guard credentialEpoch == discoveryEpoch else {
@@ -173,7 +183,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         if !devices.isEmpty {
             eventBroadcaster.publish(.devicesChanged(devices))
             if unsupported > 0 || !failures.isEmpty {
-                publishHealth(AdapterHealth(state: .degraded, message: failures.first ?? "Some Tapo devices are unsupported"))
+                publishHealth(AdapterHealth(state: .degraded, message: failures.first ?? "Some Tapo devices are not supported yet and are shown without controls"))
             } else {
                 publishHealth(AdapterHealth(state: .ready))
             }
@@ -370,7 +380,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             topologyChanged = true
         }
         if topologyChanged {
-            let devices = contexts.values.map(\.device).sorted { $0.id.rawValue < $1.id.rawValue }
+            let devices = (contexts.values.map(\.device) + unsupportedDevices.values).sorted { $0.id.rawValue < $1.id.rawValue }
             eventBroadcaster.publish(.devicesChanged(devices))
         }
     }
@@ -756,6 +766,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             await context.smartProtocol.reset()
         }
         contexts = [:]
+        unsupportedDevices = [:]
         credentials = nil
         let empty: TapoCredentials? = nil
         try await credentialStore.setValue(empty, for: credentialKey())

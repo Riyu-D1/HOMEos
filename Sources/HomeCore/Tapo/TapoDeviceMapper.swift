@@ -43,6 +43,29 @@ enum TapoDeviceMapper {
         info["device_id"]?.stringValue ?? endpoint.deviceID ?? endpoint.mac?.replacingOccurrences(of: "-", with: "").lowercased()
     }
 
+    /// A device of a type HOMEos does not control yet, built only from what
+    /// UDP discovery reported. It carries no capabilities, so no control is
+    /// offered; the shell shows it honestly as unsupported.
+    static func unsupportedDevice(endpoint: TapoDiscoveredDevice, integrationID: IntegrationID) -> Device? {
+        guard let nativeID = nativeID(from: .null, endpoint: endpoint), !nativeID.isEmpty else { return nil }
+        return Device(
+            id: DeviceID(integrationID: integrationID, nativeID: nativeID),
+            integrationID: integrationID,
+            nativeID: nativeID,
+            name: endpoint.deviceModel ?? endpoint.deviceType,
+            manufacturer: "TP-Link",
+            model: endpoint.deviceModel,
+            capabilities: [],
+            state: DeviceState(values: [:], updatedAt: Date(), isReachable: true, isStale: false, source: "tapo.discovery"),
+            connectivity: .online,
+            metadata: [
+                "host": endpoint.host,
+                "tapo.deviceType": endpoint.deviceType,
+                Device.unsupportedReasonKey: "HOMEos does not support \(endpoint.deviceType) devices yet."
+            ]
+        )
+    }
+
     static func device(from snapshot: TapoDeviceSnapshot) throws -> Device {
         guard let nativeID = nativeID(from: snapshot.info, endpoint: snapshot.endpoint), !nativeID.isEmpty else {
             throw TapoTransportError.invalidResponse("Tapo device did not report a stable device_id")
