@@ -24,6 +24,7 @@ actor TapoKlapSmartFixtureDevice {
     private(set) var effectBrightnesses: [String: Int] = ["L1": 33, "FX2": 66]
     private(set) var lastEditedEffectRule: JSONValue?
     private(set) var plaintextMethods: [String] = []
+    private(set) var setDeviceInfoParams: [JSONValue] = []
     private(set) var controlChildRequests: [JSONValue] = []
     private(set) var wallSwitchChildOn = true
     private(set) var stripChildOn: [String: Bool] = ["strip-child-1": true, "strip-child-2": false]
@@ -174,6 +175,7 @@ actor TapoKlapSmartFixtureDevice {
         case "get_dynamic_light_effect_rules":
             return effectRulesResponse()
         case "set_device_info":
+            setDeviceInfoParams.append(params ?? .null)
             applyDeviceInfo(params)
             return nil
         case "edit_dynamic_light_effect_rule":
@@ -999,6 +1001,40 @@ struct TapoAdapterTests {
         let editIndex = try #require(methods.firstIndex(of: "edit_dynamic_light_effect_rule"))
         let enableIndex = try #require(methods.firstIndex(of: "set_dynamic_light_effect_rule_enable"))
         #expect(editIndex < enableIndex)
+        await adapter.stop()
+    }
+
+    @Test func lightWritesRestateDeviceOnOnlyWhenTheLightAlreadyReportsOn() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let device = try #require(try await adapter.discoverDevices().first)
+        #expect(device.state[.power]?.boolValue == true)
+
+        _ = try await adapter.execute(.setBrightness(percent: 37), on: device.id)
+        _ = try await adapter.execute(.setColorHSV(hue: 120, saturation: 80, brightness: 55), on: device.id)
+        _ = try await adapter.execute(.setColorTemperature(kelvin: 4000, brightness: 60), on: device.id)
+        var writes = await server.setDeviceInfoParams
+        #expect(writes.count == 3)
+        #expect(writes[0] == .object(["brightness": .number(37), "device_on": .bool(true)]))
+        #expect(writes[1] == .object([
+            "color_temp": .number(0), "hue": .number(120), "saturation": .number(80),
+            "brightness": .number(55), "device_on": .bool(true)
+        ]))
+        #expect(writes[2] == .object(["color_temp": .number(4000), "brightness": .number(60), "device_on": .bool(true)]))
+
+        _ = try await adapter.execute(.setPower(false), on: device.id)
+        _ = try await adapter.execute(.setBrightness(percent: 20), on: device.id)
+        _ = try await adapter.execute(.setColorHSV(hue: 10, saturation: 20, brightness: nil), on: device.id)
+        _ = try await adapter.execute(.setColorTemperature(kelvin: 2700, brightness: nil), on: device.id)
+        writes = await server.setDeviceInfoParams
+        #expect(writes.count == 7)
+        #expect(writes[3] == .object(["device_on": .bool(false)]))
+        #expect(writes[4] == .object(["brightness": .number(20)]))
+        #expect(writes[5] == .object(["color_temp": .number(0), "hue": .number(10), "saturation": .number(20)]))
+        #expect(writes[6] == .object(["color_temp": .number(2700)]))
+        #expect(await server.deviceOn == false)
         await adapter.stop()
     }
 
