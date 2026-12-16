@@ -8,7 +8,7 @@ actor KlapTransport: TapoTransport {
     private let httpClient: any HTTPClient
     private let timeout: TimeInterval
 
-    private var authHash: Data
+    private let authHash: Data
     private var session: KlapEncryptionSession?
     private var handshakeDone = false
     private var sessionExpiresAt: Date?
@@ -81,22 +81,12 @@ actor KlapTransport: TapoTransport {
         let remoteSeed = handshake1Response.body.prefix(16)
         let serverHash = handshake1Response.body.suffix(32)
 
-        var selectedAuthHash = authHash
-        let expected = KlapAuthentication.handshake1Hash(localSeed: localSeed, remoteSeed: remoteSeed, authHash: selectedAuthHash, version: version)
-        if expected != serverHash {
-            var matched = false
-            for fallback in fallbackCredentials() {
-                let candidate = KlapAuthentication.authHash(credentials: fallback, version: version)
-                if KlapAuthentication.handshake1Hash(localSeed: localSeed, remoteSeed: remoteSeed, authHash: candidate, version: version) == serverHash {
-                    selectedAuthHash = candidate
-                    authHash = candidate
-                    matched = true
-                    break
-                }
-            }
-            guard matched else {
-                throw TapoTransportError.authentication(code: nil, message: "Device response did not match the supplied or known TP-Link credential hashes")
-            }
+        // Fail closed: only the owner-supplied credentials may authenticate.
+        // Known TP-Link setup/test/blank defaults are never tried, so a wrong
+        // owner credential or a default-credential device cannot be masked.
+        let expected = KlapAuthentication.handshake1Hash(localSeed: localSeed, remoteSeed: remoteSeed, authHash: authHash, version: version)
+        guard expected == serverHash else {
+            throw TapoTransportError.authentication(code: nil, message: "Device response did not match the supplied TP-Link credentials")
         }
 
         let cookies = TapoHTTP.cookies(from: handshake1Response.headers)
@@ -106,7 +96,7 @@ actor KlapTransport: TapoTransport {
         let timeoutSeconds = cookies["TIMEOUT"].flatMap(TimeInterval.init) ?? 86400
         sessionExpiresAt = Date().addingTimeInterval(timeoutSeconds - 1200)
 
-        let handshake2Payload = KlapAuthentication.handshake2Hash(localSeed: localSeed, remoteSeed: remoteSeed, authHash: selectedAuthHash, version: version)
+        let handshake2Payload = KlapAuthentication.handshake2Hash(localSeed: localSeed, remoteSeed: remoteSeed, authHash: authHash, version: version)
         var headers: [String: String] = [:]
         if let cookie = TapoHTTP.cookieHeader(sessionCookie) {
             headers["cookie"] = cookie
@@ -116,27 +106,10 @@ actor KlapTransport: TapoTransport {
             throw TapoTransportError.transport("Device responded with HTTP \(handshake2Response.statusCode) to KLAP handshake2")
         }
 
-        session = KlapEncryptionSession(localSeed: localSeed, remoteSeed: remoteSeed, authHash: selectedAuthHash)
+        session = KlapEncryptionSession(localSeed: localSeed, remoteSeed: remoteSeed, authHash: authHash)
         handshakeDone = true
     }
 
-    private func fallbackCredentials() -> [TapoCredentials] {
-        var candidates: [TapoCredentials] = []
-        let setupPassword = TapoCredentials.kasa.password
-        let trimmed = credentials.username.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        for username in [credentials.username, trimmed] where !username.isEmpty {
-            let candidate = TapoCredentials(username: username, password: setupPassword)
-            if candidate != credentials && !candidates.contains(candidate) {
-                candidates.append(candidate)
-            }
-        }
-        for candidate in [.kasa, .kasaCamera, .tapo, .tapoCamera, .tapoCameraLV3, .blank] as [TapoCredentials] {
-            if candidate != credentials && !candidates.contains(candidate) {
-                candidates.append(candidate)
-            }
-        }
-        return candidates
-    }
 
     private func requestURL(path: String, query: [URLQueryItem] = []) throws -> URL {
         var components = URLComponents()

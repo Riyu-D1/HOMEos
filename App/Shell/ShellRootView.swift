@@ -19,9 +19,15 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
     let ringMediaCoordinator: RingMediaCoordinator
     let aiProviderSettingsContent: AnyView?
     let diagnosticsContent: DiagnosticsContent
+    /// Whether the always-on panel behaviours run: the system idle timer is
+    /// disabled and the dark ambient display engages after inactivity. Tests
+    /// and sample captures opt out because an interaction-eating overlay is
+    /// hostile to UI automation; the dedicated-panel product opts in.
+    let kioskAmbientEnabled: Bool
 
     @Environment(\.sizeCategory) private var sizeCategory
     @State private var selection: ShellDestination? = .dashboard
+    @StateObject private var kioskMonitor = KioskIdleMonitor.productionDefault()
     @State private var selectedDevice: ShellSelectedDevice?
     @State private var didAttemptInitialAskRestore = false
 
@@ -41,28 +47,66 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
             let gridOrientation: TileGridOrientation = rootGeometry.size.width < rootGeometry.size.height
                 ? .portrait
                 : .landscape
-            NavigationView {
-                sidebar(gridOrientation: gridOrientation)
-                detailView(for: selection ?? .dashboard, gridOrientation: gridOrientation)
-            }
-            .navigationViewStyle(DoubleColumnNavigationViewStyle())
-            .onChange(of: shellModel.presentation.sidebarRooms) { rooms in
-                selection = ShellNavigationPresentation.sanitizedSelection(
-                    selection,
-                    availableRooms: rooms
-                )
-            }
-            .sheet(item: $selectedDevice) { selected in
-                DeviceDetailSheetHost(
-                    shellModel: shellModel,
-                    deviceID: selected.id,
-                    hiveScheduleCoordinator: hiveScheduleCoordinator,
-                    ringMediaCoordinator: ringMediaCoordinator,
-                    dismiss: {
-                        selectedDevice = nil
+            ZStack {
+                NavigationView {
+                    sidebar(gridOrientation: gridOrientation)
+                    detailView(for: selection ?? .dashboard, gridOrientation: gridOrientation)
+                }
+                .navigationViewStyle(DoubleColumnNavigationViewStyle())
+                .onChange(of: shellModel.presentation.sidebarRooms) { rooms in
+                    selection = ShellNavigationPresentation.sanitizedSelection(
+                        selection,
+                        availableRooms: rooms
+                    )
+                }
+                .sheet(item: $selectedDevice) { selected in
+                    DeviceDetailSheetHost(
+                        shellModel: shellModel,
+                        deviceID: selected.id,
+                        hiveScheduleCoordinator: hiveScheduleCoordinator,
+                        ringMediaCoordinator: ringMediaCoordinator,
+                        dismiss: {
+                            selectedDevice = nil
+                        }
+                    )
+                }
+
+                if kioskAmbientEnabled {
+                    // Zero-size witness to every touch-down in the window; it
+                    // is what lets the idle machine notice interaction even
+                    // when the touch lands on a control SwiftUI owns entirely.
+                    // It also carries the idle-timer policy: the panel must
+                    // never truly sleep on duty because the iPad mini 4
+                    // cannot wake a dark display from a screen tap. Restored
+                    // on disappear so any future non-kiosk context is not
+                    // affected.
+                    WindowInteractionProbe {
+                        kioskMonitor.userInteracted()
                     }
-                )
+                    .frame(width: 0, height: 0)
+                    .onAppear {
+                        UIApplication.shared.isIdleTimerDisabled = true
+                    }
+                    .onDisappear {
+                        UIApplication.shared.isIdleTimerDisabled = false
+                    }
+
+                    if kioskMonitor.state == .ambient {
+                        AmbientOverlayView {
+                            kioskMonitor.userInteracted()
+                        }
+                        // A quick fade both ways: gentle enough not to read
+                        // as a mode change on engagement, fast enough that
+                        // dismissal honours the brief's "interaction returns
+                        // immediately to the full dashboard". The animation
+                        // lives on the enclosing ZStack because transitions
+                        // only animate when the value driving them changes on
+                        // a stable ancestor.
+                        .transition(.opacity)
+                    }
+                }
             }
+            .animation(.easeInOut(duration: 0.3), value: kioskMonitor.state)
         }
     }
 
@@ -310,7 +354,10 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
                 AIProviderSettingsCoordinatorView(coordinator: aiProviderSettingsCoordinator)
                     .navigationTitle("AI provider")
             ),
-            diagnosticsContent: diagnosticsContent
+            diagnosticsContent: diagnosticsContent,
+            // The live shell is the dedicated-panel product surface; the
+            // owner brief's always-on behaviours are intrinsic to it.
+            kioskAmbientEnabled: true
         )
     }
 }

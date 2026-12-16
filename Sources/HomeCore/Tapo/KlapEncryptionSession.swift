@@ -13,13 +13,6 @@ public struct TapoCredentials: Hashable, Codable, Sendable {
         self.username = username
         self.password = password
     }
-
-    static let blank = TapoCredentials(username: "", password: "")
-    static let kasa = TapoCredentials(username: "kasa@tp-link.net", password: "kasaSetup")
-    static let tapo = TapoCredentials(username: "test@tp-link.net", password: "test")
-    static let tapoCamera = TapoCredentials(username: "admin", password: "admin")
-    static let tapoCameraLV3 = TapoCredentials(username: "admin", password: "TPL075526460603")
-    static let kasaCamera = TapoCredentials(username: "admin", password: "21232f297a57a5a743894a0e4a801fc3")
 }
 
 enum KlapAuthentication {
