@@ -884,7 +884,10 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     private func probeManualHost(_ host: String, credentials: TapoCredentials) async throws -> TapoDiscoveredDevice? {
-        let candidates: [(TapoEncryptionType, Int)] = [(.klap, 2), (.klap, 1), (.aes, 1), (.aes, 2)]
+        // TPAP first: its transport asks the device whether it is in TPAP mode
+        // and refuses otherwise. A rejected TPAP login stops probing at once,
+        // because TPAP devices lock out after repeated failures.
+        let candidates: [(TapoEncryptionType, Int)] = [(.tpap, 1), (.klap, 2), (.klap, 1), (.aes, 1), (.aes, 2)]
         var lastError: Error?
         for (encryption, loginVersion) in candidates {
             let endpoint = TapoDiscoveredDevice(
@@ -908,6 +911,8 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 resolved.deviceID = info["device_id"]?.stringValue
                 resolved.mac = info["mac"]?.stringValue
                 return resolved
+            } catch TapoTransportError.authentication(let code, let message) where encryption == .tpap {
+                throw TapoTransportError.authentication(code: code, message: message)
             } catch {
                 lastError = error
             }
@@ -922,7 +927,12 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         guard let encryption = endpoint.encryptionType else {
             throw TapoTransportError.unsupported("Tapo device at \(endpoint.host) did not report an encryption type")
         }
+        // Protocol auto-detect follows the device's own announcement: KLAP and
+        // AES passthrough as before, TPAP when announced (Third-Party
+        // Compatibility off). A TPAP device is never retried over KLAP.
         switch encryption {
+        case .tpap:
+            return TpapTransport(host: endpoint.host, info: endpoint.tpap, credentials: credentials, httpClient: httpClient, timeout: 5)
         case .klap:
             return KlapTransport(
                 host: endpoint.host,
