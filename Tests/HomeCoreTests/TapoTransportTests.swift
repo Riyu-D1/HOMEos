@@ -110,6 +110,27 @@ struct TapoTransportTests {
         #expect(plaintext[0].contains("set_device_info"))
     }
 
+    @Test(arguments: [
+        TapoCredentials(username: "kasa@tp-link.net", password: "kasaSetup"),
+        TapoCredentials(username: "test@tp-link.net", password: "test"),
+        TapoCredentials(username: "fixture@example.com", password: "kasaSetup"),
+        TapoCredentials(username: "admin", password: "admin"),
+        TapoCredentials(username: "", password: "")
+    ])
+    func klapRejectsDefaultCredentialDevicesWithOwnerCredentials(deviceCredentials: TapoCredentials) async throws {
+        let server = KlapFixtureServer(version: .v2, credentials: deviceCredentials)
+        let client = ScriptedHTTPClient { request in
+            try await server.handle(request)
+        }
+        let transport = KlapTransport(host: "192.0.2.10", version: .v2, credentials: TapoCredentials(username: "fixture@example.com", password: "owner"), httpClient: client)
+
+        await #expect(throws: TapoTransportError.self) {
+            _ = try await transport.send(#"{"method":"get_device_info"}"#)
+        }
+        let requests = await client.requests()
+        #expect(requests.map(\.url.path) == ["/app/handshake1"])
+    }
+
     @Test func klapAuthenticationFailureDoesNotRetrySilently() async throws {
         let server = KlapFixtureServer(version: .v2, credentials: TapoCredentials(username: "fixture@example.com", password: "right"))
         let client = ScriptedHTTPClient { request in
@@ -302,17 +323,17 @@ actor AesFixtureServer {
 }
 
 extension TapoTransportTests {
-    @Test func aesFallbackLoginSurvivesTransportFailureReset() async throws {
-        let suppliedCredentials = TapoCredentials(username: "fixture@example.com", password: "wrong-password")
-        let server = AesFixtureServer(credentials: .tapo, loginVersion: 1)
+    @Test func aesLoginSurvivesTransportFailureReset() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = AesFixtureServer(credentials: credentials, loginVersion: 1)
         let client = ScriptedHTTPClient { request in
             try await server.handle(request)
         }
-        let transport = AesTransport(host: "192.0.2.11", loginVersion: 1, credentials: suppliedCredentials, httpClient: client)
+        let transport = AesTransport(host: "192.0.2.11", loginVersion: 1, credentials: credentials, httpClient: client)
         let smartProtocol = TapoSmartProtocol(transport: transport)
 
         _ = try await smartProtocol.query(method: "get_device_info")
-        #expect(await server.plaintextRequests.filter { $0.contains("login_device") }.count == 2)
+        #expect(await server.plaintextRequests.filter { $0.contains("login_device") }.count == 1)
 
         await server.setNetworkFailureEnabled(true)
         do {
@@ -323,7 +344,27 @@ extension TapoTransportTests {
 
         await server.setNetworkFailureEnabled(false)
         _ = try await smartProtocol.query(method: "get_device_info")
-        #expect(await server.plaintextRequests.filter { $0.contains("login_device") }.count == 4)
+        #expect(await server.plaintextRequests.filter { $0.contains("login_device") }.count == 2)
+    }
+
+    @Test func aesLoginFailsClosedWithoutDefaultCredentialRetry() async throws {
+        // The device accepts only TP-Link's well-known test account. Wrong
+        // owner credentials must be rejected, not silently swapped for it.
+        let server = AesFixtureServer(credentials: TapoCredentials(username: "test@tp-link.net", password: "test"), loginVersion: 1)
+        let client = ScriptedHTTPClient { request in
+            try await server.handle(request)
+        }
+        let transport = AesTransport(
+            host: "192.0.2.11",
+            loginVersion: 1,
+            credentials: TapoCredentials(username: "fixture@example.com", password: "wrong-password"),
+            httpClient: client
+        )
+
+        await #expect(throws: TapoTransportError.self) {
+            _ = try await transport.send(#"{"method":"get_device_info"}"#)
+        }
+        #expect(await server.plaintextRequests.filter { $0.contains("login_device") }.count == 1)
     }
 
     @Test func aesTransportPerformsHandshakeLoginAndAuthenticatedPassthrough() async throws {
