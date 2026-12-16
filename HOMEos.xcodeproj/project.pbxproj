@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		864CEEB7D8568768A1C7063B /* HomeCore in Frameworks */ = {isa = PBXBuildFile; productRef = 5C9FDF341557CBD4D13447FF /* HomeCore */; };
 		F098C9B97A9262D609DDF006 /* HomeAppCore in Frameworks */ = {isa = PBXBuildFile; productRef = 2B312AA3E095488DD18D70BE /* HomeAppCore */; };
+		FC038F04D1114A030247DC29 /* WebRTC in Frameworks */ = {isa = PBXBuildFile; productRef = F477B273A81C78C9E9552470 /* WebRTC */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -87,6 +88,7 @@
 			files = (
 				864CEEB7D8568768A1C7063B /* HomeCore in Frameworks */,
 				F098C9B97A9262D609DDF006 /* HomeAppCore in Frameworks */,
+				FC038F04D1114A030247DC29 /* WebRTC in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -144,6 +146,7 @@
 			packageProductDependencies = (
 				5C9FDF341557CBD4D13447FF /* HomeCore */,
 				2B312AA3E095488DD18D70BE /* HomeAppCore */,
+				F477B273A81C78C9E9552470 /* WebRTC */,
 			);
 			productName = HOMEos;
 			productReference = 8B616D7EBBF1DEED9BE5C044 /* HOMEos.app */;
@@ -228,6 +231,7 @@
 			mainGroup = FA9C2CDFBD8AA66594F8C10D;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				5450AB2DD0668F88AAD2EAEC /* XCRemoteSwiftPackageReference "WebRTC" */,
 				5F6C2182365DBF5DCB6DC594 /* XCLocalSwiftPackageReference "." */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -621,6 +625,17 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		5450AB2DD0668F88AAD2EAEC /* XCRemoteSwiftPackageReference "WebRTC" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/stasel/WebRTC.git";
+			requirement = {
+				kind = exactVersion;
+				version = 159.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		2B312AA3E095488DD18D70BE /* HomeAppCore */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -631,6 +646,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 5F6C2182365DBF5DCB6DC594 /* XCLocalSwiftPackageReference "." */;
 			productName = HomeCore;
+		};
+		F477B273A81C78C9E9552470 /* WebRTC */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 5450AB2DD0668F88AAD2EAEC /* XCRemoteSwiftPackageReference "WebRTC" */;
+			productName = WebRTC;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

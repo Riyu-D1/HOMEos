@@ -268,6 +268,23 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         }
     }
 
+    /// Signalling ticket and numeric doorbot ID for one foreground live-view call.
+    public func liveViewTicket(deviceID: DeviceID) async throws -> RingLiveViewTicket {
+        guard let device = contexts[deviceID], device.supports(.camera) else {
+            throw HomeCoreError.deviceUnavailable("Unknown Ring camera \(deviceID.rawValue)")
+        }
+        guard device.connectivity == .online else {
+            throw HomeCoreError.deviceUnavailable("Ring device \(deviceID.rawValue) is offline")
+        }
+        guard let doorbotID = Int(device.nativeID) else {
+            throw HomeCoreError.unsupported("Ring device \(deviceID.rawValue) has no numeric doorbot ID")
+        }
+        let ticket = try await authenticatedRequest { session in
+            try await client.signallingTicket(accessToken: session.tokens.accessToken, hardwareID: session.hardwareID)
+        }
+        return RingLiveViewTicket(ticket: ticket, doorbotID: doorbotID)
+    }
+
     public func recordingURL(deviceID: DeviceID, dingID: String, transcoded: Bool = false) async throws -> URL {
         guard contexts[deviceID] != nil else {
             throw HomeCoreError.deviceUnavailable("Unknown Ring device \(deviceID.rawValue)")

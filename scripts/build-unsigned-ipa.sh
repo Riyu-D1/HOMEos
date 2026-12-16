@@ -71,6 +71,17 @@ if [[ "$LOAD_COMMANDS" != *"minos 15.0"* ]]; then
     echo "error: packaged executable does not target iOS 15.0" >&2
     exit 1
 fi
+# Nested frameworks (WebRTC) must be ad-hoc signed before the outer app.
+if [[ -d "$APP_ROOT/Frameworks" ]]; then
+    for framework in "$APP_ROOT"/Frameworks/*.framework; do
+        [[ -e "$framework" ]] || continue
+        codesign --force --sign - --timestamp=none "$framework"
+    done
+fi
+if [[ ! -x "$APP_ROOT/Frameworks/WebRTC.framework/WebRTC" ]]; then
+    echo "error: packaged app does not embed WebRTC.framework" >&2
+    exit 1
+fi
 codesign \
     --force \
     --sign - \
@@ -81,6 +92,10 @@ SIGNATURE_INFO="$(codesign -dv "$APP_ROOT" 2>&1)"
 if [[ "$SIGNATURE_INFO" != *"Signature=adhoc"* ]]; then
     echo "error: packaged app is not ad-hoc signed" >&2
     printf '%s\n' "$SIGNATURE_INFO" >&2
+    exit 1
+fi
+if ! codesign --verify --deep --strict "$APP_ROOT" 2>/dev/null; then
+    echo "error: packaged app or a nested framework fails strict signature verification" >&2
     exit 1
 fi
 ENTITLEMENTS_INFO="$(codesign -dv --entitlements - "$APP_ROOT" 2>&1)"

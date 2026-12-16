@@ -434,7 +434,7 @@ enum DeviceDetailPresentation {
         case .energyMetering(let metering):
             return energyRows(device: device, capability: metering, formatters: formatters)
         case .camera(let camera):
-            return cameraRows(device: device, capability: camera, integrationKind: integrationKind)
+            return cameraRows(device: device, capability: camera, integrationKind: integrationKind, ringLiveViewEnabled: RingLiveViewFeature.isEnabled)
         case .motionEvents(let eventCapability):
             return eventRows(
                 kind: .motion,
@@ -633,12 +633,16 @@ enum DeviceDetailPresentation {
     static func cameraRows(
         device: Device,
         capability: CameraCapability,
-        integrationKind: IntegrationKind? = nil
+        integrationKind: IntegrationKind? = nil,
+        ringLiveViewEnabled: Bool = false
     ) -> [ReadOnlyValueRow] {
         let isRing = resolvedIntegrationKind(device: device, explicit: integrationKind) == .ring
         let isSampleDevice = device.metadata["homeos.sample"] == "true"
         let liveDetail: String
-        if capability.supportsLiveStream {
+        let ringLiveViewOffered = isRing && !isSampleDevice && ringLiveViewEnabled && device.metadata["ring.liveViewDisabled"] != "true"
+        if ringLiveViewOffered {
+            liveDetail = "Start live view above. It uses Ring’s own connection, one camera at a time, only while HOMEos is open."
+        } else if capability.supportsLiveStream {
             liveDetail = "The integration reports live-stream capability, but no live-view surface is attached here."
         } else if device.metadata["ring.liveViewDisabled"] == "true" {
             liveDetail = "Ring reports live view is disabled for this camera. Live view isn’t available in HOMEos."
@@ -700,7 +704,7 @@ enum DeviceDetailPresentation {
             ReadOnlyValueRow(
                 id: "camera.live",
                 title: "Live view",
-                value: capability.supportsLiveStream ? "Unavailable here" : "Unavailable",
+                value: ringLiveViewOffered ? "On request" : (capability.supportsLiveStream ? "Unavailable here" : "Unavailable"),
                 detail: liveDetail,
                 symbolName: SymbolCatalog.spec(for: .camera).inactiveName
             ),

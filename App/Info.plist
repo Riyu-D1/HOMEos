@@ -40,6 +40,8 @@
         <string>UIInterfaceOrientationLandscapeLeft</string>
         <string>UIInterfaceOrientationLandscapeRight</string>
     </array>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>HOMEos uses the microphone only while you hold Talk during a Ring live view.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>HOMEos uses the local network to discover and control Tapo devices.</string>
 </dict>

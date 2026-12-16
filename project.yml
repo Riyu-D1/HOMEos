@@ -14,6 +14,9 @@ options:
 packages:
   HomeCore:
     path: .
+  WebRTC:
+    url: https://github.com/stasel/WebRTC.git
+    exactVersion: 159.0.0
 
 targets:
   HOMEos:
@@ -31,6 +34,8 @@ targets:
         product: HomeCore
       - package: HomeCore
         product: HomeAppCore
+      - package: WebRTC
+        product: WebRTC
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.riyud1.homeos

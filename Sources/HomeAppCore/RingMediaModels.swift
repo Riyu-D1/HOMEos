@@ -37,6 +37,10 @@ public struct HomeControllerRingMediaBackend: RingMediaBackend {
         try await ringAdapter(for: deviceID).recordingURL(deviceID: deviceID, dingID: dingID)
     }
 
+    public func liveViewTicket(deviceID: DeviceID) async throws -> RingLiveViewTicket {
+        try await ringAdapter(for: deviceID).liveViewTicket(deviceID: deviceID)
+    }
+
     private func ringAdapter(for deviceID: DeviceID) async throws -> RingAdapter {
         guard let device = await controller.device(id: deviceID) else {
             throw HomeCoreError.deviceUnavailable("Unknown Ring device \(deviceID.rawValue)")

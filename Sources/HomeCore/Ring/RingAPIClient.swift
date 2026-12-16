@@ -141,6 +141,15 @@ public struct RingAPIClient: Sendable {
         return response.body
     }
 
+    /// Ticket for Ring's live-view signalling WebSocket.
+    public func signallingTicket(accessToken: String, hardwareID: String) async throws -> String {
+        let response = try await httpClient.send(HTTPRequest(url: RingLiveSignalling.ticketURL, method: .post, headers: authorizedHeaders(accessToken: accessToken, hardwareID: hardwareID), timeoutInterval: 15))
+        guard let ticket = try decodeSuccessfulJSON(response, operation: "Ring live-view ticket")["ticket"]?.stringValue, !ticket.isEmpty else {
+            throw RingError.invalidResponse("Ring live-view ticket response had no ticket")
+        }
+        return ticket
+    }
+
     private func oauthRequest(fields: [String: String], hardwareID: String, oneTimeCode: String?) async throws -> HTTPResponse {
         let headers = [
             "2fa-support": "true",

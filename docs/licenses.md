@@ -15,7 +15,8 @@ These packages are linked into HOMEos through Swift Package Manager. Exact versi
 | Package | Exact pin | License | Use in HOMEos |
 |---|---:|---|---|
 | [GRDB.swift](https://github.com/groue/GRDB.swift) | `7.12.1` | MIT | SQLite persistence for homes, rooms, integrations, devices, events, commands and settings. |
-| [BigInt](https://github.com/attaswift/BigInt) | `6.0.1` | MIT | Arbitrary-precision arithmetic required for Hive Cognito SRP. |
+| [BigInt](https://github.com/attaswift/BigInt) | `6.0.1` | MIT | Arbitrary-precision arithmetic required for Hive Cognito SRP and Tapo TPAP P-256 point arithmetic. |
+| [stasel/WebRTC](https://github.com/stasel/WebRTC) (app target only, pinned in `project.yml`) | `159.0.0` | WebRTC BSD-style + patent grant; packaging scripts BSD-3-Clause (see §2 evidence) | Ring live view and push-to-talk: one foreground peer connection, H.264 receive via VideoToolbox, microphone send. Binary is thin arm64, minos 12.0, embedded and ad-hoc signed under `HOMEos.app/Frameworks`. The core `HomeCore` package does not link it. |
 
 Apple system frameworks/libraries used by the package include Foundation, CryptoKit, CommonCrypto, Security/Keychain, Network/BSD sockets and URLSession. They are platform dependencies, not copied third-party source.
 
@@ -23,15 +24,15 @@ No dependency may be floated to an uncontrolled version. Any new dependency must
 
 ---
 
-## 2. Spike-only binary dependencies
+## 2. Binary dependency evidence (originally spike-only)
 
-These dependencies are used only by isolated spike packages and are **not linked into the HOMEos app or core package**. If one is promoted into the app, it must move into the direct-runtime table above and the IPA must carry the required notices.
+stasel/WebRTC was first used only in the isolated `Spikes/RingWebRTC` package. It is now also linked into the app target (see §1); the evidence below still applies.
 
 | Package | Exact pin | License evidence | Use in this repository |
 |---|---:|---|---|
 | [stasel/WebRTC](https://github.com/stasel/WebRTC) | `159.0.0`, packaging revision `bd2581ba9b7303ce058fc29bf8b387736991a930` | The xcframework contains the WebRTC BSD-style license at `WebRTC.xcframework/LICENSE`. The exact upstream text for the M159 build is at `https://webrtc.googlesource.com/src/+/e4a7ca72d35873b589b3b5cb85bb016c60b2534d/LICENSE`; the additional patent grant is at `https://webrtc.googlesource.com/src/+/e4a7ca72d35873b589b3b5cb85bb016c60b2534d/PATENTS`. The stasel packaging scripts themselves are BSD-3-Clause in `stasel/WebRTC/LICENSE.md`. | Compile/link-only proof in `Spikes/RingWebRTC`; no Ring network traffic and no HOMEos app integration. |
 
-Important compliance caveat: the stasel xcframework ships only the root WebRTC `LICENSE` file, while the binary contains statically linked third-party components such as BoringSSL, libsrtp, libvpx, Opus, Abseil and AV1 libraries. Those components are generally permissively licensed, but this spike did **not** perform a complete third-party attribution audit. Before any app distribution embeds WebRTC, collect the exact notices from the corresponding upstream `third_party` directories at commit `e4a7ca72d35873b589b3b5cb85bb016c60b2534d` and include them in the IPA/documentation. Codec patent exposure (especially H.264) is not resolved by the BSD license alone and remains a legal/distribution review item.
+Important compliance caveat: the stasel xcframework ships only the root WebRTC `LICENSE` file, while the binary contains statically linked third-party components such as BoringSSL, libsrtp, libvpx, Opus, Abseil and AV1 libraries. Those components are generally permissively licensed, but this spike did **not** perform a complete third-party attribution audit. The current IPA is a personal TrollStore development build, not a distribution. Before any wider distribution, collect the exact notices from the corresponding upstream `third_party` directories at commit `e4a7ca72d35873b589b3b5cb85bb016c60b2534d` and include them in the IPA/documentation. Codec patent exposure (especially H.264) is not resolved by the BSD license alone and remains a legal/distribution review item.
 
 ---
 
