@@ -16,6 +16,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
     let integrationSettingsCoordinator: IntegrationSettingsCoordinator?
     let hiveScheduleCoordinator: HiveScheduleCoordinator?
     let askHomeCoordinator: AskHomeCoordinator
+    let ringMediaCoordinator: RingMediaCoordinator
     let aiProviderSettingsContent: AnyView?
     let diagnosticsContent: DiagnosticsContent
 
@@ -56,6 +57,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                     shellModel: shellModel,
                     deviceID: selected.id,
                     hiveScheduleCoordinator: hiveScheduleCoordinator,
+                    ringMediaCoordinator: ringMediaCoordinator,
                     dismiss: {
                         selectedDevice = nil
                     }
@@ -180,7 +182,8 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                 focusRoom: focus,
                 gridOrientation: gridOrientation,
                 actions: shellModel.actions,
-                opensDetail: openDevice
+                opensDetail: openDevice,
+                ringMediaCoordinator: ringMediaCoordinator
             )
             // The merged overlay measures the exact rendered bar and reserves
             // that bottom inset itself. Dashboard content no longer carries a
@@ -201,7 +204,8 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                 presentation: shellModel.presentation.favourites,
                 gridOrientation: gridOrientation,
                 actions: shellModel.actions,
-                opensDetail: openDevice
+                opensDetail: openDevice,
+                ringMediaCoordinator: ringMediaCoordinator
             )
         case .activity:
             ShellActivityView(
@@ -251,6 +255,7 @@ private struct DeviceDetailSheetHost<ShellModel: ShellPresentationProviding>: Vi
     @ObservedObject var shellModel: ShellModel
     let deviceID: DeviceID
     let hiveScheduleCoordinator: HiveScheduleCoordinator?
+    let ringMediaCoordinator: RingMediaCoordinator
     let dismiss: () -> Void
 
     var body: some View {
@@ -258,7 +263,8 @@ private struct DeviceDetailSheetHost<ShellModel: ShellPresentationProviding>: Vi
             DeviceDetailSheet(
                 detail: detail,
                 actions: shellModel.actions,
-                hiveScheduleCoordinator: hiveScheduleCoordinator
+                hiveScheduleCoordinator: hiveScheduleCoordinator,
+                ringMediaCoordinator: ringMediaCoordinator
             )
         } else {
             VStack(spacing: Theme.Spacing.sectionSpacing) {
@@ -287,6 +293,7 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
     let integrationSettingsCoordinator: IntegrationSettingsCoordinator
     let hiveScheduleCoordinator: HiveScheduleCoordinator
     let askHomeCoordinator: AskHomeCoordinator
+    let ringMediaCoordinator: RingMediaCoordinator
     let aiProviderSettingsCoordinator: AIProviderSettingsCoordinator
     let diagnosticsContent: DiagnosticsContent
 
@@ -298,6 +305,7 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
             integrationSettingsCoordinator: integrationSettingsCoordinator,
             hiveScheduleCoordinator: hiveScheduleCoordinator,
             askHomeCoordinator: askHomeCoordinator,
+            ringMediaCoordinator: ringMediaCoordinator,
             aiProviderSettingsContent: AnyView(
                 AIProviderSettingsCoordinatorView(coordinator: aiProviderSettingsCoordinator)
                     .navigationTitle("AI provider")

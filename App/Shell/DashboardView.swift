@@ -32,6 +32,7 @@ struct DashboardView: View {
     let gridOrientation: TileGridOrientation
     let actions: ShellActions
     let opensDetail: (DeviceID) -> Void
+    let ringMediaCoordinator: RingMediaCoordinator?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lastAnnouncedScrollTarget: String?
@@ -52,7 +53,8 @@ struct DashboardView: View {
                             availableWidth: geometry.size.width,
                             orientation: gridOrientation,
                             actions: actions,
-                            opensDetail: opensDetail
+                            opensDetail: opensDetail,
+                            ringMediaCoordinator: ringMediaCoordinator
                         )
                         .id("shell.section.favourites")
 
@@ -62,7 +64,8 @@ struct DashboardView: View {
                                 availableWidth: geometry.size.width,
                                 orientation: gridOrientation,
                                 actions: actions,
-                                opensDetail: opensDetail
+                                opensDetail: opensDetail,
+                                ringMediaCoordinator: ringMediaCoordinator
                             )
                             .id(section.explicitID)
                         }
@@ -150,6 +153,7 @@ struct FavouritesView: View {
     let gridOrientation: TileGridOrientation
     let actions: ShellActions
     let opensDetail: (DeviceID) -> Void
+    let ringMediaCoordinator: RingMediaCoordinator?
 
     var body: some View {
         GeometryReader { geometry in
@@ -165,7 +169,8 @@ struct FavouritesView: View {
                         availableWidth: geometry.size.width,
                         orientation: gridOrientation,
                         actions: actions,
-                        opensDetail: opensDetail
+                        opensDetail: opensDetail,
+                        ringMediaCoordinator: ringMediaCoordinator
                     )
                 }
                 .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)

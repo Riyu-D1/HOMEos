@@ -1,4 +1,5 @@
 import SwiftUI
+import HomeAppCore
 import HomeCore
 
 /// Width-adaptive lazy tile grid. Column count is pure `TileGridLayout` math
@@ -10,8 +11,25 @@ struct DeviceGridView: View {
     let orientation: TileGridOrientation
     let actions: ShellActions
     let opensDetail: (DeviceID) -> Void
+    let ringMediaCoordinator: RingMediaCoordinator?
 
     @Environment(\.sizeCategory) private var sizeCategory
+
+    init(
+        tiles: [DeviceTilePresentation],
+        availableWidth: CGFloat,
+        orientation: TileGridOrientation,
+        actions: ShellActions,
+        opensDetail: @escaping (DeviceID) -> Void,
+        ringMediaCoordinator: RingMediaCoordinator? = nil
+    ) {
+        self.tiles = tiles
+        self.availableWidth = availableWidth
+        self.orientation = orientation
+        self.actions = actions
+        self.opensDetail = opensDetail
+        self.ringMediaCoordinator = ringMediaCoordinator
+    }
 
     private var columnCount: Int {
         TileGridLayout.columnCount(
@@ -30,11 +48,21 @@ struct DeviceGridView: View {
             spacing: Theme.Spacing.tileSpacing
         ) {
             ForEach(tiles) { tile in
-                DeviceTileView(
-                    tile: tile,
-                    actions: actions,
-                    opensDetail: { opensDetail(tile.id) }
-                )
+                if let ringMediaCoordinator,
+                   RingMediaEligibility.supportsSnapshot(device: tile.device, explicitIntegrationKind: tile.integrationKind) {
+                    RingCameraDeviceTileView(
+                        tile: tile,
+                        actions: actions,
+                        opensDetail: { opensDetail(tile.id) },
+                        mediaCoordinator: ringMediaCoordinator
+                    )
+                } else {
+                    DeviceTileView(
+                        tile: tile,
+                        actions: actions,
+                        opensDetail: { opensDetail(tile.id) }
+                    )
+                }
             }
         }
         .frame(maxWidth: .infinity)
@@ -49,6 +77,23 @@ struct DeviceSectionView: View {
     let orientation: TileGridOrientation
     let actions: ShellActions
     let opensDetail: (DeviceID) -> Void
+    let ringMediaCoordinator: RingMediaCoordinator?
+
+    init(
+        section: DeviceSectionPresentation,
+        availableWidth: CGFloat,
+        orientation: TileGridOrientation,
+        actions: ShellActions,
+        opensDetail: @escaping (DeviceID) -> Void,
+        ringMediaCoordinator: RingMediaCoordinator? = nil
+    ) {
+        self.section = section
+        self.availableWidth = availableWidth
+        self.orientation = orientation
+        self.actions = actions
+        self.opensDetail = opensDetail
+        self.ringMediaCoordinator = ringMediaCoordinator
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
@@ -81,7 +126,8 @@ struct DeviceSectionView: View {
                     availableWidth: availableWidth,
                     orientation: orientation,
                     actions: actions,
-                    opensDetail: opensDetail
+                    opensDetail: opensDetail,
+                    ringMediaCoordinator: ringMediaCoordinator
                 )
             }
         }

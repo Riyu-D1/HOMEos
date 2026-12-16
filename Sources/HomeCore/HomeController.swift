@@ -463,6 +463,20 @@ public actor HomeController {
         try await credentialStore.setSecret(secretData, for: key)
     }
 
+    /// Reads durable pending AI confirmations without constructing a provider.
+    /// Restoration is local persistence maintenance only: it must not contact a
+    /// provider, read provider keys, or fail merely because Ask HOMEos has not
+    /// been configured yet. Expired rows are transitioned through the same
+    /// evented maintenance path used by `AIAssistantService`.
+    public func pendingAIConfirmations(now: Date = Date()) async throws -> [AIPendingConfirmation] {
+        try await AIAssistantService.expireDueConfirmations(
+            persistence: persistence,
+            controller: self,
+            now: now
+        )
+        return try await persistence.aiConfirmations(status: .pending)
+    }
+
     /// Constructs an AI service from the securely stored provider selection.
     /// No provider object is retained by `HomeController`; the caller owns the
     /// service lifetime and can recreate it after settings change. The optional

@@ -35,6 +35,46 @@ struct RingAdapterTests {
         #expect(garden.supports(.motionEvents))
         #expect(!garden.supports(.battery))
         #expect(garden.metadata["ring.edgeLocalStorage"] == "true")
+        #expect(garden.metadata["ring.recordingSubscriptionInactive"] == "true")
+        #expect(garden.metadata["ring.videoEndToEndEncryption"] == "true")
+        #expect(doorbell.metadata["ring.videoEndToEndEncryption"] == nil)
+    }
+
+    @Test func explicitShowRecordingsFalseIsAuthoritativeOverLegacySubscriptionFields() {
+        func response(features: JSONValue) -> JSONValue {
+            .object([
+                "stickup_cams": .array([
+                    .object([
+                        "id": .number(48291003),
+                        "description": .string("Recording Flag Test"),
+                        "kind": .string("stickup_cam_v4"),
+                        "features": features,
+                        "subscribed": .bool(true),
+                        "settings": .object(["enable_vod": .bool(true)])
+                    ])
+                ])
+            ])
+        }
+
+        let explicitFalse = RingDeviceMapper.devices(
+            from: response(features: .object(["show_recordings": .bool(false)])),
+            integrationID: "ring.test"
+        )
+        let missingFlag = RingDeviceMapper.devices(
+            from: response(features: .object([:])),
+            integrationID: "ring.test"
+        )
+
+        if case .camera(let capability) = explicitFalse[0].capability(.camera) {
+            #expect(!capability.supportsRecordingHistory)
+        } else {
+            Issue.record("Expected camera capability")
+        }
+        if case .camera(let capability) = missingFlag[0].capability(.camera) {
+            #expect(!capability.supportsRecordingHistory)
+        } else {
+            Issue.record("Expected camera capability")
+        }
     }
 
     @Test func passwordLoginUsesRingOAuthShapeAndPersistsNoPassword() async throws {
@@ -478,6 +518,52 @@ struct RingAdapterTests {
         #expect(recordingRequest.url.query?.contains("disable_redirect=true") == true)
     }
 
+    @Test func insecureRecordingURLIsRejectedBeforePlaybackHandoff() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        try await adapter.start()
+        await cloud.setRecordingURLString("http://recordings.example.invalid/video.mp4")
+
+        do {
+            _ = try await adapter.recordingURL(deviceID: DeviceID(integrationID: "ring.test", nativeID: "48291001"), dingID: "7074542152815228737")
+            Issue.record("Expected an insecure recording URL to be rejected")
+        } catch let error as RingError {
+            guard case .invalidResponse = error else {
+                Issue.record("Expected invalid-response rejection, got \(error)")
+                return
+            }
+        }
+    }
+
+    @Test func hostlessHTTPSRecordingURLsAreRejectedBeforePlaybackHandoff() async throws {
+        let cloud = RingFixtureCloud()
+        let http = ScriptedHTTPClient { request in
+            try await cloud.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(RingStoredSession(hardwareID: "fixture-hardware", tokens: RingTokenSet(accessToken: "fixture-access", refreshToken: "fixture-refresh-1", expiresAt: Date().addingTimeInterval(3600))), for: CredentialKey(rawValue: "homeos.ring.ring.test.session"))
+        let adapter = makeAdapter(http: http, store: store)
+        try await adapter.start()
+
+        for malformedURL in ["https:///video.mp4", "https://", "https://?x=1"] {
+            await cloud.setRecordingURLString(malformedURL)
+            do {
+                _ = try await adapter.recordingURL(deviceID: DeviceID(integrationID: "ring.test", nativeID: "48291001"), dingID: "7074542152815228737")
+                Issue.record("Expected hostless recording URL \(malformedURL) to be rejected")
+            } catch let error as RingError {
+                guard case .invalidResponse = error else {
+                    Issue.record("Expected invalid-response rejection, got \(error)")
+                    continue
+                }
+            }
+        }
+    }
+
     @Test func polledHistorySuppressesBaselineAndPublishesOnlyNewRingEvents() async throws {
         let cloud = RingFixtureCloud()
         let http = ScriptedHTTPClient { request in
@@ -814,6 +900,7 @@ actor RingFixtureCloud {
     private var failDoorbellHistory = false
     private var rateLimitGardenHistory = false
     private var rateLimitGardenOmitsRetryAfter = false
+    private var recordingURLString = "https://recordings.example.invalid/video.mp4"
     private var historyRequestCount = 0
 
     var historyRequestCountValue: Int { historyRequestCount }
@@ -865,6 +952,10 @@ actor RingFixtureCloud {
 
     func setRateLimitGardenOmitsRetryAfter(_ value: Bool) {
         rateLimitGardenOmitsRetryAfter = value
+    }
+
+    func setRecordingURLString(_ value: String) {
+        recordingURLString = value
     }
 
     func handle(_ request: HTTPRequest) throws -> HTTPResponse {
@@ -955,7 +1046,7 @@ actor RingFixtureCloud {
         case "/snapshots/next/48291001":
             return HTTPResponse(statusCode: 200, headers: ["content-type": "image/jpeg"], body: Data([0xFF, 0xD8, 0xFF, 0xD9]))
         case "/clients_api/dings/7074542152815228737/share/play":
-            return jsonResponse(raw: #"{"url":"https://recordings.example.invalid/video.mp4"}"#)
+            return jsonResponse(["url": .string(recordingURLString)])
         default:
             return HTTPResponse(statusCode: 404, headers: [:], body: Data())
         }

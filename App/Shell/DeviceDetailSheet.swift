@@ -61,6 +61,7 @@ struct DeviceDetailSheet: View {
     let detail: ShellDeviceDetailPresentation
     let actions: ShellActions
     let hiveScheduleCoordinator: HiveScheduleCoordinator?
+    let ringMediaCoordinator: RingMediaCoordinator
 
     @Environment(\.presentationMode) private var presentationMode
     @Environment(\.sizeCategory) private var sizeCategory
@@ -68,10 +69,16 @@ struct DeviceDetailSheet: View {
     @State private var activeSchedule: HiveScheduleOpenRequest?
     @StateObject private var automationModel: DeviceAutomationModel
 
-    init(detail: ShellDeviceDetailPresentation, actions: ShellActions, hiveScheduleCoordinator: HiveScheduleCoordinator?) {
+    init(
+        detail: ShellDeviceDetailPresentation,
+        actions: ShellActions,
+        hiveScheduleCoordinator: HiveScheduleCoordinator?,
+        ringMediaCoordinator: RingMediaCoordinator
+    ) {
         self.detail = detail
         self.actions = actions
         self.hiveScheduleCoordinator = hiveScheduleCoordinator
+        self.ringMediaCoordinator = ringMediaCoordinator
         // The model is sheet-scoped: automation rules are read on demand for
         // this device only and are never part of polling state. The resolver
         // goes back through ShellActions every time so reauthentication can
@@ -86,6 +93,26 @@ struct DeviceDetailSheet: View {
     }
 
     private static let favouriteFootnote = "Favourites are stored only in this app on this iPad. They do not sync to other devices."
+
+    private var ringMediaContent: AnyView? {
+        guard detail.device.supports(.camera) else { return nil }
+        if ringMediaCoordinator.isEnabled,
+           RingMediaEligibility.supportsSnapshot(device: detail.device, explicitIntegrationKind: detail.integrationKind)
+               || RingMediaEligibility.supportsEventHistory(device: detail.device, explicitIntegrationKind: detail.integrationKind) {
+            return AnyView(
+                RingCameraMediaDetailView(
+                    device: detail.device,
+                    integrationKind: detail.integrationKind,
+                    now: detail.now,
+                    coordinator: ringMediaCoordinator
+                )
+            )
+        }
+        if detail.sampleNotice != nil, detail.integrationKind == .ring {
+            return AnyView(RingSampleCameraMediaNotice())
+        }
+        return nil
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -116,7 +143,8 @@ struct DeviceDetailSheet: View {
                 } : nil,
                 onDismissFailure: detail.commandFailure == nil ? nil : {
                     dismissCommandFailure()
-                }
+                },
+                additionalMediaContent: ringMediaContent
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

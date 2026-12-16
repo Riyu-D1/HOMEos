@@ -23,9 +23,42 @@ struct RingPushProbeMain {
                 print("DECRYPTED_REFERENCE_JSON_PREFIX=\(text.prefix(180))")
             }
 
-            let checkin = FCMMCSWire.encodeAndroidCheckinRequest(chromeVersion: "94.0.4606.51")
-            let checkinFields = try ProtoReader.parse(checkin)
-            require("android-checkin-protobuf-shape", checkinFields.firstLengthDelimited(4) != nil && checkinFields.firstVarint(14) == 3)
+            let headerKeys = try WebPushAesGcm.keys(
+                receiverPrivateX963B64URL: RingPushTestVectors.receiverPrivateX963B64URL,
+                receiverPublicX963B64URL: RingPushTestVectors.receiverPublicB64URL,
+                authSecretB64URL: RingPushTestVectors.authSecretB64URL,
+                cryptoKeyHeader: "p256ecdsa=throwaway-signature; dh=\(RingPushTestVectors.senderPublicB64URL)",
+                encryptionHeader: "salt=\(RingPushTestVectors.saltB64URL)"
+            )
+            let headerDecrypted = try WebPushAesGcm.decrypt(
+                Base64URL.decode(RingPushTestVectors.ciphertextB64URL),
+                keys: headerKeys
+            )
+            require("webpush-header-parameter-decrypt", headerDecrypted == plaintext)
+
+            let multiDecrypted = try RingPushTestVectors.decryptMultiRecordCiphertext()
+            let multiPlaintext = try RingPushTestVectors.multiRecordPlaintext()
+            require("webpush-aesgcm-multirecord-decrypt", multiDecrypted == multiPlaintext)
+
+            let javaScriptCheckin = FCMMCSWire.encodeAndroidCheckinRequest(
+                chromeVersion: "94.0.4606.51",
+                shape: .enerisPushReceiverJavaScript
+            )
+            let pythonCheckin = FCMMCSWire.encodeAndroidCheckinRequest(
+                chromeVersion: "94.0.4606.51",
+                shape: .firebaseMessagingPython
+            )
+            let javaScriptCheckinFields = try ProtoReader.parse(javaScriptCheckin)
+            let pythonCheckinFields = try ProtoReader.parse(pythonCheckin)
+            require(
+                "android-checkin-protobuf-shapes",
+                javaScriptCheckinFields.firstLengthDelimited(4) != nil
+                    && javaScriptCheckinFields.firstVarint(14) == 3
+                    && javaScriptCheckinFields.firstString(12) == "Europe/Prague"
+                    && pythonCheckinFields.firstLengthDelimited(4) != nil
+                    && pythonCheckinFields.firstVarint(14) == 3
+                    && pythonCheckinFields.firstString(12) == nil
+            )
 
             var responseWriter = ProtoWriter()
             responseWriter.writeFixed64Field(7, 0x1234_5678_9abc_def0)
@@ -36,6 +69,7 @@ struct RingPushProbeMain {
             let loginPayload = FCMMCSWire.encodeLoginRequest(
                 credentials: credentials,
                 chromeVersion: "94.0.4606.51",
+                loginIDStyle: .chromePrefixedVersion,
                 heartbeatIntervalMilliseconds: 300_000,
                 receivedPersistentIDs: ["already-seen"]
             )

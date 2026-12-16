@@ -217,6 +217,7 @@ struct CommandErrorPresentation: Equatable, Sendable {
 struct DeviceTilePresentation: Identifiable, Equatable {
     var device: Device
     var roomName: String?
+    var integrationKind: IntegrationKind?
     var symbolSpec: SymbolSpec
     var accentCategory: ShellAccentCategory
     var stateText: String
@@ -535,9 +536,12 @@ enum ShellPresentationFactory {
             accessibilityHint = "Opens controls"
         }
 
+        let integrationKind = snapshot.integrations.first { $0.id == device.integrationID }?.kind
+            ?? DeviceDetailPresentation.resolvedIntegrationKind(device: device, explicit: nil)
         return DeviceTilePresentation(
             device: device,
             roomName: roomName,
+            integrationKind: integrationKind,
             symbolSpec: primarySymbolSpec(for: device),
             accentCategory: accentCategory(for: device, availability: availability),
             stateText: stateText,

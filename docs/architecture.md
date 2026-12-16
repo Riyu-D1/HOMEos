@@ -848,7 +848,7 @@ flowchart TB
     VIEWS["App/ SwiftUI views\nshell, detail, activity, Ask, integrations, settings"]
     SM["HomeStoreShellModel (App)\ncaches ShellPresentationFactory output\n+ narrow ShellActions write surface"]
     STORE["HomeStore (HomeAppCore)\n@MainActor command pipeline"]
-    COORD["Narrow coordinators\nintegrations, Ask, AI settings"]
+    COORD["Narrow coordinators\nintegrations, Ask, AI settings, Ring media"]
     HC["HomeController facade (HomeCore)"]
     VIEWS -->|observes presentations,\nsends explicit actions| SM
     VIEWS -->|explicit operations only| COORD
@@ -862,6 +862,10 @@ flowchart TB
 - **HomeCore** owns all backend truth: adapters, persistence, credentials, the AI provider/confirmation pipeline, health and events. It stays free of SwiftUI/UIKit.
 - **HomeAppCore** (`HomeStore`) is the single main-actor application model. It subscribes to `eventStream()` before seeding initial snapshots, treats every event as an invalidation hint rather than a payload, coalesces bursts (trailing-edge, about 200 ms) and re-reads authoritative controller snapshots. It owns the write path: validation, duplicate prevention, sensitive-command gating, optimistic pending overlays with bounded timeout/rollback, and post-execution reconciliation against confirmed snapshots. App-local favourites are persisted in UserDefaults because HomeCore has no favourite model yet — a recorded contract gap, not backend state.
 - **The app shell** (`App/`) renders pure value presentations computed by `ShellPresentationFactory` on snapshot invalidation rather than inside every `body` evaluation, and reaches the backend only through the narrow `ShellActions`/coordinator surfaces. Views never receive adapters, persistence, credentials or provider objects.
+
+### Ring media boundary
+
+Ring camera media uses the same narrow-coordinator rule rather than giving views an adapter. `RingMediaCoordinator` is the main-actor view boundary; `RingMediaService` owns the documented adapter-specific snapshot/history/recording helper access through a small backend protocol, fetch deduplication, cancellation, ImageIO downsampling and memory-only caching. Decoded snapshots are capped at 32 MB and compressed source bytes/event history are separately bounded; nothing is written to SQLite or media files. Snapshot/history work starts only for visible tiles/detail or explicit refresh — there is no media polling loop — and disappearing views cancel unused in-flight work. App backgrounding explicitly clears memory-only media and foregrounding restarts only still-visible demand. If a refresh fails after an earlier snapshot, that prior image may deliberately remain attached as explicitly stale evidence so failure truth is not erased; those invisible stale-image references share a separate 8 MB byte budget, are replaced by newer media and are cleared on backgrounding. Signed recording URLs are fetched only after an explicit play action, are never cached/published/logged as copy or exposed to SwiftUI rows, and the playback owner hands the validated HTTPS URL directly into native AVKit playback. Ring event rows remain explicitly delayed cloud history, live view remains unavailable rather than implied, and Ring-reported subscription/Edge/end-to-end-encryption metadata is surfaced as availability uncertainty rather than hidden or overclaimed as a hard guarantee.
 
 ### Single write path
 
