@@ -4,21 +4,19 @@ Last updated: 2026-12-16
 
 This repository is the complete handoff source for the next session. Do not rely on local files outside the repo. The user's product constraints remain authoritative: native Swift only, iPad mini 4/A8/2 GB RAM, iPadOS 15 deployment target, no server or bridge, no web-view UI.
 
-## Current state — 2026-12-16 ship-readiness pass
+## Current state — 2026-12-16 feature pass (PRs #90–#94)
 
 Labels: **drafted** = researched/designed only; **implemented** = merged or in a PR with unit/fixture tests; **verified live** = exercised read-only against the owner's real accounts/devices; **verified on iPad** = exercised on the physical iPad mini 4. Nothing is verified on iPad yet.
 
-- `main` is `4ff23f2` (#84 kiosk mode merged on top of #70–#82 and #85–#87).
-- Open PRs, all CI-green when this note was written:
-  - #83 `devin/hive-schedule-ui`: Hive schedule editing UI, rebased on `main`, plus the pill-slider scroll fix. Root cause: the SwiftUI `DragGesture` on the pill (whether `.simultaneousGesture` or `.gesture`, at any minimum distance) owned every touch that started on the pill, so the detail `ScrollView` never panned. Proven by a diagnostic run: with the gesture removed, a pan that started on the pill scrolled 566.5 → 220; with it present, the pill did not move. The fix is `App/DeviceDetail/HorizontalPanReader.swift`, a UIKit pan installed on the enclosing scroll view. It begins only when `PillSliderModel.dragAxis` says horizontal (without the 8 pt dead zone, because UIKit can ask as early as a 3 pt translation), and the scroll view's pan waits for it to fail. The test is unchanged. Verified only on the iOS 26 simulator; iOS 15 needs a check on the iPad.
-  - #88 `devin/tapo-fail-closed-auth`: removes the hard-coded Tapo credential fallbacks. Before this fix, KLAP tried the owner username + `kasaSetup` and the kasa/test/admin/blank defaults, and AES retried `test@tp-link.net`/`test`. There are now negative tests for both transports. This addresses the security concern from the `devin/parity-tapo` draft.
-- Ship-readiness checks done in this pass:
-  - iOS 16+ API: the 15.0 deployment target enforces availability at compile time and the build succeeds. There are no `#available(iOS 16+)` guards and no NavigationStack/NavigationSplitView usage (`.fontWeight` is used only on `Text`, which is iOS 13+).
-  - Sample mode (`--sample-ui`): covered by the UI suite.
-  - Real mode (no flags): launches to the dashboard and stays foregrounded through Integrations navigation on the simulator.
-  - Opening the Tapo/Hive/Ring sign-in sheets in real mode: **not verified**. Two automation attempts did not reach the sign-in buttons (the add-integration `Menu` items were not found, and an element dump hung). Next step: an owner manual check, or a UI test that reads the real-mode Integrations identifiers first.
-- Artefacts (local, ignored): `build/unsigned-ipa/HOMEos-unsigned.ipa` (4.9 MB, built from `4ff23f2`, so it does not contain #83/#88; rebuild after merging them). Landscape and portrait light/dark captures (13 PNGs, iPad mini 5–size simulator) are under `build/visual-screenshots/artifacts/`.
-- Still to mine from the `devin/parity-tapo` untracked draft into `docs/parity/tapo.md`: the L900 “zombie strip” mitigation (include `device_on:true` in brightness/HSV/colour-temperature writes when the device is already on; P0 correctness, drafted) and TPAP future-proofing (drafted). Do not turn Tapo Third-Party Compatibility off before TPAP exists.
+- `main` is `b263293`. Open PRs from this pass, one per phase, none merged:
+  - #90 `kiro/tapo-l900-zombie-strip`: brightness/HSV/colour-temperature writes restate `device_on:true` when the cached state says the light is on (python-kasa PR #1680 root cause), and omit it when off. Payload unit test.
+  - #91 `kiro/tapo-tpap`: TPAP transport (SPAKE2+ P-256 via the pinned BigInt, AES-128-CCM over CommonCrypto), ported from the MIT mihai-dinculescu/tapo client. Discovery `encrypt_type: TPAP` + `tpap` object selects it; manual-host probing asks `login/discover` first. Fail-closed: PAKE type 2 only, no TLS mode, no setup default passcode, unknown suites/transforms refused, `-2203`/`-2101` are authentication errors with no retry. RFC 9383 + CCM known-answer vectors and a fixture verifier device. P-256 code is not constant-time (documented).
+  - #92 `kiro/auto-onboarding`: a device the controller has never seen raises a persisted `deviceAdded` activity event; Tapo device types HOMEos can't control are listed as inert placeholders with an honest reason (no credentials sent). Sample UI test + screenshots `08-landscape-light-…`/`03-portrait-light-new-unsupported-device-detail`.
+  - #93 `kiro/ring-live-view`: Ring live view + hold-to-talk over Ring's own signalling with stasel/WebRTC `159.0.0` in the app target. One call at a time, stops on background or leaving the detail. Feature flag `RingLiveViewFeature` defaults ON; `homeos.feature.ringLiveView=false` or `--disable-ring-live-view` turns it off. Protocol tests against a fixture socket/peer; simulator smoke test passes with the framework embedded.
+  - #94 (this handoff).
+- CI: #91's first run failed in the unrelated `testDeviceDetailAutomationReadOnlySampleAlert` UI test (60 s wait timeout) and was re-run. Check `gh pr checks` for each PR before merging.
+- Artefacts (local, ignored), built from a local merge of #90–#93 on `main`: `build/unsigned-ipa/HOMEos-unsigned.ipa` (11.5 MB, up from 4.9 MB because of the embedded WebRTC.framework; the script now ad-hoc signs nested frameworks and runs `codesign --verify --deep --strict`). Full 14-pass/36-PNG simulator capture matrix under `build/visual-screenshots/artifacts/`. Rebuild after merging.
+- Not done: Hive/Ring mappers still omit unknown product shapes (only Tapo lists unsupported types); TPAP over TLS (`tls:1`, cameras/hubs) and `passwd_id` 5 (sha256-crypt) are refused; the WebRTC third-party notice audit (BoringSSL, libsrtp, Opus, …) in `docs/licenses.md` §2 is still open, which matters only for distribution beyond this personal TrollStore build.
 
 | Area | Feature | Status |
 | --- | --- | --- |
@@ -27,9 +25,10 @@ Labels: **drafted** = researched/designed only; **implemented** = merged or in a
 | AI | Ask Home with confirmation binding, provider-independent restore (#87) | implemented |
 | Tapo | Discovery, inventory, KLAP v2 state read | verified live (2026-12-13) |
 | Tapo | On/off, brightness, colour, effects | implemented; one supervised live L900 brightness write on 2026-12-13 |
+| Tapo | L900 zombie-strip `device_on` fix (#90) | implemented, not live-verified |
+| Tapo | TPAP login with auto-detect, fail-closed (#91) | implemented (fixture handshakes only; owner devices currently answer KLAP) |
 | Tapo | Schedules/timers/away backend + detail UI | implemented, not live-verified |
 | Tapo | Fail-closed authentication (#88) | implemented |
-| Tapo | L900 zombie-strip mitigation, TPAP, onboarding | drafted |
 | Hive | Sign-in, inventory, schedule reads | verified live |
 | Hive | Heating mode/target/boost controls | implemented, not live-verified (writes need owner approval) |
 | Hive | Holiday backend | implemented; holiday UI still to audit |
@@ -37,8 +36,8 @@ Labels: **drafted** = researched/designed only; **implemented** = merged or in a
 | Ring | Sign-in (password/2FA/refresh token), inventory | verified live |
 | Ring | Snapshots, event history, media surfaces (#79) | implemented |
 | Ring | Push hardening spike (#86) | implemented (protocol tests only) |
-| Ring | WebRTC live view / two-way talk | drafted (`docs/research-notes/ring-webrtc.md`), not started |
-| All | New-device auto-onboarding with capability-driven tiles | not started |
+| Ring | WebRTC live view / push-to-talk (#93) | implemented (protocol tests + simulator build); **no live stream yet, needs owner approval** |
+| All | New-device auto-onboarding, capability-driven tiles, honest unsupported fallback (#92) | implemented (Tapo placeholders; Hive/Ring unknown shapes still omitted) |
 | All | Anything on the physical iPad mini 4 / iPadOS 15.8 | **not verified on iPad** |
 
 ### TrollStore install (from `docs/trollstore-debug-install.md`)
@@ -123,13 +122,13 @@ The simulator smoke test builds the app, verifies the linker-embedded entitlemen
 
 ## Next concrete steps, in order
 
-1. Merge #83 and #88 when you're satisfied, then rebuild the IPA and install it via TrollStore (above). Close the iOS 15 check of the pill slider pan on the iPad.
-2. Owner-run real-mode sign-in check for Tapo/Hive/Ring on the iPad, which closes the automation gap noted above.
-3. Tapo P0 correctness: L900 zombie-strip `device_on` mitigation; then fold the remaining parity-tapo draft evidence into `docs/parity/tapo.md`.
-4. Hive holiday UI/mode/boost truthfulness audit.
-5. Ring endpoint-native WebRTC live view / two-way talk, following `docs/research-notes/ring-webrtc.md` (experimental, foreground-only).
-6. New-device auto-onboarding with capability-driven tiles.
-7. TPAP transport for Tapo, before TP-Link's compatibility switch becomes a hard dependency.
+1. Merge #90–#94 once each is green, rebuild the IPA and install it via TrollStore. Check the pill-slider pan (#83) on iOS 15.
+2. Owner-run real-mode sign-in check for Tapo/Hive/Ring on the iPad.
+3. With owner approval: first Ring live-view test on one camera (Start, video, hold-to-talk, Stop, background). Record time-to-first-frame, memory, thermal state and echo per `docs/research-notes/ring-webrtc.md` §5.5. If Ring's answer is rejected or video uses software decode, turn the flag off.
+4. With owner approval: one supervised L900 brightness/colour write to confirm the #90 fix keeps the strip lit.
+5. Hive holiday UI/mode/boost truthfulness audit.
+6. Extend the unsupported-device fallback to Hive/Ring mappers; TPAP TLS mode for cameras/hubs if needed.
+7. Do not turn Tapo Third-Party Compatibility off until #91 has been verified against a real device in TPAP mode.
 
 ## User-action blockers
 
