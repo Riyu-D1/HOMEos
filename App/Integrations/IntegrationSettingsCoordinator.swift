@@ -84,7 +84,16 @@ final class IntegrationSettingsCoordinator: ObservableObject {
     func authenticationSecretBinding(for field: AuthenticationSecretField) -> Binding<String> {
         Binding(
             get: { self.secretStore.secret(for: field) ?? "" },
-            set: { self.secretStore.setSecret($0, for: field) }
+            set: { value in
+                // The secret store is deliberately not @Published, so the view
+                // must be told when a field becomes empty/non-empty; otherwise
+                // the Sign in button keeps a stale disabled state.
+                let wasEmpty = self.secretStore.isEmpty(for: field)
+                self.secretStore.setSecret(value, for: field)
+                if wasEmpty != self.secretStore.isEmpty(for: field) {
+                    self.objectWillChange.send()
+                }
+            }
         )
     }
 

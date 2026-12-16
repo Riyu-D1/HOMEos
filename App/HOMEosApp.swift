@@ -167,9 +167,13 @@ final class HOMEosAppModel: ObservableObject {
             // same live controller through its narrow interface; views never
             // receive adapters, persistence, credentials or a provider object
             // directly.
-            let integrationSettingsCoordinator = IntegrationSettingsCoordinator(
-                backend: HomeControllerIntegrationSettingsBackend(controller: controller)
-            )
+            var integrationBackend: any IntegrationSettingsBackend = HomeControllerIntegrationSettingsBackend(controller: controller)
+            #if DEBUG
+            if CommandLine.arguments.contains("--ui-test-scripted-auth") {
+                integrationBackend = UITestScriptedAuthenticationBackend(base: integrationBackend)
+            }
+            #endif
+            let integrationSettingsCoordinator = IntegrationSettingsCoordinator(backend: integrationBackend)
             let hiveScheduleCoordinator = HiveScheduleCoordinator(
                 backend: HomeControllerHiveScheduleBackend(controller: controller)
             )

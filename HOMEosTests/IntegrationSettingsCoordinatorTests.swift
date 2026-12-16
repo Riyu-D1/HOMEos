@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 import HomeCore
@@ -51,6 +52,29 @@ struct IntegrationSettingsCoordinatorTests {
         #expect(beginInputs == [.usernamePassword(username: "hive@example.invalid", password: "dummy-hive-password")])
         #expect(coordinator.activeAuthentication?.phase == .authenticated)
         #expect(!coordinator.secretStore.occupancy.hasAnySecret)
+    }
+
+    @MainActor @Test func typingIntoASecretFieldRepublishesSoSignInEnables() async {
+        let instance = integration(.ring)
+        let backend = FakeIntegrationSettingsBackend(integrations: [instance], health: [instance.id: instance.health])
+        let coordinator = IntegrationSettingsCoordinator(backend: backend)
+        await coordinator.reload()
+        coordinator.startAuthentication(for: instance.id)
+        coordinator.updateAuthenticationUsername("ring@example.invalid")
+        #expect(!coordinator.canSubmitAuthenticationCredentials)
+
+        var changes = 0
+        let subscription = coordinator.objectWillChange.sink { changes += 1 }
+        let password = coordinator.authenticationSecretBinding(for: .password)
+        password.wrappedValue = "d"
+        #expect(changes == 1)
+        password.wrappedValue = "du"
+        #expect(changes == 1, "only empty/non-empty transitions republish")
+        #expect(coordinator.canSubmitAuthenticationCredentials)
+        password.wrappedValue = ""
+        #expect(changes == 2)
+        #expect(!coordinator.canSubmitAuthenticationCredentials)
+        subscription.cancel()
     }
 
     @MainActor @Test func successfulAuthenticationStartsIntegrationAndKeepsHealthSeparate() async {

@@ -79,6 +79,7 @@ struct IntegrationActionButtonStyle: ButtonStyle {
     }
 
     let emphasis: Emphasis
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
 
@@ -101,6 +102,7 @@ struct IntegrationActionButtonStyle: ButtonStyle {
                 RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
                     .stroke(borderColor, lineWidth: increaseContrast ? Theme.Border.increaseContrastWidth : Theme.Border.hairlineWidth)
             )
+            .opacity(isEnabled ? 1 : 0.4)
             .scaleEffect(
                 PressFeedbackScale.resolve(
                     isPressed: configuration.isPressed,

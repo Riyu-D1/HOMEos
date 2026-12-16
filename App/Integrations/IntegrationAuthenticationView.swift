@@ -95,6 +95,8 @@ struct IntegrationAuthenticationView: View {
                     .foregroundColor(Theme.Colors.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
                 if isAuthenticating {
+                    ProgressView()
+                        .progressViewStyle(.circular)
                     Text("You can cancel while HOMEos checks these details.")
                         .font(.footnote)
                         .foregroundColor(Theme.Colors.textSecondary.color)
@@ -108,6 +110,7 @@ struct IntegrationAuthenticationView: View {
         .integrationPanel()
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(statusTitle). \(state.statusCopy)")
+        .accessibilityIdentifier("integrations.authentication.status")
     }
 
     private var inputPanel: some View {
@@ -197,6 +200,13 @@ struct IntegrationAuthenticationView: View {
                 .buttonStyle(.integrationAction(.primary))
                 .disabled(!canSubmitCredentials)
                 .accessibilityIdentifier("integrations.authentication.submitCredentials")
+                if !canSubmitCredentials {
+                    Text(state.method == .usernamePassword ? "Enter your email and password to sign in." : "Paste a refresh token to continue.")
+                        .font(.footnote)
+                        .foregroundColor(Theme.Colors.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("integrations.authentication.submitHint")
+                }
             }
 
             if state.phase.acceptsOneTimeCodeSubmission {
