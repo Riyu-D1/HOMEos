@@ -28,7 +28,8 @@ struct HOMEosApp: App {
                             askHomeCoordinator: model.sampleAskHomeCoordinator,
                             ringMediaCoordinator: model.sampleRingMediaCoordinator,
                             aiProviderSettingsContent: nil,
-                            diagnosticsContent: diagnostics
+                            diagnosticsContent: diagnostics,
+                            kioskAmbientEnabled: CommandLine.arguments.contains("--kiosk-ambient")
                         )
                     } else if let integrationSettingsCoordinator = model.integrationSettingsCoordinator,
                               let askHomeCoordinator = model.askHomeCoordinator,
