@@ -27,6 +27,15 @@ struct ShellSensitiveCommandConfirmation: Identifiable, Equatable {
     }
 }
 
+struct HiveScheduleOpenRequest: Identifiable, Equatable {
+    var deviceID: DeviceID
+    var entry: HiveScheduleEntry
+
+    var id: String {
+        "\(deviceID.rawValue)|\(entry.kind.rawValue)"
+    }
+}
+
 enum DeviceDetailSheetAlert: Identifiable {
     case sensitive(ShellSensitiveCommandConfirmation)
     case automationDeletion(AutomationDeletionRequest)
@@ -51,16 +60,24 @@ enum DeviceDetailSheetAlert: Identifiable {
 struct DeviceDetailSheet: View {
     let detail: ShellDeviceDetailPresentation
     let actions: ShellActions
+    let hiveScheduleCoordinator: HiveScheduleCoordinator?
     let ringMediaCoordinator: RingMediaCoordinator
 
     @Environment(\.presentationMode) private var presentationMode
     @Environment(\.sizeCategory) private var sizeCategory
     @State private var activeAlert: DeviceDetailSheetAlert?
+    @State private var activeSchedule: HiveScheduleOpenRequest?
     @StateObject private var automationModel: DeviceAutomationModel
 
-    init(detail: ShellDeviceDetailPresentation, actions: ShellActions, ringMediaCoordinator: RingMediaCoordinator) {
+    init(
+        detail: ShellDeviceDetailPresentation,
+        actions: ShellActions,
+        hiveScheduleCoordinator: HiveScheduleCoordinator?,
+        ringMediaCoordinator: RingMediaCoordinator
+    ) {
         self.detail = detail
         self.actions = actions
+        self.hiveScheduleCoordinator = hiveScheduleCoordinator
         self.ringMediaCoordinator = ringMediaCoordinator
         // The model is sheet-scoped: automation rules are read on demand for
         // this device only and are never part of polling state. The resolver
@@ -110,6 +127,10 @@ struct DeviceDetailSheet: View {
                 onPropose: { proposal in
                     submitProposal(proposal)
                 },
+                scheduleEntries: scheduleEntries,
+                onOpenSchedule: scheduleEntries.isEmpty ? nil : { entry in
+                    activeSchedule = HiveScheduleOpenRequest(deviceID: detail.device.id, entry: entry)
+                },
                 automation: automationModel.viewState,
                 onAutomationIntent: { intent in
                     submitAutomationIntent(intent)
@@ -131,6 +152,44 @@ struct DeviceDetailSheet: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shell.detail")
         .alert(item: $activeAlert, content: makeAlert)
+        .fullScreenCover(item: $activeSchedule) { request in
+            if let hiveScheduleCoordinator {
+                // Keep the entry selected by the owner. The forced schedule
+                // load re-derives support/range/mode from fresh Hive data and
+                // fails closed with actionable copy if that capability has
+                // disappeared; leaving a blank cover here would trap the
+                // dismissal path instead of making that state understandable.
+                HiveScheduleEditorHost(
+                    scheduleCoordinator: hiveScheduleCoordinator,
+                    device: detail.device,
+                    entry: request.entry,
+                    close: {
+                        activeSchedule = nil
+                    }
+                )
+            } else {
+                // `onOpenSchedule` is nil when no coordinator exists, so this
+                // fallback should be unreachable. Keep it explicit rather
+                // than allowing a future regression to present a blank,
+                // inescapable full-screen cover.
+                VStack(spacing: Theme.Spacing.sectionSpacing) {
+                    Spacer()
+                    Text("Hive schedules are unavailable in this shell.")
+                        .font(.headline)
+                        .foregroundColor(Theme.Colors.textPrimary.color)
+                        .multilineTextAlignment(.center)
+                    Button("Done") {
+                        activeSchedule = nil
+                    }
+                    .buttonStyle(.shellSecondary)
+                    Spacer()
+                }
+                .padding(Theme.Detail.outerPadding)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Theme.Colors.surface.color.ignoresSafeArea())
+                .accessibilityIdentifier("hiveSchedule.unavailableShell")
+            }
+        }
         .onAppear {
             loadAutomationIfSupported()
         }
@@ -138,6 +197,18 @@ struct DeviceDetailSheet: View {
             automationModel.cancel()
             cancelUnconfirmedSensitiveRequest()
         }
+    }
+
+    /// The shell owns the integration/capability gate. Non-Hive devices,
+    /// including Tapo TRVs with the same generic thermostat capability, never
+    /// see this adapter-specific affordance. A Hive heating/TRV or hot-water
+    /// capability is the only path in.
+    private var scheduleEntries: [HiveScheduleEntry] {
+        guard hiveScheduleCoordinator != nil else { return [] }
+        return HiveScheduleEntryPlanner.entries(
+            for: detail.device,
+            integrationKind: detail.integrationKind
+        )
     }
 
     private func loadAutomationIfSupported() {

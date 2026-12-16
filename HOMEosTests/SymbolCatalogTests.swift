@@ -22,6 +22,8 @@ struct SymbolCatalogTests {
         }
         names.append(SymbolCatalog.lightPresence.activeName)
         names.append(SymbolCatalog.lightPresence.inactiveName)
+        names.append(SymbolCatalog.schedule.activeName)
+        names.append(SymbolCatalog.schedule.inactiveName)
         names.append(SymbolCatalog.brightnessLowEndpoint)
         names.append(SymbolCatalog.brightnessHighEndpoint)
         for percent in stride(from: 0, through: 100, by: 1) {

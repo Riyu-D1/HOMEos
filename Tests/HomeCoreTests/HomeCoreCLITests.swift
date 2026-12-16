@@ -126,6 +126,10 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
 
     func cancelAuthentication() async {}
 
+    func refreshScheduleData() async throws -> [Device] {
+        devices
+    }
+
     func heatingSchedule(deviceID: DeviceID) async throws -> HiveWeeklySchedule {
         guard let heatingScheduleFixture else { throw HomeCoreError.unsupported("No heating schedule fixture") }
         return heatingScheduleFixture
@@ -136,12 +140,20 @@ actor FakeCLIAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter {
         return hotWaterScheduleFixture
     }
 
-    func replaceHeatingSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws {
+    func replaceHeatingSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws -> Device {
         replacedHeatingSchedules.append(schedule)
+        guard let device = devices.first(where: { $0.id == deviceID }) else {
+            throw HomeCoreError.deviceUnavailable("Unknown fake device")
+        }
+        return device
     }
 
-    func replaceHotWaterSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws {
+    func replaceHotWaterSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws -> Device {
         replacedHotWaterSchedules.append(schedule)
+        guard let device = devices.first(where: { $0.id == deviceID }) else {
+            throw HomeCoreError.deviceUnavailable("Unknown fake device")
+        }
+        return device
     }
 
     func holidayMode() async throws -> HiveHolidayMode {

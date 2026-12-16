@@ -162,6 +162,11 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         return CommandResult(deviceID: deviceID, command: command, status: .completed, refreshPerformed: refreshed, message: message)
     }
 
+    @discardableResult
+    public func refreshScheduleData() async throws -> [Device] {
+        try await fetchWholeHome(force: true)
+    }
+
     public func heatingSchedule(deviceID: DeviceID) async throws -> HiveWeeklySchedule {
         try schedule(deviceID: deviceID, kind: .heating, supportedProductTypes: ["heating", "trvcontrol"])
     }
@@ -170,11 +175,13 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         try schedule(deviceID: deviceID, kind: .hotWater, supportedProductTypes: ["hotwater"])
     }
 
-    public func replaceHeatingSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws {
+    @discardableResult
+    public func replaceHeatingSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws -> Device {
         try await replaceSchedule(deviceID: deviceID, schedule: schedule, kind: .heating, supportedProductTypes: ["heating", "trvcontrol"])
     }
 
-    public func replaceHotWaterSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws {
+    @discardableResult
+    public func replaceHotWaterSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws -> Device {
         try await replaceSchedule(deviceID: deviceID, schedule: schedule, kind: .hotWater, supportedProductTypes: ["hotwater"])
     }
 
@@ -580,7 +587,12 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         )
     }
 
-    private func replaceSchedule(deviceID: DeviceID, schedule: HiveWeeklySchedule, kind: HiveScheduleKind, supportedProductTypes: Set<String>) async throws {
+    private func replaceSchedule(deviceID: DeviceID, schedule: HiveWeeklySchedule, kind: HiveScheduleKind, supportedProductTypes: Set<String>) async throws -> Device {
+        // A destructive whole-week replacement must validate against current
+        // product context, not a recently coalesced poll snapshot. The write
+        // path therefore performs its own forced cloud read before validation
+        // and another forced read afterwards for exact verification.
+        _ = try await fetchWholeHome(force: true)
         guard let context = contexts[deviceID] else {
             throw HomeCoreError.deviceUnavailable("Unknown Hive device \(deviceID.rawValue)")
         }
@@ -605,6 +617,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
               storedWireSchedule == wireSchedule else {
             throw HiveError.api("Hive accepted the schedule write but verification did not match")
         }
+        return refreshedContext.device
     }
 
     private func validateHeatingScheduleTemperatures(_ schedule: HiveWeeklySchedule, context: HiveDeviceContext) throws {

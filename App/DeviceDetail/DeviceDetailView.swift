@@ -24,6 +24,12 @@ struct DeviceDetailView: View {
     let formatters: DeviceDetailFormatters
     let now: Date
     let onPropose: (DeviceCommandProposal) -> Void
+    /// Adapter-specific Hive schedule entries already filtered through the
+    /// capability/integration boundary by the shell. They are values plus an
+    /// explicit open intent; no adapter or coordinator crosses into the
+    /// reusable detail component.
+    let scheduleEntries: [HiveScheduleEntry]
+    let onOpenSchedule: ((HiveScheduleEntry) -> Void)?
     /// On-demand device-local automation state (schedules, timers, away mode).
     /// Sections for those capabilities render only their capability-gated
     /// slice of this one snapshot. The value is shell-agnostic input exactly
@@ -62,6 +68,8 @@ struct DeviceDetailView: View {
         formatters: DeviceDetailFormatters = .default,
         now: Date = Date(),
         onPropose: @escaping (DeviceCommandProposal) -> Void,
+        scheduleEntries: [HiveScheduleEntry] = [],
+        onOpenSchedule: ((HiveScheduleEntry) -> Void)? = nil,
         automation: DeviceAutomationViewState = DeviceAutomationViewState(),
         onAutomationIntent: @escaping (DeviceAutomationIntent) -> Void = { _ in },
         onPresentAutomationDeletion: @escaping (AutomationDeletionRequest) -> Void = { _ in },
@@ -77,6 +85,8 @@ struct DeviceDetailView: View {
         self.formatters = formatters
         self.now = now
         self.onPropose = onPropose
+        self.scheduleEntries = scheduleEntries
+        self.onOpenSchedule = onOpenSchedule
         self.automation = automation
         self.onAutomationIntent = onAutomationIntent
         self.onPresentAutomationDeletion = onPresentAutomationDeletion
@@ -117,6 +127,10 @@ struct DeviceDetailView: View {
                             formatters: formatters,
                             now: now,
                             onPropose: onPropose,
+                            scheduleEntry: section.kind == .thermostat
+                                ? scheduleEntries.first { $0.kind == .heating }
+                                : (section.kind == .hotWater ? scheduleEntries.first { $0.kind == .hotWater } : nil),
+                            onOpenSchedule: onOpenSchedule,
                             automation: automation,
                             onAutomationIntent: onAutomationIntent,
                             onPresentAutomationEditor: { draft in
@@ -129,6 +143,7 @@ struct DeviceDetailView: View {
             }
             .padding(Theme.Detail.outerPadding)
         }
+        .accessibilityIdentifier("deviceDetail.scroll")
         .deviceDetailSurface()
         // Local draft state (colour/boost/hot-water adjustments) belongs to
         // this device identity. If a future shell reuses the same detail view

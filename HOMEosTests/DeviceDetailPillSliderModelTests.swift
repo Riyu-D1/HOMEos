@@ -4,9 +4,9 @@ import SwiftUI
 @testable import HOMEos
 
 /// Pins the owner-required pill-slider semantics: immediate local indicator
-/// updates during direct manipulation, no commit streaming, exactly one commit
-/// on release, explicit increment/decrement commits, clamping, stepping and
-/// right-to-left math.
+/// updates during horizontal direct manipulation, vertical-scroll direction
+/// locking, no commit streaming, exactly one commit on release, explicit
+/// increment/decrement commits, clamping, stepping and right-to-left math.
 struct DeviceDetailPillSliderModelTests {
 
     @Test func initialValueIsClampedAndQuantized() {
@@ -117,6 +117,32 @@ struct DeviceDetailPillSliderModelTests {
         let trailing = PillSliderModel.dragFraction(locationX: 296, width: 312, horizontalInset: 16, isRightToLeft: true)
         #expect(leading == 1)
         #expect(trailing == 0)
+    }
+
+    @Test func dragAxisWaitsForARealDirectionBeforeManipulating() {
+        #expect(PillSliderModel.dragAxis(translation: CGSize(width: 0, height: 0)) == .undecided)
+        #expect(PillSliderModel.dragAxis(translation: CGSize(width: 7.9, height: 0)) == .undecided)
+        #expect(PillSliderModel.dragAxis(translation: CGSize(width: 0, height: -7.9)) == .undecided)
+    }
+
+    @Test func horizontalDragAxisRequiresClearHorizontalDominance() {
+        #expect(PillSliderModel.dragAxis(translation: CGSize(width: 8, height: 0)) == .horizontal)
+        #expect(PillSliderModel.dragAxis(translation: CGSize(width: -11, height: 8)) == .horizontal)
+        // Diagonal ties and near-ties favour the surrounding vertical
+        // ScrollView. This prevents an attempted scroll from becoming an
+        // accidental thermostat/brightness value commit.
+        #expect(PillSliderModel.dragAxis(translation: CGSize(width: 8, height: 8)) == .vertical)
+        #expect(PillSliderModel.dragAxis(translation: CGSize(width: 9, height: 8)) == .vertical)
+    }
+
+    @Test func verticalDragAxisPreservesDetailScrolling() {
+        #expect(PillSliderModel.dragAxis(translation: CGSize(width: 0, height: 8)) == .vertical)
+        #expect(PillSliderModel.dragAxis(translation: CGSize(width: 3, height: -20)) == .vertical)
+    }
+
+    @Test func nonFiniteDragAxisInputNeverManipulates() {
+        #expect(PillSliderModel.dragAxis(translation: CGSize(width: CGFloat.nan, height: 20)) == .undecided)
+        #expect(PillSliderModel.dragAxis(translation: CGSize(width: 20, height: CGFloat.infinity)) == .undecided)
     }
 
     @Test func nonFiniteAndNarrowDragInputIsSafe() {

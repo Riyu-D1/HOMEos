@@ -117,6 +117,29 @@ public enum SampleHomeData {
         metadata: sampleMetadata
     )
 
+    /// Read-only deterministic hot-water fixture used to exercise the same
+    /// truthful capability path as a Hive receiver. It is sample presentation
+    /// data only; it is not evidence about a live Hive installation.
+    public static let hallHotWater = Device(
+        id: "sample.hive:hall-hot-water",
+        integrationID: hiveIntegrationID,
+        nativeID: "hall-hot-water",
+        roomID: RoomID(rawValue: "sample.room.hall"),
+        name: "Hall Hot Water",
+        manufacturer: "Sample",
+        model: "Hot Water Receiver",
+        capabilities: [.hotWater(HotWaterCapability())],
+        state: DeviceState(
+            values: [.hotWaterMode: .string(HotWaterMode.schedule.rawValue)],
+            updatedAt: referenceDate,
+            isReachable: true,
+            isStale: false,
+            source: "sample"
+        ),
+        connectivity: .online,
+        metadata: sampleMetadata
+    )
+
     public static let officePlugOffline = Device(
         id: "sample.tapo:office-plug",
         integrationID: tapoIntegrationID,
@@ -269,6 +292,7 @@ public enum SampleHomeData {
         kitchenLampOn,
         bedroomLampOff,
         hallThermostat,
+        hallHotWater,
         officePlugOffline,
         porchLightStale,
         frontDoorbell,

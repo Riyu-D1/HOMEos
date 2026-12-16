@@ -14,6 +14,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
     let startupMessage: String?
     let startupError: String?
     let integrationSettingsCoordinator: IntegrationSettingsCoordinator?
+    let hiveScheduleCoordinator: HiveScheduleCoordinator?
     let askHomeCoordinator: AskHomeCoordinator
     let ringMediaCoordinator: RingMediaCoordinator
     let aiProviderSettingsContent: AnyView?
@@ -62,6 +63,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                     DeviceDetailSheetHost(
                         shellModel: shellModel,
                         deviceID: selected.id,
+                        hiveScheduleCoordinator: hiveScheduleCoordinator,
                         ringMediaCoordinator: ringMediaCoordinator,
                         dismiss: {
                             selectedDevice = nil
@@ -296,6 +298,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
 private struct DeviceDetailSheetHost<ShellModel: ShellPresentationProviding>: View {
     @ObservedObject var shellModel: ShellModel
     let deviceID: DeviceID
+    let hiveScheduleCoordinator: HiveScheduleCoordinator?
     let ringMediaCoordinator: RingMediaCoordinator
     let dismiss: () -> Void
 
@@ -304,6 +307,7 @@ private struct DeviceDetailSheetHost<ShellModel: ShellPresentationProviding>: Vi
             DeviceDetailSheet(
                 detail: detail,
                 actions: shellModel.actions,
+                hiveScheduleCoordinator: hiveScheduleCoordinator,
                 ringMediaCoordinator: ringMediaCoordinator
             )
         } else {
@@ -331,6 +335,7 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
     let startupMessage: String?
     let startupError: String?
     let integrationSettingsCoordinator: IntegrationSettingsCoordinator
+    let hiveScheduleCoordinator: HiveScheduleCoordinator
     let askHomeCoordinator: AskHomeCoordinator
     let ringMediaCoordinator: RingMediaCoordinator
     let aiProviderSettingsCoordinator: AIProviderSettingsCoordinator
@@ -342,6 +347,7 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
             startupMessage: startupMessage,
             startupError: startupError,
             integrationSettingsCoordinator: integrationSettingsCoordinator,
+            hiveScheduleCoordinator: hiveScheduleCoordinator,
             askHomeCoordinator: askHomeCoordinator,
             ringMediaCoordinator: ringMediaCoordinator,
             aiProviderSettingsContent: AnyView(

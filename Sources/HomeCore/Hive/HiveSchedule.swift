@@ -1,10 +1,23 @@
 import Foundation
 
 public protocol HiveSchedulingAdapter: IntegrationAdapter {
+    /// Explicitly refresh the whole-home product payload used as schedule truth.
+    /// Schedule reads are adapter-specific values rather than continuously
+    /// polled capability state, so destructive schedule UI must be able to
+    /// bypass the adapter's ordinary short-interval poll coalescing.
+    @discardableResult
+    func refreshScheduleData() async throws -> [Device]
     func heatingSchedule(deviceID: DeviceID) async throws -> HiveWeeklySchedule
     func hotWaterSchedule(deviceID: DeviceID) async throws -> HiveWeeklySchedule
-    func replaceHeatingSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws
-    func replaceHotWaterSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws
+    /// Replace the whole week and return the device snapshot observed by the
+    /// required post-write verification refresh. Callers that present current
+    /// mode/range context must not reuse a pre-edit snapshot after the write.
+    @discardableResult
+    func replaceHeatingSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws -> Device
+    /// Hot-water replacement is an independent value path with the same
+    /// post-write verification-context return contract as heating.
+    @discardableResult
+    func replaceHotWaterSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws -> Device
 }
 
 public enum HiveScheduleDay: String, Codable, CaseIterable, Sendable {

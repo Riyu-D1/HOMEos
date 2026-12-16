@@ -241,7 +241,7 @@ Use the large pill treatment for major continuous controls such as brightness, v
 - minimum useful width: **280 pt**, expanding to the detail width;
 - fill uses active/accent tokens only for the actual current value, not as decoration.
 
-A custom pill slider must expose adjustable accessibility behavior with increment/decrement actions, an accessible value (`60%`, `21.0°C`) and keyboard/pointer operability. Prefer a native `Slider` unless the visual requirement cannot be met accessibly. Use compact native controls (`Toggle`, `Stepper`, segmented controls or a compact `Slider`) for minor capabilities where a large pill would waste space. Direct finger movement must update the indicator immediately; backend confirmation is represented separately and honestly.
+A custom pill slider must expose adjustable accessibility behavior with increment/decrement actions, an accessible value (`60%`, `21.0°C`) and keyboard/pointer operability. Prefer a native `Slider` unless the visual requirement cannot be met accessibly. Use compact native controls (`Toggle`, `Stepper`, segmented controls or a compact `Slider`) for minor capabilities where a large pill would waste space. Direct horizontal finger movement must update the indicator immediately once direction is established; backend confirmation is represented separately and honestly. Inside a vertically scrolling detail surface, a mostly vertical pan that begins on the pill remains a scroll gesture and must never become an accidental value commit.
 
 Do not stream a network command for every drag position. Non-sensitive continuous controls commit once on release or another explicit commit action. Sensitive thermostat/hot-water adjustments stage the proposed value locally, then present the required confirmation before execution.
 
@@ -326,6 +326,7 @@ Operational/status symbols:
 | Add | `plus` | 13.0 |
 | More/menu | `ellipsis` | 13.0 |
 | Information | `info.circle.fill` | 13.0 |
+| Weekly schedule | `calendar` | 13.0 |
 | Unknown/fallback | `questionmark.circle.fill` | 13.0 |
 
 Important restrictions and cautions:

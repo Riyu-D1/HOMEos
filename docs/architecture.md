@@ -104,6 +104,7 @@ App/                     # iPad SwiftUI app target (Xcode project, not SPM)
   Activity/              # activity timeline projection
   AskHome/               # Ask HOMEos command bar and confirmation flow
   Integrations/          # integration list/detail/authentication UI
+  HiveSchedules/         # adapter-specific weekly schedule editor boundary/UI
   DesignSystem/          # serialized theme tokens, grid math, symbols, contrast
   Diagnostics/           # advanced backend diagnostics surface
 Tests/
@@ -869,6 +870,8 @@ Ring camera media uses the same narrow-coordinator rule rather than giving views
 ### Single write path
 
 There is exactly one `HomeStore` per running app, created once at startup against the one `HomeController`. Every device write — tile power toggles, detail controls, sensitive confirmations — enters through `HomeStore.submitCommand`; sensitive commands (thermostat/hot-water/boost/Heat-on-Demand/siren) produce a single-use `.confirmationRequired` request that only `approveSensitiveCommand(id:)` can execute, so confirmation UI is bound to the exact request shown. AI-approved execution uses the separate `executeExternallyApprovedCommand` path, which exists only for callers that already durably recorded user approval (the AI confirmation pipeline); it still routes through the same validation, duplicate prevention, pending presentation and error reconciliation, and never creates a second implicit confirmation.
+
+Hive weekly schedules are the documented adapter-specific exception rather than a second implicit device-command path. They are `HiveSchedulingAdapter` value APIs, not capabilities or `DeviceCommand`s, so `App/HiveSchedules/` confines the cast to `HomeControllerHiveScheduleBackend` and exposes only whole-week load/replacement values to the schedule coordinator. Views still receive no adapter, credential, persistence or controller object. Opening a schedule uses the adapter-specific forced `refreshScheduleData()` read rather than a recently coalesced poll snapshot, and replacement performs fresh pre-write validation plus forced post-write exact verification in HomeCore. A successful replacement returns the post-verification device snapshot so mode/range context is refreshed rather than reused from the pre-edit snapshot. Replacement remains whole-week only and is not a merge or compare-and-swap; it locally validates all seven days before review, shows the complete last-confirmed-versus-replacement week, and requires a fresh single-use explicit confirmation before the backend write/verification path runs.
 
 ### AI proposal/confirmation flow in the app
 

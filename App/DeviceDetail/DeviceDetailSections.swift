@@ -57,6 +57,8 @@ struct DeviceDetailSectionView: View {
     let formatters: DeviceDetailFormatters
     let now: Date
     let onPropose: (DeviceCommandProposal) -> Void
+    let scheduleEntry: HiveScheduleEntry?
+    let onOpenSchedule: ((HiveScheduleEntry) -> Void)?
     var automation: DeviceAutomationViewState = DeviceAutomationViewState()
     var onAutomationIntent: (DeviceAutomationIntent) -> Void = { _ in }
     /// Hoisted editor presentation: sections request drafts be presented at
@@ -136,7 +138,9 @@ struct DeviceDetailSectionView: View {
                 capability: capability,
                 executionState: executionState,
                 formatters: formatters,
-                onPropose: onPropose
+                onPropose: onPropose,
+                scheduleEntry: scheduleEntry,
+                onOpenSchedule: onOpenSchedule
             )
         case .heatingBoost(let capability):
             HeatingBoostControl(
@@ -168,7 +172,9 @@ struct DeviceDetailSectionView: View {
                 capability: capability,
                 executionState: executionState,
                 formatters: formatters,
-                onPropose: onPropose
+                onPropose: onPropose,
+                scheduleEntry: scheduleEntry,
+                onOpenSchedule: onOpenSchedule
             )
         case .cameraLight:
             BinaryCapabilityControl(

@@ -113,6 +113,45 @@ final class HOMEosUITests: XCTestCase {
         return element.frame
     }
 
+    private func waitForHittable(
+        _ element: XCUIElement,
+        timeout: TimeInterval = 5
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            if element.exists && element.isHittable { return true }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        } while Date() < deadline
+        return element.exists && element.isHittable
+    }
+
+    private func scrollDashboardUntilHittable(
+        in app: XCUIApplication,
+        target: XCUIElement,
+        maximumSwipes: Int = 12
+    ) -> Bool {
+        // The dashboard identifier deliberately remains on the whole measured
+        // dashboard surface rather than adding test-only accessibility structure
+        // inside SwiftUI's scroll implementation. A swipe in that visible region
+        // still drives the underlying scroll view.
+        let dashboard = element(in: app, identifier: "shell.dashboard")
+        guard dashboard.waitForExistence(timeout: 5) else { return false }
+        return scrollUntilHittable(dashboard, element: target, maximumSwipes: maximumSwipes)
+    }
+
+    private func scrollUntilHittable(
+        _ scrollView: XCUIElement,
+        element: XCUIElement,
+        maximumSwipes: Int = 8
+    ) -> Bool {
+        if waitForHittable(element, timeout: 0.5) { return true }
+        for _ in 0..<maximumSwipes {
+            scrollView.swipeUp()
+            if waitForHittable(element, timeout: 0.5) { return true }
+        }
+        return false
+    }
+
     private func assertMinimumHitTarget(
         _ element: XCUIElement,
         _ description: String,
@@ -161,19 +200,30 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertTrue(sidebar.waitForExistence(timeout: interactionWait))
 
         let sidebarFrame = waitForSettledFrame(of: sidebar)
-        XCTAssertGreaterThanOrEqual(sidebarFrame.width, 260)
-        XCTAssertLessThanOrEqual(sidebarFrame.width, 280)
         let tile = element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp")
         XCTAssertTrue(tile.waitForExistence(timeout: interactionWait))
         let tileFrame = waitForSettledFrame(of: tile)
         XCTAssertGreaterThan(app.frame.width, app.frame.height, "The landscape-first geometry test must actually launch in landscape")
-        // The dashboard accessibility identifier is deliberately attached
-        // to the whole surface and can be reported at scene width by the
-        // accessibility hierarchy. Derive the detail surface's leading
-        // edge from the first tile instead: tiles always start after the
-        // owner-required 20 pt detail margin. Width arithmetic still uses
-        // the real measured detail width rather than a device constant.
+        // The dashboard and sidebar accessibility identifiers are deliberately
+        // attached to SwiftUI surfaces whose private backing views can report
+        // different widths on different iPadOS versions. In particular, an
+        // iPadOS 18 collection backing may extend beyond the visible 260 pt
+        // primary column. Measure the effective compact sidebar width from the
+        // detail surface instead: tiles always start after the owner-required
+        // 20 pt detail margin, so the detail leading edge is the visible
+        // sidebar boundary. Width arithmetic still uses the real measured
+        // layout rather than a device constant.
         let detailLeadingEdge = tileFrame.minX - 20
+        XCTAssertGreaterThanOrEqual(
+            detailLeadingEdge,
+            260,
+            "The effective compact sidebar width must not collapse below 260 pt (sidebar backing frame=\(sidebarFrame), tile=\(tileFrame))"
+        )
+        XCTAssertLessThanOrEqual(
+            detailLeadingEdge,
+            280,
+            "The effective compact sidebar width must not consume more than 280 pt (sidebar backing frame=\(sidebarFrame), tile=\(tileFrame))"
+        )
         let detailWidth = app.frame.width - detailLeadingEdge
         XCTAssertGreaterThanOrEqual(
             detailWidth,
@@ -287,6 +337,178 @@ final class HOMEosUITests: XCTestCase {
         done.tap()
     }
 
+
+    func testHiveHeatingScheduleOpensTruthfulReadOnlySampleWeek() throws {
+        // Portrait is the narrower schedule layout, so this test doubles as
+        // the no-horizontal-overflow owner check rather than relying only on
+        // the roomier landscape canvas.
+        let app = launchSampleApp(orientation: .portrait)
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+        XCTAssertLessThan(app.frame.width, app.frame.height, "The heating schedule overflow test must actually run in portrait")
+
+        // The schedule tests exercise the detail surface, not the tile's small
+        // detail affordance (which the general shell test covers separately).
+        // Use the large tile body so vertical dashboard scrolling cannot make
+        // this feature test depend on the exact first-row/header overlap behaviour.
+        let tileBody = element(in: app, identifier: "shell.tile.body.sample.hive:hall-thermostat")
+        XCTAssertTrue(
+            scrollDashboardUntilHittable(in: app, target: tileBody),
+            "The Hall thermostat tile must remain vertically reachable on the dashboard"
+        )
+        tileBody.tap()
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
+
+        let openSchedule = element(in: app, identifier: "deviceDetail.hiveSchedule.open.heating")
+        XCTAssertTrue(openSchedule.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForHittable(openSchedule), "The Hive weekly heating schedule entry must be reachable without scrolling")
+        assertMinimumHitTarget(openSchedule, "Heating schedule entry")
+        openSchedule.tap()
+
+        let editor = element(in: app, identifier: "hiveSchedule.editor")
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        let editorFrame = waitForSettledFrame(of: editor)
+        XCTAssertGreaterThanOrEqual(editorFrame.minX, 0)
+        XCTAssertLessThanOrEqual(editorFrame.maxX, app.frame.width)
+        XCTAssertTrue(element(in: app, identifier: "hiveSchedule.readOnlyNotice").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "hiveSchedule.progression").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "hiveSchedule.week").exists)
+        let monday = element(in: app, identifier: "hiveSchedule.day.monday")
+        XCTAssertTrue(monday.exists)
+        XCTAssertGreaterThanOrEqual(monday.frame.minX, 0)
+        XCTAssertLessThanOrEqual(monday.frame.maxX, app.frame.width, "Schedule day content must not overflow horizontally")
+        XCTAssertTrue(element(in: app, identifier: "hiveSchedule.day.sunday").exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "not following these slots")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "does not update continuously")).firstMatch.exists)
+        XCTAssertFalse(element(in: app, identifier: "hiveSchedule.edit").exists, "Read-only sample schedules must not imitate editing or writes")
+        XCTAssertFalse(element(in: app, identifier: "hiveSchedule.replace").exists, "Read-only sample schedules must not expose destructive replacement")
+
+        let done = element(in: app, identifier: "hiveSchedule.done")
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        assertMinimumHitTarget(done, "Schedule Done button")
+        done.tap()
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
+    }
+
+    func testHiveHotWaterScheduleOpensTruthfulReadOnlySampleWeek() throws {
+        let app = launchSampleApp()
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+
+        let tileBody = element(in: app, identifier: "shell.tile.body.sample.hive:hall-hot-water")
+        XCTAssertTrue(
+            scrollDashboardUntilHittable(in: app, target: tileBody),
+            "The Hall hot-water tile must remain vertically reachable on the dashboard"
+        )
+        tileBody.tap()
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
+
+        let openSchedule = element(in: app, identifier: "deviceDetail.hiveSchedule.open.hotWater")
+        XCTAssertTrue(openSchedule.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitForHittable(openSchedule), "The Hive weekly hot-water schedule entry must be reachable without scrolling")
+        assertMinimumHitTarget(openSchedule, "Hot-water schedule entry")
+        openSchedule.tap()
+
+        XCTAssertTrue(element(in: app, identifier: "hiveSchedule.editor").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "hiveSchedule.readOnlyNotice").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "hiveSchedule.progression").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "hiveSchedule.day.monday").exists)
+        XCTAssertTrue(element(in: app, identifier: "hiveSchedule.day.sunday").exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Current mode is Schedule")).firstMatch.exists)
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Sample fixture data is not live Hive state")).firstMatch.exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Hive cloud state is poll-derived")).firstMatch.exists)
+        XCTAssertFalse(element(in: app, identifier: "hiveSchedule.edit").exists)
+        XCTAssertFalse(element(in: app, identifier: "hiveSchedule.replace").exists)
+    }
+
+    func testPillSliderVerticalPanScrollsWhileHorizontalDragStillCommits() throws {
+        let app = launchSampleApp()
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+
+        let tileBody = element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp")
+        XCTAssertTrue(tileBody.waitForExistence(timeout: 5))
+        tileBody.tap()
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
+        let detailScroll = element(in: app, identifier: "deviceDetail.scroll")
+        XCTAssertTrue(detailScroll.waitForExistence(timeout: 5))
+
+        let slider = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Kitchen Lamp brightness"))
+            .firstMatch
+        XCTAssertTrue(
+            scrollUntilHittable(detailScroll, element: slider),
+            "The brightness pill must be reachable before testing direct manipulation"
+        )
+
+        // A horizontal drag is pill direct manipulation. In sample mode the
+        // resulting proposal is deliberately blocked with truthful read-only
+        // feedback, which gives this UI test a deterministic commit signal
+        // without imitating a device write.
+        let horizontalStart = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
+        let horizontalEnd = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        horizontalStart.press(forDuration: 0.15, thenDragTo: horizontalEnd)
+        XCTAssertTrue(
+            app.staticTexts["Sample data is read-only"].waitForExistence(timeout: 3),
+            "Horizontal pill manipulation must still produce a local commit"
+        )
+        app.buttons["OK"].tap()
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
+
+        // Starting the same kind of drag vertically must remain the detail
+        // surface's scroll gesture. It must neither emit an accidental value
+        // commit nor leave the content immobilised behind the large pill.
+        XCTAssertTrue(waitForHittable(slider, timeout: 2))
+        let beforeVerticalPan = slider.frame
+        let verticalStart = slider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let verticalEnd = verticalStart.withOffset(CGVector(dx: 0, dy: -180))
+        verticalStart.press(forDuration: 0.15, thenDragTo: verticalEnd)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        XCTAssertFalse(
+            app.staticTexts["Sample data is read-only"].exists,
+            "A mostly vertical pan beginning on the pill must not commit an accidental brightness value"
+        )
+        XCTAssertLessThan(
+            slider.frame.minY,
+            beforeVerticalPan.minY - 20,
+            "A vertical pan beginning on the pill must scroll the detail surface"
+        )
+    }
+
+    func testHiveScheduleAccessibilityTextSizeRemainsUsableWithoutHorizontalOverflow() throws {
+        let app = launchSampleApp(additionalLaunchArguments: [
+            "-UIPreferredContentSizeCategoryName",
+            "UICTContentSizeCategoryAccessibilityXXXL"
+        ])
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+
+        let tileBody = element(in: app, identifier: "shell.tile.body.sample.hive:hall-thermostat")
+        XCTAssertTrue(
+            scrollDashboardUntilHittable(in: app, target: tileBody),
+            "The thermostat tile must remain vertically reachable and hittable at accessibility text size"
+        )
+        tileBody.tap()
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
+
+        let detailScroll = element(in: app, identifier: "deviceDetail.scroll")
+        XCTAssertTrue(detailScroll.waitForExistence(timeout: 5))
+        let openSchedule = element(in: app, identifier: "deviceDetail.hiveSchedule.open.heating")
+        XCTAssertTrue(
+            scrollUntilHittable(detailScroll, element: openSchedule),
+            "At accessibility text sizes the schedule entry may require vertical scrolling, but it must remain reachable"
+        )
+        assertMinimumHitTarget(openSchedule, "Accessibility-size heating schedule entry")
+        openSchedule.tap()
+
+        XCTAssertTrue(element(in: app, identifier: "hiveSchedule.editor").waitForExistence(timeout: 5))
+        XCTAssertTrue(element(in: app, identifier: "hiveSchedule.progression").waitForExistence(timeout: 5))
+        let monday = element(in: app, identifier: "hiveSchedule.day.monday")
+        XCTAssertTrue(monday.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(monday.frame.minX, 0)
+        XCTAssertLessThanOrEqual(monday.frame.maxX, app.frame.width, "Accessibility-size schedule content must not overflow horizontally")
+        XCTAssertFalse(element(in: app, identifier: "hiveSchedule.edit").exists)
+
+        let done = element(in: app, identifier: "hiveSchedule.done")
+        XCTAssertTrue(done.waitForExistence(timeout: 5))
+        assertMinimumHitTarget(done, "Accessibility-size schedule Done button")
+    }
 
     func testSampleRingCameraDetailIsTruthfulWithoutFakeMedia() throws {
         let app = launchSampleApp()

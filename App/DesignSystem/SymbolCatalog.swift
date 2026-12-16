@@ -184,6 +184,9 @@ enum SymbolCatalog {
     /// Pill-slider brightness endpoint symbols.
     static let brightnessLowEndpoint = "light.min"
     static let brightnessHighEndpoint = "light.max"
+    /// Whole-week schedule affordance. `calendar` is an iOS-13-era monochrome
+    /// symbol and is always accompanied by explicit schedule text.
+    static let schedule = SymbolSpec(active: "calendar", availability: "13.0")
 
     // MARK: - Battery levels
 

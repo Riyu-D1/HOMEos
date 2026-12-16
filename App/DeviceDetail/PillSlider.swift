@@ -197,7 +197,31 @@ struct PillSlider: View {
         }
         .clipShape(shape)
         .contentShape(shape)
-        .gesture(dragGesture(width: width))
+        // The pill lives inside the vertically scrolling detail surface. A
+        // SwiftUI DragGesture would own every touch that starts here and stop
+        // the scroll view from panning, so direct manipulation uses a UIKit
+        // pan that only begins for horizontal movement. Vertical pans fail it
+        // and scroll; horizontal drags update locally and commit on release.
+        .background(HorizontalPanReader(
+            isEnabled: !isDisabled,
+            onChanged: { locationX, trackWidth in
+                model.updateDirectManipulation(
+                    fraction: PillSliderModel.dragFraction(
+                        locationX: locationX,
+                        width: trackWidth,
+                        horizontalInset: Theme.PillSlider.horizontalInset,
+                        isRightToLeft: layoutDirection == .rightToLeft
+                    )
+                )
+            },
+            onEnded: { cancelled in
+                guard !cancelled, !isDisabled else {
+                    model.cancelDirectManipulation()
+                    return
+                }
+                commit(model.endDirectManipulation())
+            }
+        ))
         // Expose the pill as one adjustable control rather than a confusing
         // cluster of decorative endpoint children. The visible endpoint
         // buttons remain real pointer/touch controls; assistive technologies
@@ -247,25 +271,6 @@ struct PillSlider: View {
                     .accessibilityHidden(true)
             }
         }
-    }
-
-    private func dragGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { gesture in
-                guard !isDisabled else { return }
-                model.updateDirectManipulation(
-                    fraction: PillSliderModel.dragFraction(
-                        locationX: gesture.location.x,
-                        width: width,
-                        horizontalInset: Theme.PillSlider.horizontalInset,
-                        isRightToLeft: layoutDirection == .rightToLeft
-                    )
-                )
-            }
-            .onEnded { _ in
-                guard !isDisabled else { return }
-                commit(model.endDirectManipulation())
-            }
     }
 
     private func commit(_ commit: PillSliderCommit?) {
