@@ -293,6 +293,20 @@ struct DeviceDetailPresentationTests {
         #expect(rows[2].value == "Depends on event/access")
     }
 
+    @Test func ringCameraOffersLiveViewOnlyWhenTheFeatureIsOnAndNotInSampleMode() {
+        let capability = CameraCapability(supportsSnapshot: true, supportsLiveStream: false, supportsRecordingHistory: true)
+        let device = makeDeviceDetailFixture(capabilities: [.camera(capability)], integrationID: "ring.main")
+        let rows = DeviceDetailPresentation.cameraRows(device: device, capability: capability, ringLiveViewEnabled: true)
+        #expect(rows[0].value == "On request")
+        #expect(rows[0].detail == "Start live view above. It uses Ring’s own connection, one camera at a time, only while HOMEos is open.")
+        var disabled = device
+        disabled.metadata["ring.liveViewDisabled"] = "true"
+        #expect(DeviceDetailPresentation.cameraRows(device: disabled, capability: capability, ringLiveViewEnabled: true)[0].value == "Unavailable")
+        var sample = device
+        sample.metadata["homeos.sample"] = "true"
+        #expect(DeviceDetailPresentation.cameraRows(device: sample, capability: capability, ringLiveViewEnabled: true)[0].value == "Unavailable")
+    }
+
     @Test func reportedLiveStreamCapabilityIsNotMisrepresentedAsWiredMedia() {
         let capability = CameraCapability(supportsSnapshot: false, supportsLiveStream: true, supportsRecordingHistory: false)
         let device = makeDeviceDetailFixture(capabilities: [.camera(capability)])

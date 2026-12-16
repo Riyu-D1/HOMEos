@@ -16,9 +16,17 @@ struct RingCameraMediaDetailView: View {
 
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.ringLiveViewCoordinator) private var liveViewCoordinator
+
+    private var showsLiveView: Bool {
+        liveViewCoordinator != nil && device.metadata["ring.liveViewDisabled"] != "true"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Detail.controlGroupSpacing) {
+            if let liveViewCoordinator, showsLiveView {
+                RingLiveViewPanel(device: device, coordinator: liveViewCoordinator)
+            }
             snapshotSection
             if RingMediaEligibility.supportsEventHistory(device: device, explicitIntegrationKind: integrationKind) {
                 historySection
@@ -71,6 +79,7 @@ struct RingCameraMediaDetailView: View {
                 .accessibilityIdentifier("ringMedia.refreshSnapshot")
             }
 
+            if !showsLiveView {
             VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent / 2) {
                 Label(RingMediaPresentation.liveViewUnavailableCopy, systemImage: "video.slash")
                     .font(.footnote)
@@ -85,6 +94,7 @@ struct RingCameraMediaDetailView: View {
             }
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("ringMedia.liveViewUnavailable")
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ringMedia.snapshotSection")

@@ -48,6 +48,7 @@ struct HOMEosApp: App {
                             aiProviderSettingsCoordinator: aiProviderSettingsCoordinator,
                             diagnosticsContent: diagnostics
                         )
+                        .environment(\.ringLiveViewCoordinator, model.ringLiveViewCoordinator)
                     } else {
                         StartupView(startupError: model.startupError)
                     }
@@ -90,6 +91,8 @@ final class HOMEosAppModel: ObservableObject {
     @Published private(set) var hiveScheduleCoordinator: HiveScheduleCoordinator?
     @Published private(set) var askHomeCoordinator: AskHomeCoordinator?
     @Published private(set) var ringMediaCoordinator: RingMediaCoordinator?
+    /// Nil when the Ring live-view feature flag is off.
+    private(set) var ringLiveViewCoordinator: RingLiveViewCoordinator?
     @Published private(set) var aiProviderSettingsCoordinator: AIProviderSettingsCoordinator?
     @Published private(set) var startupMessage: String?
     @Published private(set) var startupError: String?
@@ -138,6 +141,7 @@ final class HOMEosAppModel: ObservableObject {
                 await store.applicationDidEnterForeground()
                 ringMediaCoordinator?.resumeVisibleMedia()
             } else {
+                ringLiveViewCoordinator?.stop()
                 await ringMediaCoordinator?.clearInMemoryMedia()
                 await store.applicationDidEnterBackground()
             }
@@ -194,6 +198,9 @@ final class HOMEosAppModel: ObservableObject {
             self.hiveScheduleCoordinator = hiveScheduleCoordinator
             self.askHomeCoordinator = askHomeCoordinator
             self.ringMediaCoordinator = ringMediaCoordinator
+            self.ringLiveViewCoordinator = RingLiveViewFeature.isEnabled
+                ? RingLiveViewCoordinator(backend: HomeControllerRingMediaBackend(controller: controller))
+                : nil
             self.aiProviderSettingsCoordinator = aiProviderSettingsCoordinator
 
             enqueueLifecycleTransition(foreground: isInForeground)
