@@ -79,7 +79,6 @@ struct PillSlider: View {
     let onCommit: (Double) -> Void
 
     @State private var model: PillSliderModel
-    @State private var activeDragAxis: PillSliderDragAxis = .undecided
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.colorScheme) private var colorScheme
@@ -199,11 +198,30 @@ struct PillSlider: View {
         .clipShape(shape)
         .contentShape(shape)
         // The pill lives inside the vertically scrolling detail surface. A
-        // simultaneous direction-locked drag lets a vertical pan continue to
-        // scroll instead of the zero-distance pill gesture capturing the touch
-        // and committing an accidental value on release. Horizontal drags
-        // still manipulate the pill locally and commit once on release.
-        .simultaneousGesture(dragGesture(width: width))
+        // SwiftUI DragGesture would own every touch that starts here and stop
+        // the scroll view from panning, so direct manipulation uses a UIKit
+        // pan that only begins for horizontal movement. Vertical pans fail it
+        // and scroll; horizontal drags update locally and commit on release.
+        .background(HorizontalPanReader(
+            isEnabled: !isDisabled,
+            onChanged: { locationX, trackWidth in
+                model.updateDirectManipulation(
+                    fraction: PillSliderModel.dragFraction(
+                        locationX: locationX,
+                        width: trackWidth,
+                        horizontalInset: Theme.PillSlider.horizontalInset,
+                        isRightToLeft: layoutDirection == .rightToLeft
+                    )
+                )
+            },
+            onEnded: { cancelled in
+                guard !cancelled, !isDisabled else {
+                    model.cancelDirectManipulation()
+                    return
+                }
+                commit(model.endDirectManipulation())
+            }
+        ))
         // Expose the pill as one adjustable control rather than a confusing
         // cluster of decorative endpoint children. The visible endpoint
         // buttons remain real pointer/touch controls; assistive technologies
@@ -253,44 +271,6 @@ struct PillSlider: View {
                     .accessibilityHidden(true)
             }
         }
-    }
-
-    private func dragGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { gesture in
-                guard !isDisabled else { return }
-                if activeDragAxis == .undecided {
-                    activeDragAxis = PillSliderModel.dragAxis(translation: gesture.translation)
-                }
-                guard activeDragAxis == .horizontal else { return }
-                model.updateDirectManipulation(
-                    fraction: PillSliderModel.dragFraction(
-                        locationX: gesture.location.x,
-                        width: width,
-                        horizontalInset: Theme.PillSlider.horizontalInset,
-                        isRightToLeft: layoutDirection == .rightToLeft
-                    )
-                )
-            }
-            .onEnded { gesture in
-                if activeDragAxis == .undecided {
-                    activeDragAxis = PillSliderModel.dragAxis(translation: gesture.translation)
-                }
-                let finishedAxis = activeDragAxis
-                activeDragAxis = .undecided
-                guard !isDisabled else {
-                    model.cancelDirectManipulation()
-                    return
-                }
-                guard finishedAxis == .horizontal else {
-                    // A vertical pan is the detail surface's scroll gesture.
-                    // It must neither move the committed value nor leave a
-                    // half-active direct manipulation behind.
-                    model.cancelDirectManipulation()
-                    return
-                }
-                commit(model.endDirectManipulation())
-            }
     }
 
     private func commit(_ commit: PillSliderCommit?) {
