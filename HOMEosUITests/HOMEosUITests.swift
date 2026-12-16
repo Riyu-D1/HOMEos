@@ -59,15 +59,6 @@ final class HOMEosUITests: XCTestCase {
     /// SLA being measured here.
     private let interactionWait: TimeInterval = 15
 
-    /// Captures a full-screen PNG into the xcresult bundle for visual review.
-    private func attachScreenshot(named name: String, app: XCUIApplication) {
-        let screenshot = XCUIScreen.main.screenshot()
-        let attachment = XCTAttachment(screenshot: screenshot)
-        attachment.name = name
-        attachment.lifetime = .keepAlways
-        add(attachment)
-    }
-
     private func element(in app: XCUIApplication, identifier: String) -> XCUIElement {
         app.descendants(matching: .any)[identifier]
     }
