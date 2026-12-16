@@ -22,6 +22,9 @@ struct DeviceTileView: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.layoutDirection) private var layoutDirection
+    /// Set when a long press opened the detail, so the button's release
+    /// does not also toggle power.
+    @State private var longPressOpenedAt: Date?
 
     init(
         tile: DeviceTilePresentation,
@@ -115,6 +118,13 @@ struct DeviceTileView: View {
         }
         .buttonStyle(.homeosTile(state: tile.visualState))
         .contentShape(TileBodyHitRegionShape(layoutDirection: layoutDirection))
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.5).onEnded { _ in
+                longPressOpenedAt = Date()
+                opensDetail()
+            }
+        )
+        .accessibilityAction(named: "Show controls", opensDetail)
         .accessibilityLabel(tile.accessibilityLabel)
         .accessibilityValue(mediaAccessibilityValue ?? tile.accessibilityValue)
         .accessibilityHint(tile.accessibilityHint)
@@ -190,6 +200,10 @@ struct DeviceTileView: View {
     }
 
     private func performBodyAction() {
+        if let longPressOpenedAt, Date().timeIntervalSince(longPressOpenedAt) < 1 {
+            self.longPressOpenedAt = nil
+            return
+        }
         switch tile.bodyAction {
         case .power(let command):
             if let outcome = actions.submitCommand(command, on: tile.id) {
