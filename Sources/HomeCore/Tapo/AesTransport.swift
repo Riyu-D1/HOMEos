@@ -45,7 +45,6 @@ actor AesTransport: TapoTransport {
     private var token: String?
     private var sessionCookie: [String: String] = [:]
     private var sessionExpiresAt: Date?
-    private var triedDefaultTapoLogin = false
 
     init(host: String, port: Int = 80, loginVersion: Int = 1, credentials: TapoCredentials, httpClient: any HTTPClient, timeout: TimeInterval = 5) {
         self.host = host
@@ -72,7 +71,6 @@ actor AesTransport: TapoTransport {
         encryptionSession = nil
         sessionCookie = [:]
         sessionExpiresAt = nil
-        triedDefaultTapoLogin = false
     }
 
     private func performHandshake() async throws {
@@ -121,15 +119,12 @@ actor AesTransport: TapoTransport {
     }
 
     private func performLogin() async throws {
+        // Fail closed: a rejected owner login is never retried with the
+        // known TP-Link test/default account.
         do {
             try await tryLogin(credentials)
         } catch TapoTransportError.authentication(let code, _) {
-            guard code == TapoSmartErrorCode.loginError, !triedDefaultTapoLogin else {
-                throw TapoTransportError.authentication(code: code, message: "AES login failed")
-            }
-            triedDefaultTapoLogin = true
-            try await performHandshake()
-            try await tryLogin(.tapo)
+            throw TapoTransportError.authentication(code: code, message: "AES login failed")
         }
     }
 
