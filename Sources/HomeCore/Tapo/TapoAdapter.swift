@@ -960,7 +960,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             if let activeEffectID = context.device.state[.lightEffectID]?.stringValue {
                 return [try editEffectBrightnessRequest(context: context, effectID: activeEffectID, brightness: percent)]
             }
-            return [("set_device_info", .object(["brightness": .number(Double(percent))]))]
+            return [("set_device_info", .object(keepingReportedPower(["brightness": .number(Double(percent))], context: context)))]
         case .setColorHSV(let hue, let saturation, let brightness):
             var params: [String: JSONValue] = [
                 "color_temp": .number(0),
@@ -970,13 +970,13 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             if let brightness {
                 params["brightness"] = .number(Double(brightness))
             }
-            return [("set_device_info", .object(params))]
+            return [("set_device_info", .object(keepingReportedPower(params, context: context)))]
         case .setColorTemperature(let kelvin, let brightness):
             var params: [String: JSONValue] = ["color_temp": .number(Double(kelvin))]
             if let brightness, brightness != 0 {
                 params["brightness"] = .number(Double(brightness))
             }
-            return [("set_device_info", .object(params))]
+            return [("set_device_info", .object(keepingReportedPower(params, context: context)))]
         case .setLightEffect(let effectID):
             var requests: [(method: String, params: JSONValue)] = []
             if let brightness = context.device.state[.brightnessPercent]?.intValue {
@@ -1013,6 +1013,18 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         default:
             throw CommandValidationError.unsupportedCapability(command.capabilityKind)
         }
+    }
+
+    /// L900 "zombie strip" mitigation (python-kasa PR #1680): an L900 can accept a
+    /// brightness/HSV/colour-temperature write without `device_on`, keep reporting
+    /// itself on, and leave the LEDs dark. When the cached state already says the
+    /// light is on, restate `device_on:true` in the same write. When it is off the
+    /// field is omitted so the write only preconfigures the light, as before.
+    private func keepingReportedPower(_ params: [String: JSONValue], context: TapoDeviceContext) -> [String: JSONValue] {
+        guard context.device.state[.power]?.boolValue == true else { return params }
+        var params = params
+        params["device_on"] = .bool(true)
+        return params
     }
 
     private func isThermostatContext(_ context: TapoDeviceContext) -> Bool {
