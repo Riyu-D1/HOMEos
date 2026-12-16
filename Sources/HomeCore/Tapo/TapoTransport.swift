@@ -45,6 +45,8 @@ enum TapoSmartErrorCode {
     static let homekitLoginFail = -40412
     static let invalidNonce = -40413
     static let internalUnknown = -100000
+    static let tpapAuthAttemptsLimit = -2101
+    static let tpapCredentials = -2203
 
     static let retryable: Set<Int> = [
         transportNotAvailable,
@@ -61,7 +63,9 @@ enum TapoSmartErrorCode {
         aesDecodeFail,
         handshakeFailed,
         transportUnknownCredentials,
-        homekitLoginFail
+        homekitLoginFail,
+        tpapAuthAttemptsLimit,
+        tpapCredentials
     ]
 }
 

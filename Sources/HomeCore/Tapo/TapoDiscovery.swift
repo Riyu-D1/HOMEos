@@ -4,6 +4,7 @@ import Darwin
 public enum TapoEncryptionType: String, Codable, Sendable {
     case aes = "AES"
     case klap = "KLAP"
+    case tpap = "TPAP"
     case xor = "XOR"
 }
 
@@ -19,8 +20,9 @@ public struct TapoDiscoveredDevice: Hashable, Sendable {
     public var supportsHTTPS: Bool
     public var httpPort: Int
     public var decryptedData: JSONValue?
+    public var tpap: TapoTPAPInfo?
 
-    public init(host: String, discoveryPort: Int, deviceType: String, deviceModel: String? = nil, deviceID: String? = nil, mac: String? = nil, encryptionType: TapoEncryptionType? = nil, loginVersion: Int = 1, supportsHTTPS: Bool = false, httpPort: Int = 80, decryptedData: JSONValue? = nil) {
+    public init(host: String, discoveryPort: Int, deviceType: String, deviceModel: String? = nil, deviceID: String? = nil, mac: String? = nil, encryptionType: TapoEncryptionType? = nil, loginVersion: Int = 1, supportsHTTPS: Bool = false, httpPort: Int = 80, decryptedData: JSONValue? = nil, tpap: TapoTPAPInfo? = nil) {
         self.host = host
         self.discoveryPort = discoveryPort
         self.deviceType = deviceType
@@ -32,6 +34,7 @@ public struct TapoDiscoveredDevice: Hashable, Sendable {
         self.supportsHTTPS = supportsHTTPS
         self.httpPort = httpPort
         self.decryptedData = decryptedData
+        self.tpap = tpap
     }
 }
 
@@ -176,7 +179,7 @@ public struct TapoDiscoveryService: Sendable {
         return (Data(buffer.prefix(count)), host, port)
     }
 
-    private static func parseResponse(_ data: Data, host: String, port: Int, keyPair: TapoRSAKeyPair) throws -> TapoDiscoveredDevice {
+    static func parseResponse(_ data: Data, host: String, port: Int, keyPair: TapoRSAKeyPair) throws -> TapoDiscoveredDevice {
         if port == 9999 {
             let plaintext = TapoXorEncryption.decrypt(data)
             guard let json = try? JSONValue.decode(data: plaintext) else {
@@ -246,7 +249,8 @@ public struct TapoDiscoveryService: Sendable {
             loginVersion: max(loginVersion, 1),
             supportsHTTPS: supportsHTTPS,
             httpPort: scheme?["http_port"]?.intValue ?? 80,
-            decryptedData: decryptedData
+            decryptedData: decryptedData,
+            tpap: TapoTPAPInfo(announcement: result["tpap"])
         )
     }
 }
