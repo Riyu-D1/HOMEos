@@ -95,3 +95,38 @@ struct HomeControllerIntegrationSettingsBackend: IntegrationSettingsBackend {
         return authenticating
     }
 }
+
+#if DEBUG
+/// UI-test-only backend (launch argument `--ui-test-scripted-auth`): forwards
+/// everything to the real backend except the sign-in calls, which return
+/// scripted outcomes after a short delay so the in-progress state is visible.
+/// It never contacts a vendor. Password `wrong-password` fails as rejected
+/// credentials, `offline` fails as a network error, anything else asks for a
+/// verification code, and every code is rejected.
+struct UITestScriptedAuthenticationBackend: IntegrationSettingsBackend {
+    let base: any IntegrationSettingsBackend
+
+    func integrations() async -> [IntegrationInstance] { await base.integrations() }
+    func adapterHealth() async -> [IntegrationID: AdapterHealth] { await base.adapterHealth() }
+    func configureIntegration(_ kind: IntegrationKind) async throws -> IntegrationID { try await base.configureIntegration(kind) }
+    func refreshIntegration(id: IntegrationID) async throws { try await base.refreshIntegration(id: id) }
+    func signOutIntegration(id: IntegrationID) async throws { try await base.signOutIntegration(id: id) }
+    func removeIntegration(id: IntegrationID) async throws { try await base.removeIntegration(id: id) }
+    func cancelAuthentication(id: IntegrationID) async {}
+    func startIntegration(id: IntegrationID) async throws {}
+
+    func beginAuthentication(id: IntegrationID, input: AuthenticationInput) async throws -> AuthenticationContinuation {
+        try await Task.sleep(nanoseconds: 4_000_000_000)
+        if case .usernamePassword(_, let password) = input {
+            if password == "wrong-password" { throw HomeCoreError.authenticationFailed("401 unauthorized") }
+            if password == "offline" { throw URLError(.notConnectedToInternet) }
+        }
+        return .needsOneTimeCode(prompt: "Enter the code sent to your phone.")
+    }
+
+    func continueAuthentication(id: IntegrationID, input: AuthenticationInput) async throws -> AuthenticationContinuation {
+        try await Task.sleep(nanoseconds: 500_000_000)
+        throw HomeCoreError.authenticationFailed("incorrect code")
+    }
+}
+#endif

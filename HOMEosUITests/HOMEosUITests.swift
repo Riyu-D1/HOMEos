@@ -776,6 +776,54 @@ final class HOMEosUITests: XCTestCase {
         element(in: app, identifier: "shell.detail.done").tap()
     }
 
+    /// Real shell with the DEBUG-only scripted sign-in backend: no vendor is
+    /// contacted. Covers the reported "Sign in does nothing" bug: the button
+    /// must enable once both fields are filled, show progress, then a visible
+    /// wrong-password message.
+    func testSignInShowsProgressAndWrongPasswordError() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-test-scripted-auth"]
+        app.launch()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        navigateByTapping(in: app, tapIdentifier: "shell.sidebar.fixed.integrations", destinationIdentifier: "shell.integrations")
+
+        let existingSignIn = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier CONTAINS[c] %@", "integrations.signIn.", "hive")).firstMatch
+        if existingSignIn.waitForExistence(timeout: 3) {
+            existingSignIn.tap()
+        } else {
+            element(in: app, identifier: "integrations.addIntegration").tap()
+            let hive = app.buttons["Hive"]
+            XCTAssertTrue(hive.waitForExistence(timeout: interactionWait))
+            hive.tap()
+        }
+
+        let submit = app.buttons["integrations.authentication.submitCredentials"]
+        XCTAssertTrue(submit.waitForExistence(timeout: interactionWait))
+        XCTAssertFalse(submit.isEnabled)
+        XCTAssertTrue(element(in: app, identifier: "integrations.authentication.submitHint").exists)
+
+        let username = app.textFields.matching(NSPredicate(format: "identifier CONTAINS %@", "username")).firstMatch
+        XCTAssertTrue(username.waitForExistence(timeout: interactionWait))
+        username.tap()
+        username.typeText("owner@example.invalid")
+        let password = app.secureTextFields.firstMatch
+        password.tap()
+        password.typeText("wrong-password")
+
+        // Typing the password last must enable the button (the original bug).
+        XCTAssertTrue(submit.isEnabled)
+        submit.tap()
+        let status = element(in: app, identifier: "integrations.authentication.status")
+        XCTAssertTrue(status.waitForExistence(timeout: 2))
+        let inProgress = expectation(for: NSPredicate(format: "label CONTAINS %@", "Signing in to Hive"), evaluatedWith: status)
+        wait(for: [inProgress], timeout: 3)
+        let rejected = expectation(for: NSPredicate(format: "label CONTAINS %@", "username or password wasn't accepted"), evaluatedWith: status)
+        wait(for: [rejected], timeout: 10)
+        XCTAssertTrue(app.buttons["integrations.authentication.tryAgain"].exists)
+        app.buttons["integrations.authentication.done"].tap()
+    }
+
     func testSidebarActivityAndIntegrationsOpenInSampleMode() throws {
         let app = launchSampleApp()
         XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))

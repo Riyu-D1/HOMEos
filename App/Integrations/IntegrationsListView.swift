@@ -73,6 +73,8 @@ struct IntegrationsListView: View {
         .frame(maxWidth: .infinity)
         .padding(Theme.Spacing.horizontalScreenMargin)
         .integrationPanel()
+        // `.contain` keeps the Add integration menu's own identifier reachable.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("integrations.emptyState")
     }
 
@@ -90,6 +92,8 @@ struct IntegrationsListView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Theme.Spacing.horizontalScreenMargin)
         .integrationPanel()
+        // `.contain` keeps the Add integration menu's own identifier reachable.
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("integrations.addSection")
     }
 }
