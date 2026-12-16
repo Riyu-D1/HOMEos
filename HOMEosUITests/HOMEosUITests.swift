@@ -754,6 +754,28 @@ final class HOMEosUITests: XCTestCase {
         add(attachment)
     }
 
+    func testNewlyDiscoveredUnsupportedDeviceIsListedHonestlyWithoutControls() throws {
+        let app = launchSampleApp()
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+
+        navigateByTapping(in: app, tapIdentifier: "shell.sidebar.fixed.activity", destinationIdentifier: "shell.activity")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "new device added: Tapo C200")).firstMatch.waitForExistence(timeout: interactionWait))
+
+        element(in: app, identifier: "shell.sidebar.room.unassigned").tap()
+        let detailAffordance = element(in: app, identifier: "shell.tile.detail.sample.tapo:legacy-device")
+        XCTAssertTrue(detailAffordance.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Unsupported device"].exists)
+        detailAffordance.tap()
+
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
+        let notice = element(in: app, identifier: "detail.unsupportedNotice")
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertTrue(notice.label.contains("HOMEos does not support SMART.IPCAMERA devices yet."))
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Tapo C200, turn")).firstMatch.exists)
+        XCTAssertFalse(app.sliders.firstMatch.exists)
+        element(in: app, identifier: "shell.detail.done").tap()
+    }
+
     func testSidebarActivityAndIntegrationsOpenInSampleMode() throws {
         let app = launchSampleApp()
         XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))

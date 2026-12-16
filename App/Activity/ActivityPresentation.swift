@@ -210,6 +210,7 @@ enum ActivityPresentationMapper {
 
     private static func fallbackTitle(for kind: HomeEventKind) -> String {
         switch kind {
+        case .deviceAdded: return "New device added"
         case .deviceUpdated: return "Device updated"
         case .deviceRemoved: return "Device removed"
         case .deviceStateChanged: return "Device state changed"
@@ -253,7 +254,7 @@ enum ActivityPresentationMapper {
             return "trash"
         case .adapterHealthChanged:
             return SymbolCatalog.status.information.activeName
-        case .integrationAdded, .roomAdded:
+        case .deviceAdded, .integrationAdded, .roomAdded:
             return SymbolCatalog.status.add.activeName
         case .integrationUpdated:
             return SymbolCatalog.status.settings.activeName
@@ -292,7 +293,7 @@ enum ActivityPresentationMapper {
             return .critical
         case .deviceRemoved, .integrationRemoved, .roomRemoved, .aiConfirmationExpired:
             return .warning
-        case .commandCompleted, .integrationAdded, .roomAdded, .aiConfirmationApproved:
+        case .commandCompleted, .deviceAdded, .integrationAdded, .roomAdded, .aiConfirmationApproved:
             return .success
         case .ringMotion, .ringDing, .aiConfirmationRequested, .diagnostic, .adapterHealthChanged:
             return .information

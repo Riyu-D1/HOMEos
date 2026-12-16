@@ -56,6 +56,10 @@ public struct Device: Identifiable, Hashable, Codable, Sendable {
         capabilities.first { $0.kind == kind }
     }
 
+    /// Metadata key an adapter sets when it lists a device it cannot control,
+    /// with a short user-facing reason.
+    public static let unsupportedReasonKey = "homeos.unsupportedReason"
+
     public func supports(_ kind: CapabilityKind) -> Bool {
         capability(kind) != nil
     }

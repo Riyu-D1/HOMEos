@@ -1,6 +1,7 @@
 import Foundation
 
 public enum HomeEventKind: String, Codable, Sendable {
+    case deviceAdded
     case deviceUpdated
     case deviceRemoved
     case deviceStateChanged

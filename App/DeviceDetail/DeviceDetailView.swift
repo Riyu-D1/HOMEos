@@ -299,11 +299,19 @@ struct DeviceDetailView: View {
             Image(systemName: SymbolCatalog.status.information.activeName)
                 .font(.title3)
                 .foregroundColor(Theme.StateColors.offlineStale.color)
-            Text("No capabilities are reported for this device. HOMEos can’t show controls or sensor state until the integration reports them.")
+            Text(emptyCapabilitiesText)
                 .font(.body)
                 .foregroundColor(Theme.Colors.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("detail.unsupportedNotice")
+    }
+
+    private var emptyCapabilitiesText: String {
+        guard let reason = device.metadata[Device.unsupportedReasonKey], !reason.isEmpty else {
+            return "No capabilities are reported for this device. HOMEos can’t show controls or sensor state until the integration reports them."
+        }
+        return "\(reason) HOMEos found it on your network and lists it here, but shows no controls or state for it."
     }
 }

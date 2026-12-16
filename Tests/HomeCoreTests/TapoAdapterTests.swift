@@ -937,17 +937,21 @@ struct TapoAdapterTests {
         #expect(await adapter.isStarted == false)
     }
 
-    @Test func unsupportedOnlyTapoDiscoveryPublishesUnsupportedInsteadOfOfflineRetry() async throws {
+    @Test func unsupportedTapoDeviceTypeIsListedWithoutCapabilitiesOrLogin() async throws {
         let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
         let server = TapoKlapSmartFixtureDevice(credentials: credentials)
-        let (adapter, _) = try await makeAdapter(server: server, deviceType: "SMART.TAPOCAMERA")
+        let (adapter, client) = try await makeAdapter(server: server, deviceType: "SMART.TAPOCAMERA", deviceModel: "C200")
 
-        do {
-            try await adapter.start()
-            Issue.record("Tapo start unexpectedly succeeded with only unsupported devices")
-        } catch {}
-        #expect(await adapter.healthSnapshot.state == .unsupported)
-        #expect(await adapter.isStarted == false)
+        try await adapter.start()
+        let device = try #require(try await adapter.discoverDevices().first)
+        #expect(device.name == "C200")
+        #expect(device.capabilities.isEmpty)
+        #expect(device.metadata[Device.unsupportedReasonKey] == "HOMEos does not support SMART.TAPOCAMERA devices yet.")
+        #expect(await adapter.healthSnapshot.state == .degraded)
+        // Discovery alone lists it: no credentials are sent to an unsupported device.
+        #expect(await client.requests().isEmpty)
+        await #expect(throws: (any Error).self) { _ = try await adapter.execute(.setPower(true), on: device.id) }
+        await adapter.stop()
     }
 
     @Test func adapterExecutesPowerBrightnessColorAndEffectCommands() async throws {
