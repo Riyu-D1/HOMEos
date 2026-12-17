@@ -9,6 +9,14 @@ import os
 public enum RingDiagnostics {
     public static let log = Logger(subsystem: "com.riyud1.homeos", category: "ring")
 
+    /// Error summary that is safe to log. Foundation errors can embed the
+    /// failing URL in their description, and the signalling URL carries the
+    /// Ring ticket, so only the type, domain and code are ever logged.
+    public static func describe(_ error: Error) -> String {
+        let nsError = error as NSError
+        return "\(type(of: error)) domain=\(nsError.domain) code=\(nsError.code)"
+    }
+
     /// One line per camera describing the fields HOMEos maps status from.
     static func logInventory(_ response: JSONValue) {
         for group in ["doorbots", "authorized_doorbots", "stickup_cams"] {
