@@ -159,6 +159,7 @@ public actor RingLiveViewSession {
                 try await sendCandidate(candidate, mLineIndex: index)
             }
         } catch {
+            RingDiagnostics.log.info("live start failed: \(String(describing: error).prefix(200), privacy: .public)")
             await fail("Couldn’t start the live view.")
             return
         }
@@ -209,10 +210,12 @@ public actor RingLiveViewSession {
             do {
                 text = try await socket.receive()
             } catch {
+                RingDiagnostics.log.info("live socket receive ended: \(String(describing: error), privacy: .public)")
                 if isActive { await fail("Ring closed the live view connection.") }
                 return
             }
             guard let message = try? JSONValue.decode(string: text) else { continue }
+            RingDiagnostics.log.info("live recv method=\(message["method"]?.stringValue ?? "nil", privacy: .public) text=\(message["body"]?["text"]?.stringValue ?? "", privacy: .public)")
             await handle(message)
         }
     }
@@ -231,6 +234,7 @@ public actor RingLiveViewSession {
             do {
                 try await peer.setRemoteAnswer(RingLiveSignalling.normalisedAnswer(answer, offer: offer))
             } catch {
+                RingDiagnostics.log.info("live setRemoteAnswer failed: \(String(describing: error).prefix(200), privacy: .public)")
                 await fail("The camera’s stream format isn’t supported.")
                 return
             }
@@ -298,6 +302,7 @@ public actor RingLiveViewSession {
     }
 
     private func send(_ message: [String: JSONValue]) async throws {
+        RingDiagnostics.log.info("live send method=\(message["method"]?.stringValue ?? "nil", privacy: .public)")
         try await socket.send(JSONValue.object(message).encodedString())
     }
 
@@ -316,6 +321,7 @@ public actor RingLiveViewSession {
     }
 
     private func setState(_ newState: RingLiveViewState) {
+        RingDiagnostics.log.info("live state=\(String(describing: newState), privacy: .public)")
         state = newState
         onState(newState)
     }

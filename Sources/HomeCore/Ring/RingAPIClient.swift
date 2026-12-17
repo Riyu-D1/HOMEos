@@ -134,7 +134,15 @@ public struct RingAPIClient: Sendable {
         guard let url = components?.url else { throw RingError.invalidResponse("Invalid Ring snapshot URL") }
         var headers = authorizedHeaders(accessToken: accessToken, hardwareID: hardwareID)
         headers["accept"] = "image/jpeg"
-        let response = try await httpClient.send(HTTPRequest(url: url, method: .get, headers: headers, timeoutInterval: 11))
+        let started = Date()
+        let response: HTTPResponse
+        do {
+            response = try await httpClient.send(HTTPRequest(url: url, method: .get, headers: headers, timeoutInterval: 11))
+        } catch {
+            RingDiagnostics.log.info("snapshot transport-error after \(Date().timeIntervalSince(started), format: .fixed(precision: 1), privacy: .public)s: \(String(describing: type(of: error)), privacy: .public)")
+            throw error
+        }
+        RingDiagnostics.log.info("snapshot status=\(response.statusCode, privacy: .public) bytes=\(response.body.count, privacy: .public) after \(Date().timeIntervalSince(started), format: .fixed(precision: 1), privacy: .public)s")
         guard (200..<300).contains(response.statusCode), !response.body.isEmpty else {
             throw error(for: response, operation: "Ring snapshot fetch")
         }

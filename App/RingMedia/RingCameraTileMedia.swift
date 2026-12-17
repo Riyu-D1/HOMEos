@@ -91,6 +91,10 @@ struct RingCameraDeviceTileView: View {
         if state.image == nil, state.isLoading {
             return "Checking snapshot…"
         }
+        // A dead battery explains the failure better than generic media copy.
+        if state.image == nil, state.failure != nil, tile.device.metadata["ring.batteryAlert"] == "lowest" {
+            return nil
+        }
         if state.image == nil, let failure = state.failure {
             return RingMediaPresentation.tileFailureCopy(failure)
         }

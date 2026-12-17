@@ -130,6 +130,7 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
     }
 
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {
+        RingDiagnostics.log.info("live ice=\(newState.rawValue, privacy: .public)")
         let event: RingPeerConnectionEvent?
         switch newState {
         case .connected, .completed: event = .connected
