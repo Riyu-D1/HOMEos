@@ -311,19 +311,20 @@ struct ShellPresentationTests {
     @Test func tileBodyUsesPowerOnlyForWritableCurrentlyAvailablePower() throws {
         let presentation = presentation(for: liveSampleSnapshot())
 
+        // Lights open their controls instead of toggling (Apple Home style).
         let kitchen = try #require(tile(named: "Kitchen Lamp", in: presentation))
-        guard case .power(let kitchenCommand) = kitchen.bodyAction else {
-            Issue.record("Expected current writable Kitchen Lamp to use quick power")
-            return
-        }
-        #expect(kitchenCommand == .setPower(false))
-
+        #expect(kitchen.bodyAction == .detail(.lightControls))
+        #expect(kitchen.accessibilityHint == "Opens controls")
         let bedroom = try #require(tile(named: "Bedroom Lamp", in: presentation))
-        guard case .power(let bedroomCommand) = bedroom.bodyAction else {
-            Issue.record("Expected current writable Bedroom Lamp to use quick power")
+        #expect(bedroom.bodyAction == .detail(.lightControls))
+
+        // A power-only plug keeps tap-to-toggle.
+        let plug = try #require(tile(named: "Washing Machine Plug", in: presentation))
+        guard case .power(let plugCommand) = plug.bodyAction else {
+            Issue.record("Expected current writable power-only plug to use quick power")
             return
         }
-        #expect(bedroomCommand == .setPower(true))
+        #expect(plugCommand == .setPower(false))
 
         let office = try #require(tile(named: "Office Plug", in: presentation))
         #expect(office.bodyAction == .detail(.powerUnavailable))
