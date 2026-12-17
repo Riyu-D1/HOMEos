@@ -22,9 +22,6 @@ struct DeviceTileView: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.layoutDirection) private var layoutDirection
-    /// Set when a long press opened the detail, so the button's release
-    /// does not also toggle power.
-    @State private var longPressOpenedAt: Date?
 
     init(
         tile: DeviceTilePresentation,
@@ -109,10 +106,13 @@ struct DeviceTileView: View {
             bodyButton
             detailAffordance
         }
-        // Long press anywhere on the tile opens its controls (all tiles).
-        .onLongPressGesture(minimumDuration: 0.5) {
-            longPressOpenedAt = Date()
-            opensDetail()
+        // Long press offers "Show Controls" on every tile. A context menu
+        // (UIKit's interaction) is used instead of a SwiftUI long-press
+        // gesture, which kept competing with taps elsewhere on screen.
+        .contextMenu {
+            Button(action: opensDetail) {
+                Label("Show Controls", systemImage: "slider.horizontal.3")
+            }
         }
         .accessibilityElement(children: .contain)
     }
@@ -198,10 +198,6 @@ struct DeviceTileView: View {
     }
 
     private func performBodyAction() {
-        if let longPressOpenedAt, Date().timeIntervalSince(longPressOpenedAt) < 1 {
-            self.longPressOpenedAt = nil
-            return
-        }
         switch tile.bodyAction {
         case .power(let command):
             if let outcome = actions.submitCommand(command, on: tile.id) {
