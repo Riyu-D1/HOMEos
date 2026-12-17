@@ -16,6 +16,10 @@ struct SettingsView<DiagnosticsContent: View>: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.sectionSpacing) {
+                settingsSection(title: "Wallpaper") {
+                    WallpaperPicker()
+                }
+
                 settingsSection(title: "This iPad") {
                     SettingsTextRow(
                         title: "Favourites",
@@ -83,7 +87,7 @@ struct SettingsView<DiagnosticsContent: View>: View {
             .padding(.bottom, Theme.Spacing.sectionSpacing)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Theme.Wallpaper.linearGradient.ignoresSafeArea())
+        .background(WallpaperBackground())
         .navigationTitle("Settings")
         .accessibilityIdentifier("shell.settings")
     }
@@ -170,5 +174,41 @@ private struct SettingsTextRow: View {
                 .strokeBorder(Theme.Colors.separator.color, lineWidth: Theme.Border.hairlineWidth)
         )
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Built-in wallpaper choice, shown as swatches like Apple Home's wallpaper
+/// picker. Each swatch previews the light or dark variant that is active.
+private struct WallpaperPicker: View {
+    @AppStorage(Theme.Wallpaper.Option.defaultsKey) private var selection = Theme.Wallpaper.Option.daylight.rawValue
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: Theme.Spacing.tileSpacing)], alignment: .leading, spacing: Theme.Spacing.tileSpacing) {
+            ForEach(Theme.Wallpaper.Option.allCases) { option in
+                let isSelected = option.rawValue == selection
+                Button {
+                    selection = option.rawValue
+                } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                            .fill(option.linearGradient)
+                            .frame(height: 72)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                                    .stroke(isSelected ? Theme.Colors.textPrimary.color : Theme.Colors.separator.color, lineWidth: isSelected ? 3 : 1)
+                            )
+                        Text(option.title)
+                            .font(.subheadline.weight(isSelected ? .semibold : .regular))
+                            .foregroundColor(Theme.Colors.textPrimary.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(option.title) wallpaper")
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                .accessibilityIdentifier("settings.wallpaper.\(option.rawValue)")
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: selection)
     }
 }

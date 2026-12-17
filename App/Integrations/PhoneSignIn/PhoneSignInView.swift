@@ -57,7 +57,7 @@ struct PhoneSignInView: View {
             }
             .padding(Theme.Spacing.horizontalScreenMargin)
         }
-        .background(Theme.Wallpaper.linearGradient.ignoresSafeArea())
+        .background(WallpaperBackground())
         .accessibilityIdentifier("phoneSignIn")
     }
 

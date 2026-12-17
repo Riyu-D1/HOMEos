@@ -188,7 +188,7 @@ private struct LiveShellIntegrationDetailView<DiagnosticsContent: View>: View {
             }
             .padding(Theme.Detail.outerPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Theme.Wallpaper.linearGradient.ignoresSafeArea())
+            .background(WallpaperBackground())
             .navigationTitle("Integration")
             .accessibilityIdentifier("shell.integrations.missing")
         }

@@ -97,7 +97,7 @@ struct DashboardView: View {
                     .padding(.bottom, Theme.Spacing.sectionSpacing)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .background(Theme.Wallpaper.linearGradient.ignoresSafeArea())
+                .background(WallpaperBackground())
                 .onAppear {
                     // A room-focused destination is normally created as the
                     // direct result of a sidebar choice, so its initial jump
@@ -178,7 +178,7 @@ struct FavouritesView: View {
                 .padding(.bottom, Theme.Spacing.sectionSpacing)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(Theme.Wallpaper.linearGradient.ignoresSafeArea())
+            .background(WallpaperBackground())
         }
         .navigationTitle("Favourites")
         .accessibilityIdentifier("shell.favourites")

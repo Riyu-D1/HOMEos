@@ -14,7 +14,7 @@ struct ShellActivityView: View {
             retryAction: retryAction,
             addIntegrationAction: addIntegrationAction
         )
-        .background(Theme.Wallpaper.linearGradient.ignoresSafeArea())
+        .background(WallpaperBackground())
         .navigationTitle("Activity")
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shell.activity")

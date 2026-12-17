@@ -1,3 +1,4 @@
+import UIKit
 import Combine
 import Foundation
 
@@ -110,5 +111,27 @@ final class KioskIdleMonitor: ObservableObject {
         if now().timeIntervalSince(lastInteraction) >= idleTimeout {
             state = .ambient
         }
+    }
+}
+
+/// Lowers the screen brightness while the ambient display is up and puts the
+/// owner's level back on wake or when HOMEos leaves the foreground. Uses only
+/// the public `UIScreen.brightness`; the backlight never turns fully off, so
+/// a tap always wakes straight into HOMEos.
+@MainActor
+enum AmbientBrightness {
+    static let dimmedLevel: CGFloat = 0.05
+    private static var savedLevel: CGFloat?
+
+    static func dim() {
+        guard savedLevel == nil else { return }
+        savedLevel = UIScreen.main.brightness
+        UIScreen.main.brightness = min(UIScreen.main.brightness, dimmedLevel)
+    }
+
+    static func restore() {
+        guard let level = savedLevel else { return }
+        savedLevel = nil
+        UIScreen.main.brightness = level
     }
 }

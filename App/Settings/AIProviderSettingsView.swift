@@ -73,7 +73,7 @@ struct AIProviderSettingsView: View {
             .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
             .padding(.vertical, Theme.Spacing.horizontalScreenMargin)
         }
-        .background(Theme.Wallpaper.linearGradient.ignoresSafeArea())
+        .background(WallpaperBackground())
         .accessibilityIdentifier("settings.ai")
         .alert(isPresented: removalAlertIsPresented) {
             Alert(

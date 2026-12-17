@@ -122,8 +122,13 @@ struct ThemeTokenTests {
     }
 
     @Test func wallpaperGradientIsStaticThreeStop() {
-        // Exactly the three documented stops in order; never animated.
-        #expect(Theme.Wallpaper.stopColors.count == 3)
+        // Every built-in wallpaper is exactly three stops; the default keeps
+        // the documented colours. `stopColors` spans all options so contrast
+        // checks cover whichever wallpaper the owner picks.
+        for option in Theme.Wallpaper.Option.allCases {
+            #expect(option.stops.map(\.location) == [0.0, 0.5, 1.0])
+        }
+        #expect(Theme.Wallpaper.stopColors.count == 3 * Theme.Wallpaper.Option.allCases.count)
         let locations = Theme.Wallpaper.stops.map(\.location)
         #expect(locations == [0.0, 0.5, 1.0])
         #expect(Theme.Wallpaper.stops[0].color == Theme.Colors.wallpaperTop)

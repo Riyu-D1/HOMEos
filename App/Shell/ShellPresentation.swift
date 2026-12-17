@@ -1123,7 +1123,7 @@ enum ShellPresentationFactory {
 
     private static func attentionDetail(attention: Int) -> String? {
         guard attention > 0 else { return nil }
-        return attention == 1 ? "1 unavailable, stale or unknown" : "\(attention) unavailable, stale or unknown"
+        return attention == 1 ? "1 not up to date" : "\(attention) not up to date"
     }
 
     private static func climateCapsule(snapshot: ShellSnapshot) -> SummaryCapsulePresentation {
@@ -1265,7 +1265,7 @@ enum ShellPresentationFactory {
             // “Reported” is deliberate evidence wording. It avoids turning the
             // absence of a persistent attention key into an impossible promise
             // that no security-relevant event could have occurred elsewhere.
-            value = "No attention reported"
+            value = "Nothing to report"
         }
 
         return SummaryCapsulePresentation(
@@ -1329,7 +1329,7 @@ enum ShellPresentationFactory {
             return "Security state uncertain"
         }
         if eventHistoryUncertain {
-            return "Event history uncertain"
+            return "History may lag"
         }
         return nil
     }
@@ -1427,7 +1427,7 @@ enum ShellPresentationFactory {
                 composedValue += " · \(uncertainty)"
             }
             value = composedValue
-            detail = uncertainty == nil ? "Some capabilities may be uncertain." : nil
+            detail = uncertainty == nil ? "Some features are limited." : nil
             symbol = SymbolCatalog.status.warningDegraded
             tone = .warning
         } else if authenticating > 0 {

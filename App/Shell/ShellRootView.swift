@@ -89,6 +89,15 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                     }
                     .onDisappear {
                         UIApplication.shared.isIdleTimerDisabled = false
+                        AmbientBrightness.restore()
+                    }
+                    .onChange(of: kioskMonitor.state) { state in
+                        // Dim the backlight on the ambient screen and restore
+                        // on the first touch (docs/research-notes/wake-to-app.md).
+                        if state == .ambient { AmbientBrightness.dim() } else { AmbientBrightness.restore() }
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+                        AmbientBrightness.restore()
                     }
 
                     if kioskMonitor.state == .ambient {
@@ -166,9 +175,13 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
             VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
                 Image(systemName: systemImage)
                     .accessibilityHidden(true)
+                // Destination names are single words; at AX5 even one word
+                // can exceed the sidebar, and wrapping then splits it
+                // mid-word ("Dash-board"). Shrink to fit on one line instead.
                 Text(title)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .allowsTightening(true)
             }
         } else {
             Label(title, systemImage: systemImage)
