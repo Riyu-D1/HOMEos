@@ -4,41 +4,48 @@ Last updated: 2026-12-16
 
 This repository is the complete handoff source for the next session. Do not rely on local files outside the repo. The user's product constraints remain authoritative: native Swift only, iPad mini 4/A8/2 GB RAM, iPadOS 15 deployment target, no server or bridge, no web-view UI.
 
-## Current state — 2026-12-16 feature pass (PRs #90–#94)
+## Current state — 2026-12-17 final pass (PRs #90–#100)
 
 Labels: **drafted** = researched/designed only; **implemented** = merged or in a PR with unit/fixture tests; **verified live** = exercised read-only against the owner's real accounts/devices; **verified on iPad** = exercised on the physical iPad mini 4. Nothing is verified on iPad yet.
 
-- `main` is `b263293`. Open PRs from this pass, one per phase, none merged:
-  - #90 `kiro/tapo-l900-zombie-strip`: brightness/HSV/colour-temperature writes restate `device_on:true` when the cached state says the light is on (python-kasa PR #1680 root cause), and omit it when off. Payload unit test.
-  - #91 `kiro/tapo-tpap`: TPAP transport (SPAKE2+ P-256 via the pinned BigInt, AES-128-CCM over CommonCrypto), ported from the MIT mihai-dinculescu/tapo client. Discovery `encrypt_type: TPAP` + `tpap` object selects it; manual-host probing asks `login/discover` first. Fail-closed: PAKE type 2 only, no TLS mode, no setup default passcode, unknown suites/transforms refused, `-2203`/`-2101` are authentication errors with no retry. RFC 9383 + CCM known-answer vectors and a fixture verifier device. P-256 code is not constant-time (documented).
-  - #92 `kiro/auto-onboarding`: a device the controller has never seen raises a persisted `deviceAdded` activity event; Tapo device types HOMEos can't control are listed as inert placeholders with an honest reason (no credentials sent). Sample UI test + screenshots `08-landscape-light-…`/`03-portrait-light-new-unsupported-device-detail`.
-  - #93 `kiro/ring-live-view`: Ring live view + hold-to-talk over Ring's own signalling with stasel/WebRTC `159.0.0` in the app target. One call at a time, stops on background or leaving the detail. Feature flag `RingLiveViewFeature` defaults ON; `homeos.feature.ringLiveView=false` or `--disable-ring-live-view` turns it off. Protocol tests against a fixture socket/peer; simulator smoke test passes with the framework embedded.
-  - #94 (this handoff).
-- CI: #91's first run failed in the unrelated `testDeviceDetailAutomationReadOnlySampleAlert` UI test (60 s wait timeout) and was re-run. Check `gh pr checks` for each PR before merging.
-- Artefacts (local, ignored), built from a local merge of #90–#93 on `main`: `build/unsigned-ipa/HOMEos-unsigned.ipa` (11.5 MB, up from 4.9 MB because of the embedded WebRTC.framework; the script now ad-hoc signs nested frameworks and runs `codesign --verify --deep --strict`). Full 14-pass/36-PNG simulator capture matrix under `build/visual-screenshots/artifacts/`. Rebuild after merging.
-- Not done: Hive/Ring mappers still omit unknown product shapes (only Tapo lists unsupported types); TPAP over TLS (`tls:1`, cameras/hubs) and `passwd_id` 5 (sha256-crypt) are refused; the WebRTC third-party notice audit (BoringSSL, libsrtp, Opus, …) in `docs/licenses.md` §2 is still open, which matters only for distribution beyond this personal TrollStore build.
+- Merged to `main`: #90 zombie strip, #91 TPAP, #92 auto-onboarding, #93 Ring live view, #94 handoff, #95 sign-in feedback fix, #96 QR phone sign-in.
+- Final-pass PRs (merge when green): #97 light tiles open controls (plus CI determinism fixes: adapter streams subscribed before `registerAdapter` returns, scripted sign-in rejects by default, read-only alert tested through the delete confirmation, tile long press as a context menu), #98 Ring status + live-view diagnostics, #99 polish (wallpapers, no truncation, calmer copy, wake-to-app dimming), #100 this handoff. #98 needs #97's `HomeController` fix to pass `favouritesPersistSortedRawIDs…`; rebase it after #97 merges.
+- Owner simulator findings (2026-12-17, read-only): all three Ring cameras are `alerts.connection=online`. One Stick Up Cam has an empty battery (`alerts.battery=lowest`); the other has motion detection off, which makes Ring refuse snapshots. The tiles said "Snapshot unavailable", which read as offline; #98 explains both cases. **Ring live view on the online doorbell is still failing, root cause not yet confirmed.** #98 adds secret-free logging (`subsystem com.riyud1.homeos`, category `ring`); the next step is one owner-approved live stream test while capturing that log.
+- Wake-to-app: `docs/research-notes/wake-to-app.md`. The Lock Screen can't be skipped once the display sleeps; keep it awake (Auto-Lock Never + in-app idle timer), use Guided Access, and the ambient screen dims to 5%.
+- IPA: rebuild from `main` after #97–#100 merge (`./scripts/build-unsigned-ipa.sh`); the last local build was 11.5 MB (WebRTC.framework embedded and ad-hoc signed).
 
 | Area | Feature | Status |
 | --- | --- | --- |
 | Shell | Apple Home–style shell, sidebar, dashboard, favourites, activity, settings, accessibility/contrast variants | implemented (simulator screenshots) |
-| Shell | Kiosk idle timer + ambient display (#84) | implemented |
+| Shell | Built-in wallpapers, no-truncation pass, calmer copy (#99) | implemented (simulator screenshots) |
+| Shell | Light tiles open controls; plugs tap-to-toggle; long press → Show Controls (#97) | implemented |
+| Shell | Kiosk idle timer + ambient display (#84), ambient dimming (#99) | implemented |
 | AI | Ask Home with confirmation binding, provider-independent restore (#87) | implemented |
-| Tapo | Discovery, inventory, KLAP v2 state read | verified live (2026-12-13) |
+| Integrations | Sign-in progress/error feedback (#95) | implemented; Ring sign-in verified live in the simulator |
+| Integrations | QR "Sign in with phone" (#96) | implemented, not exercised with a real phone |
+| Tapo | Discovery, inventory, KLAP v2 state read | verified live |
 | Tapo | On/off, brightness, colour, effects | implemented; one supervised live L900 brightness write on 2026-12-13 |
 | Tapo | L900 zombie-strip `device_on` fix (#90) | implemented, not live-verified |
-| Tapo | TPAP login with auto-detect, fail-closed (#91) | implemented (fixture handshakes only; owner devices currently answer KLAP) |
+| Tapo | TPAP login with auto-detect, fail-closed (#91) | implemented (fixture handshakes only; owner devices answer KLAP) |
 | Tapo | Schedules/timers/away backend + detail UI | implemented, not live-verified |
-| Tapo | Fail-closed authentication (#88) | implemented |
 | Hive | Sign-in, inventory, schedule reads | verified live |
-| Hive | Heating mode/target/boost controls | implemented, not live-verified (writes need owner approval) |
-| Hive | Holiday backend | implemented; holiday UI still to audit |
-| Hive | Schedule editing UI (#83) | implemented |
-| Ring | Sign-in (password/2FA/refresh token), inventory | verified live |
-| Ring | Snapshots, event history, media surfaces (#79) | implemented |
-| Ring | Push hardening spike (#86) | implemented (protocol tests only) |
-| Ring | WebRTC live view / push-to-talk (#93) | implemented (protocol tests + simulator build); **no live stream yet, needs owner approval** |
-| All | New-device auto-onboarding, capability-driven tiles, honest unsupported fallback (#92) | implemented (Tapo placeholders; Hive/Ring unknown shapes still omitted) |
+| Hive | Heating mode/target/boost controls, schedule editing (#83) | implemented, not live-verified (writes need owner approval) |
+| Ring | Sign-in, inventory, snapshots | verified live (simulator, 2026-12-17) |
+| Ring | Online-camera status for empty battery / snapshots blocked (#98) | implemented, mapping checked against live read-only fields |
+| Ring | WebRTC live view / push-to-talk (#93) | implemented; **fails on the owner's doorbell, root cause open, needs an approved live test with #98 logging** |
+| All | New-device auto-onboarding (#92) | implemented (Tapo placeholders; Hive/Ring unknown shapes still omitted) |
 | All | Anything on the physical iPad mini 4 / iPadOS 15.8 | **not verified on iPad** |
+
+### Upload to the iPad (TrollStore)
+
+1. After #97–#100 merge: `git checkout main && git pull`, `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`, `./scripts/build-unsigned-ipa.sh`. Output: `build/unsigned-ipa/HOMEos-unsigned.ipa`.
+2. AirDrop the IPA to the iPad and choose **TrollStore**, or save it to Files and import it from TrollStore with **+**. Installing over the old build keeps data and Keychain sign-ins.
+3. Open HOMEos, allow Local Network (Tapo) and Microphone (Ring talk) when asked. Sign in to Tapo, Hive and Ring under Integrations, on the iPad or with **Sign in with phone**.
+4. For a wall panel, follow `docs/research-notes/wake-to-app.md` (Auto-Lock Never, no passcode, Guided Access, mains power).
+
+### Needs the physical iPad to verify
+
+iOS 15 runtime behaviour (simulators are iOS 26), WebRTC.framework loading under TrollStore, hardware H.264 decode, memory and thermals during live view, microphone/echo, local-network permission, QR phone sign-in from a real phone on the LAN, ambient dimming and Guided Access, SF Symbols 3 rendering, pill-slider pan on iOS 15, long-press context menu feel, and kiosk stability over hours.
 
 ### TrollStore install (from `docs/trollstore-debug-install.md`)
 
@@ -122,13 +129,12 @@ The simulator smoke test builds the app, verifies the linker-embedded entitlemen
 
 ## Next concrete steps, in order
 
-1. Merge #90–#94 once each is green, rebuild the IPA and install it via TrollStore. Check the pill-slider pan (#83) on iOS 15.
-2. Owner-run real-mode sign-in check for Tapo/Hive/Ring on the iPad.
-3. With owner approval: first Ring live-view test on one camera (Start, video, hold-to-talk, Stop, background). Record time-to-first-frame, memory, thermal state and echo per `docs/research-notes/ring-webrtc.md` §5.5. If Ring's answer is rejected or video uses software decode, turn the flag off.
-4. With owner approval: one supervised L900 brightness/colour write to confirm the #90 fix keeps the strip lit.
-5. Hive holiday UI/mode/boost truthfulness audit.
-6. Extend the unsupported-device fallback to Hive/Ring mappers; TPAP TLS mode for cameras/hubs if needed.
-7. Do not turn Tapo Third-Party Compatibility off until #91 has been verified against a real device in TPAP mode.
+1. Merge #97, rebase/merge #98, #99, #100; rebuild the IPA from `main` and install it.
+2. With owner approval: one Ring live-view test on the doorbell while running `xcrun simctl spawn <sim> log stream --level info --predicate 'subsystem == "com.riyud1.homeos" AND category == "ring"'` (or Console.app on the iPad). Fix from the logged step (ticket, signalling, answer, ICE).
+3. Charge the empty Stick Up Cam; turn motion detection back on for the other if snapshots are wanted.
+4. With owner approval: one supervised L900 brightness/colour write to confirm #90.
+5. Physical iPad checks listed above.
+6. Extend the unsupported-device fallback to Hive/Ring mappers; TPAP TLS mode if a camera/hub needs it.
 
 ## User-action blockers
 
