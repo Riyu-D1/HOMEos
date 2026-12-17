@@ -128,15 +128,20 @@ public actor HomeController {
     private func observeAdapter(_ adapter: any IntegrationAdapter) {
         invalidateAdapterGeneration(adapter.integrationID)
         let generation = adapterGenerations[adapter.integrationID, default: 0]
+        // Subscribe before returning: creating the streams inside the tasks let
+        // an adapter publish (e.g. a refresh right after registration) before
+        // anyone was listening, and that event was lost.
+        let events = adapter.eventStream()
+        let healthUpdates = adapter.healthStream()
         let eventTask = Task { [weak self] in
             guard let self else { return }
-            for await event in adapter.eventStream() {
+            for await event in events {
                 await self.handleAdapterEvent(event, integrationID: adapter.integrationID, generation: generation)
             }
         }
         let healthTask = Task { [weak self] in
             guard let self else { return }
-            for await health in adapter.healthStream() {
+            for await health in healthUpdates {
                 await self.handleAdapterHealth(health, integrationID: adapter.integrationID, generation: generation)
             }
         }

@@ -187,6 +187,8 @@ enum TileDetailOpenReason: String, Equatable, Sendable {
     case powerUnavailable
     case readOnlySample
     case pendingCommand
+    /// Apple Home style: a light's tile opens its controls; power is in the sheet.
+    case lightControls
 }
 
 enum TileBodyAction: Equatable, Sendable {
@@ -590,6 +592,11 @@ enum ShellPresentationFactory {
         }
         guard let confirmedPower = powerPresentation.confirmedPower else {
             return .detail(.powerUnavailable)
+        }
+        // Capability-driven, not model-driven: anything with brightness,
+        // colour or effects opens its sheet; power-only plugs stay tap-to-toggle.
+        if isLightCapable(device) {
+            return .detail(.lightControls)
         }
         return .power(.setPower(!confirmedPower))
     }
