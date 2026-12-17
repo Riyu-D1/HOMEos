@@ -367,6 +367,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         let response = try await authenticatedRequest { session in
             try await client.ringDevices(accessToken: session.tokens.accessToken, hardwareID: session.hardwareID)
         }
+        RingDiagnostics.logInventory(response)
         let mapped = RingDeviceMapper.devices(from: response, integrationID: integrationID)
         var devices: [Device] = []
         var newContexts: [DeviceID: Device] = [:]

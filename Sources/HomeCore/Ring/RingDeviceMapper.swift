@@ -50,10 +50,14 @@ enum RingDeviceMapper {
         // recording configuration, so neither is allowed to manufacture
         // recording support when the feature flag is absent or explicit false.
         let recordingEnabled = camera["features"]?["show_recordings"]?.boolValue == true
+        // Ring refuses snapshots while motion detection is off (Modes or the
+        // Record Motion setting), as ring-client-api's `snapshotsAreBlocked`.
+        let snapshotsBlocked = camera["settings"]?["motion_detection_enabled"]?.boolValue == false
+        let batteryAlert = camera["alerts"]?["battery"]?.stringValue
 
         var capabilities: [Capability] = [
             .camera(CameraCapability(
-                supportsSnapshot: true,
+                supportsSnapshot: !snapshotsBlocked,
                 supportsLiveStream: false,
                 supportsRecordingHistory: recordingEnabled
             )),
@@ -106,6 +110,12 @@ enum RingDeviceMapper {
         }
         if camera["settings"]?["live_view_disabled"]?.boolValue == true {
             metadata["ring.liveViewDisabled"] = "true"
+        }
+        if snapshotsBlocked {
+            metadata["ring.snapshotsBlocked"] = "true"
+        }
+        if let batteryAlert, ["low", "lowest"].contains(batteryAlert) {
+            metadata["ring.batteryAlert"] = batteryAlert
         }
 
         return Device(

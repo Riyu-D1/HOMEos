@@ -3,6 +3,36 @@ import Testing
 @testable import HomeCore
 
 struct RingAdapterTests {
+    /// Synthetic fixture shaped from the field values (not identifiers) of the
+    /// owner's read-only `ring_devices` response on 2026-12-17: two battery
+    /// Stick Up Cams that Ring reports online, one with an empty battery and
+    /// one with motion detection off. Neither may be shown as offline.
+    @Test func onlineBatteryCamerasExplainMissingMediaInsteadOfLookingOffline() throws {
+        let response = try JSONValue.decode(string: """
+        {"doorbots":[{"id":1001,"description":"Fixture Doorbell","kind":"cocoa_doorbell","alerts":{"connection":"online"},
+          "settings":{"motion_detection_enabled":true},"battery_life":"69","external_connection":false,"health":{"battery_percentage":69}}],
+         "stickup_cams":[
+          {"id":1002,"description":"Fixture Cam Empty","kind":"cocoa_camera_v2","alerts":{"connection":"online","battery":"lowest"},
+           "settings":{"power_mode":"battery","motion_detection_enabled":true},"battery_life":"0","external_connection":false,"health":{"battery_percentage":0}},
+          {"id":1003,"description":"Fixture Cam Motion Off","kind":"cocoa_camera_v2","alerts":{"connection":"online"},
+           "settings":{"power_mode":"battery","motion_detection_enabled":false},"battery_life":"95","external_connection":false,"health":{"battery_percentage":95}}]}
+        """)
+        let devices = Dictionary(uniqueKeysWithValues: RingDeviceMapper.devices(from: response, integrationID: "ring.test").map { ($0.nativeID, $0) })
+        for id in ["1001", "1002", "1003"] {
+            let device = try #require(devices[id])
+            #expect(device.connectivity == .online)
+            #expect(device.state.isReachable)
+        }
+        #expect(devices["1002"]?.metadata["ring.batteryAlert"] == "lowest")
+        #expect(devices["1002"]?.state[.batteryPercent]?.intValue == 0)
+        #expect(devices["1003"]?.metadata["ring.snapshotsBlocked"] == "true")
+        guard case .camera(let blocked)? = devices["1003"]?.capability(.camera) else { Issue.record("camera"); return }
+        #expect(blocked.supportsSnapshot == false)
+        guard case .camera(let normal)? = devices["1001"]?.capability(.camera) else { Issue.record("camera"); return }
+        #expect(normal.supportsSnapshot)
+        #expect(devices["1001"]?.metadata["ring.batteryAlert"] == nil)
+    }
+
     @Test func syntheticRingDevicesMapEvidenceBackedCapabilitiesAndState() async throws {
         let response = try loadRingDevicesFixture()
         let mapped = RingDeviceMapper.devices(from: response, integrationID: "ring.test")

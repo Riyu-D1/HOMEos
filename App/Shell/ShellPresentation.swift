@@ -726,6 +726,14 @@ enum ShellPresentationFactory {
         if let cameraLight = device.state[.cameraLightOn]?.boolValue {
             return cameraLight ? "Camera light On" : "Camera light Off"
         }
+        // Ring reports these while the camera stays online, so say why media is
+        // missing instead of implying the camera is offline.
+        if device.metadata["ring.batteryAlert"] == "lowest" {
+            return "Battery empty · charge camera"
+        }
+        if device.metadata["ring.snapshotsBlocked"] == "true" {
+            return "Online · snapshots off in Ring"
+        }
         if let siren = device.state[.sirenActive]?.boolValue {
             return siren ? "Siren active" : "Siren Off"
         }

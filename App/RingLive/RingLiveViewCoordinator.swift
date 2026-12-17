@@ -76,6 +76,7 @@ final class RingLiveViewCoordinator: ObservableObject {
                 self.session = session
                 await session.start()
             } catch {
+                RingDiagnostics.log.info("live ticket failed: \(String(describing: type(of: error)), privacy: .public) \(String(describing: error).prefix(120), privacy: .public)")
                 guard token == generation else { return }
                 state = .failed("Couldn’t reach Ring to start the live view.")
             }
