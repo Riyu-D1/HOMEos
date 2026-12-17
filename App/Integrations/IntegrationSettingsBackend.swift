@@ -100,9 +100,9 @@ struct HomeControllerIntegrationSettingsBackend: IntegrationSettingsBackend {
 /// UI-test-only backend (launch argument `--ui-test-scripted-auth`): forwards
 /// everything to the real backend except the sign-in calls, which return
 /// scripted outcomes after a short delay so the in-progress state is visible.
-/// It never contacts a vendor. Password `wrong-password` fails as rejected
-/// credentials, `offline` fails as a network error, anything else asks for a
-/// verification code, and every code is rejected.
+/// It never contacts a vendor. Password `needs-2fa` asks for a code,
+/// `offline` fails as a network error, anything else is rejected, and every
+/// code is rejected.
 struct UITestScriptedAuthenticationBackend: IntegrationSettingsBackend {
     let base: any IntegrationSettingsBackend
 
@@ -116,12 +116,14 @@ struct UITestScriptedAuthenticationBackend: IntegrationSettingsBackend {
     func startIntegration(id: IntegrationID) async throws {}
 
     func beginAuthentication(id: IntegrationID, input: AuthenticationInput) async throws -> AuthenticationContinuation {
-        try await Task.sleep(nanoseconds: 4_000_000_000)
+        try await Task.sleep(nanoseconds: 3_000_000_000)
+        // Rejection is the default so a character dropped by XCUI typing can
+        // never turn the error-path test into a different outcome.
         if case .usernamePassword(_, let password) = input {
-            if password == "wrong-password" { throw HomeCoreError.authenticationFailed("401 unauthorized") }
+            if password == "needs-2fa" { return .needsOneTimeCode(prompt: "Enter the code sent to your phone.") }
             if password == "offline" { throw URLError(.notConnectedToInternet) }
         }
-        return .needsOneTimeCode(prompt: "Enter the code sent to your phone.")
+        throw HomeCoreError.authenticationFailed("401 unauthorized")
     }
 
     func continueAuthentication(id: IntegrationID, input: AuthenticationInput) async throws -> AuthenticationContinuation {

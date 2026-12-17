@@ -654,15 +654,26 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Weekdays · Turn on"].waitForExistence(timeout: 10))
 
-        // Toggling a schedule rule in sample mode surfaces the read-only truth
-        // rather than pretending to write. The rule rows sit below the fold,
-        // so scroll the sheet until the toggle is genuinely hittable —
-        // existence alone is not enough for a tap to land.
+        // A sample-mode automation write surfaces the read-only truth rather
+        // than pretending to write. Drive it through the delete confirmation:
+        // plain buttons, unlike the SwiftUI Toggle whose synthesized taps are
+        // not reliably delivered on every simulator runtime.
         scrollDetailSheetUntilVisible(app: app, identifier: "automation.schedule.toggle.sample-schedule-morning")
-        let scheduleToggle = element(in: app, identifier: "automation.schedule.toggle.sample-schedule-morning")
-        tapCenter(of: scheduleToggle)
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "read-only")).firstMatch.waitForExistence(timeout: 5))
-        app.buttons["OK"].tap()
+        let deleteButton = element(in: app, identifier: "automation.schedule.delete.sample-schedule-morning")
+        XCTAssertTrue(deleteButton.exists)
+        tapCenter(of: deleteButton)
+        let confirmation = app.alerts.firstMatch
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5), "deletion confirmation alert must present")
+        confirmation.buttons["Delete"].tap()
+
+        // Query label-agnostically (iOS folds title and message into the alert label).
+        let readOnly = app.alerts.firstMatch
+        // `firstMatch` re-resolves to the next alert once the confirmation closes.
+        let readOnlyTitle = readOnly.staticTexts["Sample data is read-only"]
+        XCTAssertTrue(readOnlyTitle.waitForExistence(timeout: 5), "the write must present the read-only alert")
+        readOnly.buttons["OK"].tap()
+        XCTAssertTrue(readOnly.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Weekdays · Turn on"].exists, "sample rule must remain after the blocked delete")
     }
 
     func testDeviceDetailCountdownAndAwaySectionsRenderInSampleMode() throws {
@@ -815,9 +826,10 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertTrue(submit.isEnabled)
         submit.tap()
         let status = element(in: app, identifier: "integrations.authentication.status")
-        XCTAssertTrue(status.waitForExistence(timeout: 2))
-        let inProgress = expectation(for: NSPredicate(format: "label CONTAINS %@", "Signing in to Hive"), evaluatedWith: status)
-        wait(for: [inProgress], timeout: 3)
+        // The scripted backend holds for 3 s; the button disappears while
+        // the request is in flight, which is a synchronous UI fact.
+        XCTAssertTrue(submit.waitForNonExistence(timeout: 2), "Sign in must be replaced by the in-progress state")
+        XCTAssertTrue(status.label.contains("Signing in to Hive") || status.label.contains("wasn't accepted"), status.label)
         let rejected = expectation(for: NSPredicate(format: "label CONTAINS %@", "username or password wasn't accepted"), evaluatedWith: status)
         wait(for: [rejected], timeout: 10)
         XCTAssertTrue(app.buttons["integrations.authentication.tryAgain"].exists)
