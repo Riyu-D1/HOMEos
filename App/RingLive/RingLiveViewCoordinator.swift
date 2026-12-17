@@ -32,6 +32,7 @@ final class RingLiveViewCoordinator: ObservableObject {
     private(set) var peer: WebRTCRingPeer?
     private var generation = 0
     private var backgroundObserver: NSObjectProtocol?
+    private var statsTask: Task<Void, Never>?
 
     init(backend: HomeControllerRingMediaBackend) {
         self.backend = backend
@@ -65,6 +66,7 @@ final class RingLiveViewCoordinator: ObservableObject {
                     Task { @MainActor in
                         guard let self, token == self.generation else { return }
                         self.state = newState
+                        if newState == .live { self.startStatsLogging() }
                         if newState != .connecting && newState != .live { self.release() }
                     }
                 }
@@ -76,7 +78,7 @@ final class RingLiveViewCoordinator: ObservableObject {
                 self.session = session
                 await session.start()
             } catch {
-                RingDiagnostics.log.info("live ticket failed: \(String(describing: type(of: error)), privacy: .public) \(String(describing: error).prefix(120), privacy: .public)")
+                RingDiagnostics.log.info("live ticket failed: \(RingDiagnostics.describe(error), privacy: .public)")
                 guard token == generation else { return }
                 state = .failed("Couldn’t reach Ring to start the live view.")
             }
@@ -96,7 +98,19 @@ final class RingLiveViewCoordinator: ObservableObject {
         Task { await session.setTalking(talking) }
     }
 
+    private func startStatsLogging() {
+        statsTask?.cancel()
+        statsTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                self?.peer?.logInboundVideoStats()
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
+        }
+    }
+
     private func release() {
+        statsTask?.cancel()
+        statsTask = nil
         session = nil
         peer = nil
         isTalking = false

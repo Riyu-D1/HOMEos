@@ -159,7 +159,7 @@ public actor RingLiveViewSession {
                 try await sendCandidate(candidate, mLineIndex: index)
             }
         } catch {
-            RingDiagnostics.log.info("live start failed: \(String(describing: error).prefix(200), privacy: .public)")
+            RingDiagnostics.log.info("live start failed: \(RingDiagnostics.describe(error), privacy: .public)")
             await fail("Couldn’t start the live view.")
             return
         }
@@ -210,7 +210,7 @@ public actor RingLiveViewSession {
             do {
                 text = try await socket.receive()
             } catch {
-                RingDiagnostics.log.info("live socket receive ended: \(String(describing: error), privacy: .public)")
+                RingDiagnostics.log.info("live socket receive ended: \(RingDiagnostics.describe(error), privacy: .public)")
                 if isActive { await fail("Ring closed the live view connection.") }
                 return
             }
@@ -234,7 +234,7 @@ public actor RingLiveViewSession {
             do {
                 try await peer.setRemoteAnswer(RingLiveSignalling.normalisedAnswer(answer, offer: offer))
             } catch {
-                RingDiagnostics.log.info("live setRemoteAnswer failed: \(String(describing: error).prefix(200), privacy: .public)")
+                RingDiagnostics.log.info("live setRemoteAnswer failed: \(RingDiagnostics.describe(error), privacy: .public)")
                 await fail("The camera’s stream format isn’t supported.")
                 return
             }

@@ -25,6 +25,7 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
     private let audioTrack: RTCAudioTrack
     private var videoTransceiver: RTCRtpTransceiver?
     private let lock = NSLock()
+    private let frameCounter = FrameCountingRenderer()
     private var localCandidateHandler: ((String, Int) -> Void)?
     private var connectionHandler: ((RingPeerConnectionEvent) -> Void)?
 
@@ -46,6 +47,7 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
         videoInit.direction = .recvOnly
         _ = peerConnection.addTransceiver(with: audioTrack, init: audioInit)
         videoTransceiver = peerConnection.addTransceiver(of: .video, init: videoInit)
+        (videoTransceiver?.receiver.track as? RTCVideoTrack)?.add(frameCounter)
         self.peerConnection = peerConnection
     }
 
@@ -62,6 +64,20 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
 
     func detach(_ renderer: RTCVideoRenderer) {
         (videoTransceiver?.receiver.track as? RTCVideoTrack)?.remove(renderer)
+    }
+
+    /// Logs inbound video counters (no media content) so a black picture can
+    /// be told apart: nothing received, received but not decoded, or decoded
+    /// frames that never reach the screen.
+    func logInboundVideoStats() {
+        let delivered = frameCounter.snapshot()
+        peerConnection?.statistics { report in
+            for stats in report.statistics.values where stats.type == "inbound-rtp" && (stats.values["kind"] as? String) == "video" {
+                let value: (String) -> String = { key in stats.values[key].map { "\($0)" } ?? "nil" }
+                let line = "packets=\(value("packetsReceived")) bytes=\(value("bytesReceived")) framesReceived=\(value("framesReceived")) framesDecoded=\(value("framesDecoded")) keyFrames=\(value("keyFramesDecoded")) size=\(value("frameWidth"))x\(value("frameHeight")) decoder=\(value("decoderImplementation")) delivered=\(delivered.count) deliveredSize=\(delivered.size)"
+                RingDiagnostics.log.info("live video \(line, privacy: .public)")
+            }
+        }
     }
 
     // MARK: RingLivePeer
@@ -155,4 +171,25 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
 
 enum RingLivePeerError: Error {
     case unavailable
+}
+
+/// Counts decoded frames handed to renderers, without keeping any pixels.
+private final class FrameCountingRenderer: NSObject, RTCVideoRenderer, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    private var size = CGSize.zero
+
+    func setSize(_ size: CGSize) {
+        lock.lock(); self.size = size; lock.unlock()
+    }
+
+    func renderFrame(_ frame: RTCVideoFrame?) {
+        guard frame != nil else { return }
+        lock.lock(); count += 1; lock.unlock()
+    }
+
+    func snapshot() -> (count: Int, size: String) {
+        lock.lock(); defer { lock.unlock() }
+        return (count, "\(Int(size.width))x\(Int(size.height))")
+    }
 }
