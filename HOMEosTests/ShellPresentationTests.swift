@@ -35,7 +35,7 @@ struct ShellPresentationTests {
         #expect(climate.valueText == "1 heating active")
         // The deterministic hot-water receiver is also a climate device; it
         // remains separate from the unavailable garden sensor count.
-        #expect(climate.detailText == "3 devices · 1 unavailable, stale or unknown")
+        #expect(climate.detailText == "3 devices · 1 not up to date")
         #expect(climate.tone == .warning)
 
         let lights = try #require(presentation.dashboard.capsules.first { $0.kind == .lights })
@@ -47,7 +47,7 @@ struct ShellPresentationTests {
         #expect(lights.tone == .success)
 
         let security = try #require(presentation.dashboard.capsules.first { $0.kind == .securityCamera })
-        #expect(security.valueText == "No attention reported")
+        #expect(security.valueText == "Nothing to report")
         #expect(security.detailText == "1 device")
         // Absence of reported attention is not positive proof of safety, so it
         // remains neutral rather than success-green.
@@ -55,7 +55,7 @@ struct ShellPresentationTests {
 
         let integrations = try #require(presentation.dashboard.capsules.first { $0.kind == .integrations })
         #expect(integrations.valueText == "1 degraded")
-        #expect(integrations.detailText == "Some capabilities may be uncertain.")
+        #expect(integrations.detailText == "Some features are limited.")
         #expect(integrations.tone == .warning)
     }
 
@@ -119,7 +119,7 @@ struct ShellPresentationTests {
         )
 
         let security = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .securityCamera })
-        #expect(security.valueText == "Event history uncertain")
+        #expect(security.valueText == "History may lag")
         #expect(security.tone == .warning)
         #expect(!security.valueText.contains("endpoint"))
         #expect(security.detailText?.contains("endpoint") != true)
@@ -133,7 +133,7 @@ struct ShellPresentationTests {
         )
 
         let security = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .securityCamera })
-        #expect(security.valueText == "Event history uncertain")
+        #expect(security.valueText == "History may lag")
         #expect(security.tone == .warning)
     }
 

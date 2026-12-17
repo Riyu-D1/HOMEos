@@ -137,7 +137,7 @@ struct DeviceTileView: View {
             Text(tile.device.name)
                 .font(.headline)
                 .foregroundColor(textResolution.primaryText.color)
-                .lineLimit(2)
+                .lineLimit(nil)
                 .multilineTextAlignment(.leading)
                 .frame(minHeight: 44, alignment: .topLeading)
                 .fixedSize(horizontal: false, vertical: true)

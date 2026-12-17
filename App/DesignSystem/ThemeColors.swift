@@ -101,34 +101,82 @@ extension Theme {
     /// The static wallpaper-style gradient. It never animates: no motion, no
     /// noise textures, no large image assets, no per-frame redraw work.
     enum Wallpaper {
-        /// Gradient stops in top-to-bottom order. Locations are evenly spaced;
-        /// the implementation may tune them for visual quality but must not
-        /// add motion or additional color stops.
-        static let stops: [(color: DynamicColorValue, location: Double)] = [
-            (Colors.wallpaperTop, 0.0),
-            (Colors.wallpaperMiddle, 0.5),
-            (Colors.wallpaperBottom, 1.0)
-        ]
+        /// Built-in static wallpapers, in the spirit of Apple Home's gradient
+        /// wallpapers. Each is three opaque stops with a light and a dark
+        /// variant. They never animate and use no image assets or blur, so
+        /// they cost nothing per frame on the A8.
+        enum Option: String, CaseIterable, Identifiable, Sendable {
+            case daylight
+            case dusk
+            case sage
+            case graphite
+            case sand
 
-        /// All wallpaper stop colors, for worst-case compositing analysis.
-        static let stopColors: [DynamicColorValue] = stops.map(\.color)
+            static let defaultsKey = "homeos.wallpaper"
 
-        /// SwiftUI gradient resolved dynamically per appearance. Render as a
-        /// static vertical or gently diagonal linear gradient only.
-        static var gradient: Gradient {
-            Gradient(stops: stops.map { stop in
-                Gradient.Stop(color: stop.color.color, location: stop.location)
-            })
+            var id: String { rawValue }
+
+            var title: String {
+                switch self {
+                case .daylight: return "Daylight"
+                case .dusk: return "Dusk"
+                case .sage: return "Sage"
+                case .graphite: return "Graphite"
+                case .sand: return "Sand"
+                }
+            }
+
+            var stops: [(color: DynamicColorValue, location: Double)] {
+                let colors: [DynamicColorValue]
+                switch self {
+                case .daylight:
+                    colors = [Colors.wallpaperTop, Colors.wallpaperMiddle, Colors.wallpaperBottom]
+                case .dusk:
+                    colors = [
+                        DynamicColorValue(lightHex: "#E4DEF2", darkHex: "#120F24"),
+                        DynamicColorValue(lightHex: "#F3EEF2", darkHex: "#17162A"),
+                        DynamicColorValue(lightHex: "#F1E1DA", darkHex: "#261A1F")
+                    ]
+                case .sage:
+                    colors = [
+                        DynamicColorValue(lightHex: "#DDEBE3", darkHex: "#0C1A16"),
+                        DynamicColorValue(lightHex: "#F1F0E8", darkHex: "#121C1B"),
+                        DynamicColorValue(lightHex: "#E6E2D3", darkHex: "#1E1D16")
+                    ]
+                case .graphite:
+                    colors = [
+                        DynamicColorValue(lightHex: "#E6E7EA", darkHex: "#0E0F12"),
+                        DynamicColorValue(lightHex: "#F2F2F2", darkHex: "#15161A"),
+                        DynamicColorValue(lightHex: "#E3E1DE", darkHex: "#1C1B1A")
+                    ]
+                case .sand:
+                    colors = [
+                        DynamicColorValue(lightHex: "#F2E6D6", darkHex: "#1E1712"),
+                        DynamicColorValue(lightHex: "#F6F0E7", darkHex: "#1A1816"),
+                        DynamicColorValue(lightHex: "#EBDCCB", darkHex: "#2A1D15")
+                    ]
+                }
+                return zip(colors, [0.0, 0.5, 1.0]).map { ($0, $1) }
+            }
+
+            var linearGradient: LinearGradient {
+                LinearGradient(
+                    gradient: Gradient(stops: stops.map { Gradient.Stop(color: $0.color.color, location: $0.location) }),
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
         }
 
-        /// The static, never-animated vertical wallpaper gradient.
-        static var linearGradient: LinearGradient {
-            LinearGradient(
-                gradient: gradient,
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        }
+        /// Default wallpaper stops (kept for callers that need a fixed gradient).
+        static let stops: [(color: DynamicColorValue, location: Double)] = Option.daylight.stops
+
+        /// Every stop of every built-in wallpaper, so contrast checks cover
+        /// the worst case whichever wallpaper the owner picks.
+        static let stopColors: [DynamicColorValue] = Option.allCases.flatMap { $0.stops.map(\.color) }
+
+        /// The default static vertical wallpaper gradient.
+        static var linearGradient: LinearGradient { Option.daylight.linearGradient }
     }
 
     // MARK: - Category accents

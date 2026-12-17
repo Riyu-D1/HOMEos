@@ -7,8 +7,7 @@ struct StartupView: View {
 
     var body: some View {
         ZStack {
-            Theme.Wallpaper.linearGradient
-                .ignoresSafeArea()
+            WallpaperBackground()
             VStack(spacing: Theme.Spacing.sectionSpacing) {
                 Text("HOMEos")
                     .font(.largeTitle)
