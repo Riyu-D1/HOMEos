@@ -109,6 +109,11 @@ struct DeviceTileView: View {
             bodyButton
             detailAffordance
         }
+        // Long press anywhere on the tile opens its controls (all tiles).
+        .onLongPressGesture(minimumDuration: 0.5) {
+            longPressOpenedAt = Date()
+            opensDetail()
+        }
         .accessibilityElement(children: .contain)
     }
 
@@ -118,13 +123,6 @@ struct DeviceTileView: View {
         }
         .buttonStyle(.homeosTile(state: tile.visualState))
         .contentShape(TileBodyHitRegionShape(layoutDirection: layoutDirection))
-        .simultaneousGesture(
-            LongPressGesture(minimumDuration: 0.5).onEnded { _ in
-                longPressOpenedAt = Date()
-                opensDetail()
-            }
-        )
-        .accessibilityAction(named: "Show controls", opensDetail)
         .accessibilityLabel(tile.accessibilityLabel)
         .accessibilityValue(mediaAccessibilityValue ?? tile.accessibilityValue)
         .accessibilityHint(tile.accessibilityHint)
