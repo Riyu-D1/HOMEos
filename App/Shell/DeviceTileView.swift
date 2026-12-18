@@ -133,14 +133,15 @@ struct DeviceTileView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Reserves the owner-required 22 pt symbol row. The visible symbol
             // itself is supplied by the sibling detail affordance above.
+            // Flexible space below it sits the name and state on the bottom
+            // edge, which is how an Apple Home tile reads at a glance.
             Color.clear
                 .frame(height: Theme.Tile.symbolSize)
-            Spacer()
-                .frame(height: 10)
+            Spacer(minLength: 8)
             if let mediaContent, let resolvedMediaContent = mediaContent(textResolution.secondaryText.color) {
                 resolvedMediaContent
                 Spacer()
-                    .frame(height: 10)
+                    .frame(height: 8)
             }
             Text(tile.device.name)
                 .font(.headline)
@@ -152,7 +153,6 @@ struct DeviceTileView: View {
             Spacer()
                 .frame(height: 4)
             stateLine
-            Spacer(minLength: 0)
         }
         .padding(Theme.Spacing.tileInternalPadding)
         .frame(

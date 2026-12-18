@@ -1,3 +1,4 @@
+import AVFoundation
 import HomeCore
 import SwiftUI
 import WebRTC
@@ -18,16 +19,8 @@ struct RingLiveViewPanel: View {
                 .foregroundColor(Theme.Colors.textPrimary.color)
                 .accessibilityAddTraits(.isHeader)
 
-            if let peer = coordinator.peer, coordinator.deviceID == device.id, state == .connecting || state == .live {
-                RingLiveVideoView(peer: peer)
-                    .aspectRatio(16.0 / 9.0, contentMode: .fit)
-                    .frame(maxWidth: .infinity)
-                    .background(Color.black)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(connectingOverlay(isConnecting: state == .connecting))
-                    .accessibilityLabel(state == .live ? "Live video from \(device.name)" : "Connecting to \(device.name)")
-                    .accessibilityIdentifier("ringLive.video")
-            }
+            videoStage(state: state)
+                .accessibilityIdentifier("ringLive.video")
 
             Text(statusText(state))
                 .font(.footnote)
@@ -76,12 +69,70 @@ struct RingLiveViewPanel: View {
             .accessibilityIdentifier("ringLive.talk")
     }
 
+    /// The picture area is always present so the sheet has a stable stage.
+    /// Before Start it says it has not started; it never pretends a still
+    /// rectangle is a live picture. SwiftUI masks are not applied to the
+    /// WebRTC view: a `clipShape` composites Metal to black.
     @ViewBuilder
-    private func connectingOverlay(isConnecting: Bool) -> some View {
-        if isConnecting {
-            ProgressView("Connecting…")
-                .progressViewStyle(.circular)
-                .foregroundColor(.white)
+    private func videoStage(state: RingLiveViewState?) -> some View {
+        let showsStream = coordinator.peer != nil && coordinator.deviceID == device.id && (state == .connecting || state == .live)
+        if showsStream, let peer = coordinator.peer {
+            ZStack {
+                RingLiveVideoView(peer: peer)
+                if state == .connecting {
+                    ProgressView("Connecting…")
+                        .progressViewStyle(.circular)
+                        .foregroundColor(.white)
+                }
+            }
+            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(stageAccessibilityLabel(state))
+        } else {
+            ZStack {
+                Color.black
+                Text(idleStageTitle(state))
+                    .font(.callout)
+                    .foregroundColor(.white)
+                    .multilineTextAlignment(.center)
+                    .padding(Theme.Spacing.tileInternalPadding)
+            }
+            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(stageAccessibilityLabel(state))
+        }
+    }
+
+    private func idleStageTitle(_ state: RingLiveViewState?) -> String {
+        switch state {
+        case .ended:
+            return "Live view ended"
+        case .failed:
+            return "Live view didn’t start"
+        case .connecting, .live:
+            return ""
+        case nil:
+            return device.connectivity == .online ? "Not started" : "Camera offline"
+        }
+    }
+
+    private func stageAccessibilityLabel(_ state: RingLiveViewState?) -> String {
+        switch state {
+        case .live:
+            return "Live video from \(device.name)"
+        case .connecting:
+            return "Connecting to \(device.name)"
+        case .ended:
+            return "Live view ended"
+        case .failed:
+            return "Live view didn’t start"
+        case nil:
+            return device.connectivity == .online
+                ? "Live view has not started"
+                : "The camera is offline, so live view isn’t available"
         }
     }
 
@@ -110,28 +161,155 @@ struct RingLiveViewPanel: View {
     }
 }
 
-/// Metal-backed WebRTC renderer for the remote video track.
+/// Remote Ring picture. The simulator uses an `AVSampleBufferDisplayLayer`
+/// because `RTCMTLVideoView` stays black there even after frames decode.
+/// The device keeps the Metal renderer, which is the cheap path on an A8.
+/// Neither path is masked by SwiftUI: Metal draws outside the layer tree
+/// SwiftUI samples, so `clipShape` shows a black rectangle.
 struct RingLiveVideoView: UIViewRepresentable {
     let peer: WebRTCRingPeer
 
-    func makeUIView(context: Context) -> RTCMTLVideoView {
-        let view = RTCMTLVideoView(frame: .zero)
-        view.videoContentMode = .scaleAspectFit
-        peer.attach(view)
-        context.coordinator.attached = (peer, view)
+    func makeUIView(context: Context) -> RingVideoContainerView {
+        let view = RingVideoContainerView()
+        peer.attach(view.renderer)
+        context.coordinator.attached = (peer, view.renderer)
         return view
     }
 
-    func updateUIView(_ uiView: RTCMTLVideoView, context: Context) {}
+    func updateUIView(_ uiView: RingVideoContainerView, context: Context) {
+        if context.coordinator.attached?.0 !== peer || context.coordinator.attached?.1 !== uiView.renderer {
+            context.coordinator.attached?.0.detach(context.coordinator.attached?.1 ?? uiView.renderer)
+            peer.attach(uiView.renderer)
+            context.coordinator.attached = (peer, uiView.renderer)
+        }
+    }
 
-    static func dismantleUIView(_ uiView: RTCMTLVideoView, coordinator: Coordinator) {
-        coordinator.attached?.0.detach(uiView)
+    static func dismantleUIView(_ uiView: RingVideoContainerView, coordinator: Coordinator) {
+        if let attached = coordinator.attached {
+            attached.0.detach(attached.1)
+        }
         coordinator.attached = nil
     }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator {
-        var attached: (WebRTCRingPeer, RTCMTLVideoView)?
+        var attached: (WebRTCRingPeer, RTCVideoRenderer)?
     }
 }
+
+final class RingVideoContainerView: UIView {
+    let renderer: RTCVideoRenderer
+    private let picture: UIView
+
+    override init(frame: CGRect) {
+        #if targetEnvironment(simulator)
+        let sample = RingSampleBufferVideoView(frame: .zero)
+        picture = sample
+        renderer = sample
+        #else
+        let metal = RTCMTLVideoView(frame: .zero)
+        metal.videoContentMode = .scaleAspectFit
+        metal.backgroundColor = .black
+        picture = metal
+        renderer = metal
+        #endif
+        super.init(frame: frame)
+        backgroundColor = .black
+        isOpaque = true
+        picture.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(picture)
+        NSLayoutConstraint.activate([
+            picture.leadingAnchor.constraint(equalTo: leadingAnchor),
+            picture.trailingAnchor.constraint(equalTo: trailingAnchor),
+            picture.topAnchor.constraint(equalTo: topAnchor),
+            picture.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+}
+
+#if targetEnvironment(simulator)
+/// Displays decoded `CVPixelBuffer` frames. WebRTC's H.264 decoder emits those
+/// buffers; this layer shows them on the simulator, where the Metal view does not.
+final class RingSampleBufferVideoView: UIView, RTCVideoRenderer {
+    private let displayLayer = AVSampleBufferDisplayLayer()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        isOpaque = true
+        displayLayer.videoGravity = .resizeAspect
+        displayLayer.backgroundColor = UIColor.black.cgColor
+        layer.addSublayer(displayLayer)
+    }
+
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        displayLayer.frame = bounds
+    }
+
+    func setSize(_ size: CGSize) {}
+
+    func renderFrame(_ frame: RTCVideoFrame?) {
+        guard let frame, let pixelBuffer = (frame.buffer as? RTCCVPixelBuffer)?.pixelBuffer else { return }
+        var format: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(
+            allocator: kCFAllocatorDefault,
+            imageBuffer: pixelBuffer,
+            formatDescriptionOut: &format
+        ) == noErr, let format else { return }
+        var timing = CMSampleTimingInfo(
+            duration: .invalid,
+            presentationTimeStamp: CMTime(value: frame.timeStampNs, timescale: 1_000_000_000),
+            decodeTimeStamp: .invalid
+        )
+        var sample: CMSampleBuffer?
+        guard CMSampleBufferCreateForImageBuffer(
+            allocator: kCFAllocatorDefault,
+            imageBuffer: pixelBuffer,
+            dataReady: true,
+            makeDataReadyCallback: nil,
+            refcon: nil,
+            formatDescription: format,
+            sampleTiming: &timing,
+            sampleBufferOut: &sample
+        ) == noErr, let sample else { return }
+        if let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) as? [NSMutableDictionary],
+           let first = attachments.first {
+            first[kCMSampleAttachmentKey_DisplayImmediately as NSString] = true
+        }
+        let rotation = frame.rotation
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.displayLayer.status == .failed {
+                self.displayLayer.flush()
+            }
+            self.displayLayer.setAffineTransform(Self.transform(for: rotation))
+            if self.displayLayer.isReadyForMoreMediaData {
+                self.displayLayer.enqueue(sample)
+            }
+        }
+    }
+
+    private static func transform(for rotation: RTCVideoRotation) -> CGAffineTransform {
+        switch rotation {
+        case ._90:
+            return CGAffineTransform(rotationAngle: .pi / 2)
+        case ._180:
+            return CGAffineTransform(rotationAngle: .pi)
+        case ._270:
+            return CGAffineTransform(rotationAngle: -.pi / 2)
+        default:
+            return .identity
+        }
+    }
+}
+#endif

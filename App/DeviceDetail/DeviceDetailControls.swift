@@ -169,9 +169,15 @@ struct PowerControl: View {
     }
 
     private var powerAccentColor: SRGBColor {
-        ThemeAppearance(colorScheme: colorScheme) == .dark
-            ? Theme.Accents.plugs.onDarkSurface
-            : Theme.Accents.plugs.onLightSurface
+        let accent: Theme.CategoryAccent
+        switch DeviceDetailSectionPlanner.category(for: device) {
+        case .lights: accent = Theme.Accents.lights
+        case .climateHeating: accent = Theme.Accents.climateHeating
+        case .securityCamera: accent = Theme.Accents.securityCamera
+        case .plugs: accent = Theme.Accents.plugs
+        case .neutral: accent = Theme.Accents.neutral
+        }
+        return ThemeAppearance(colorScheme: colorScheme) == .dark ? accent.onDarkSurface : accent.onLightSurface
     }
 
     private func powerButton(targetOn: Bool, primary: Bool) -> some View {

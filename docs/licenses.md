@@ -95,6 +95,24 @@ Never commit real account credentials, refresh/access tokens, session cookies, h
 
 ---
 
-## 6. Distribution note
+## 6. Design guidance reviewed for the ship polish
+
+These repositories were read as design guidance for the ship polish. No source, assets, themes or generated HTML from them is copied into HOMEos. The interface remains the native iPadOS 15 system described in `docs/design/design-system.md`.
+
+| Reference | Licence | What was used |
+|---|---|---|
+| [Nutlope/hallmark](https://github.com/Nutlope/hallmark) | MIT | Floor rules only: contrast, no clipped text, no invented states, reduced motion. Web themes and HTML were not used. |
+| [heydamir/unslop](https://github.com/heydamir/unslop) | CC BY 4.0 | Craft order: spacing, then colour, icons, copy, type and layout. Credit: Damir Sokolovsky (@heydamir), https://github.com/heydamir/unslop. No CSS or generated imagery is included. |
+| [elayadesign/ai-design-skills](https://github.com/elayadesign/ai-design-skills) | MIT | Component-state discipline (every control has a visible idle, busy and failure state). Landing-page and Figma instructions were not used. |
+
+Native Home-style SwiftUI projects that were inspected and not linked, because they require iPadOS 17 or later or are not SwiftUI:
+
+| Reference | Licence | Why it was not reused |
+|---|---|---|
+| [kuscholar/HomeViewPad](https://github.com/kuscholar/HomeViewPad) | MIT | iPadOS 17+ glass widgets. Layout idea only: quiet tiles, large camera/climate moments, chrome that stays out of the way. |
+| [kochj23/HomekitControl](https://github.com/kochj23/HomekitControl) | MIT | iOS 17+. Not copied. |
+| [nitaybz/apple-home-dashboard](https://github.com/nitaybz/apple-home-dashboard) | MIT | Home Assistant Lovelace strategy, not native Swift. Not copied. |
+
+## 7. Distribution note
 
 The current install target is an unsigned development `.ipa` for TrollStore validation. Adding third-party bundled resources, copied fonts/media, dynamic libraries or additional package dependencies may change distribution obligations. Update this file and the IPA packaging documentation before adding them.

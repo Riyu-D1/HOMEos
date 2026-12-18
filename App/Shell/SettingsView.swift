@@ -192,11 +192,20 @@ private struct WallpaperPicker: View {
                     VStack(alignment: .leading, spacing: 8) {
                         RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
                             .fill(option.linearGradient)
-                            .frame(height: 72)
+                            .frame(height: 84)
                             .overlay(
                                 RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
                                     .stroke(isSelected ? Theme.Colors.textPrimary.color : Theme.Colors.separator.color, lineWidth: isSelected ? 3 : 1)
                             )
+                            .overlay(alignment: .topTrailing) {
+                                if isSelected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.body)
+                                        .foregroundColor(Theme.Colors.textPrimary.color)
+                                        .padding(8)
+                                        .accessibilityHidden(true)
+                                }
+                            }
                         Text(option.title)
                             .font(.subheadline.weight(isSelected ? .semibold : .regular))
                             .foregroundColor(Theme.Colors.textPrimary.color)

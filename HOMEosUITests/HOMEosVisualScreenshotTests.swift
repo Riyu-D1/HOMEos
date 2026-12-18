@@ -26,7 +26,8 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
     private func launchSampleApp(
         orientation: UIDeviceOrientation = .landscapeLeft,
         darkAppearance: Bool = false,
-        contentSizeCategoryName: String? = nil
+        contentSizeCategoryName: String? = nil,
+        extraArguments: [String] = []
     ) -> XCUIApplication {
         XCUIDevice.shared.orientation = orientation
         if darkAppearance {
@@ -35,6 +36,7 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
 
         let app = XCUIApplication()
         var launchArguments = ["--sample-ui"]
+        launchArguments.append(contentsOf: extraArguments)
         if let contentSizeCategoryName {
             launchArguments.append(contentsOf: [
                 "-UIPreferredContentSizeCategoryName",
@@ -325,6 +327,7 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
         expectIncreaseContrast: Bool = false,
         expectReduceTransparency: Bool = false,
         captureNewDevice: Bool = false,
+        captureHomeReview: Bool = false,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
@@ -351,6 +354,17 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
         )
         if captureNewDevice {
             captureNewUnsupportedDevice(in: app, passName: passName, index: "03", file: file, line: line)
+        }
+        if captureHomeReview {
+            captureCameraAndSignIn(
+                in: app,
+                passName: passName,
+                orientation: orientation,
+                darkAppearance: darkAppearance,
+                firstIndex: captureNewDevice ? 4 : 3,
+                file: file,
+                line: line
+            )
         }
     }
 
@@ -475,13 +489,76 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         _ = waitForSettledFrame(of: keyboard)
         captureScreenshot(named: "07-landscape-light-ask-prompt-software-keyboard", afterSettling: commandBar)
+        captureCameraAndSignIn(
+            in: app,
+            passName: "landscape-light",
+            orientation: .landscapeLeft,
+            darkAppearance: false,
+            firstIndex: 9
+        )
+    }
+
+    private static func indexText(_ index: Int) -> String {
+        index < 10 ? "0\(index)" : "\(index)"
+    }
+
+    /// Camera tile, the live-view stage inside its detail sheet, and the
+    /// sample sign-in form. Sign-in is a second launch so the keyboard from
+    /// the Ask capture cannot cover it, and the preview sends nothing.
+    private func captureCameraAndSignIn(
+        in app: XCUIApplication,
+        passName: String,
+        orientation: UIDeviceOrientation,
+        darkAppearance: Bool,
+        firstIndex: Int,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let landscape = orientation == .landscapeLeft || orientation == .landscapeRight
+        element(in: app, identifier: "shell.sidebar.fixed.dashboard").tap()
+        _ = prepareDashboard(in: app, landscape: landscape, file: file, line: line)
+        element(in: app, identifier: "shell.sidebar.room.sample.room.outside").tap()
+        let cameraTile = revealElement(
+            in: app,
+            identifier: "shell.tile.body.sample.ring:front-doorbell",
+            file: file,
+            line: line
+        )
+        captureScreenshot(
+            named: "\(Self.indexText(firstIndex))-\(passName)-camera-tile",
+            afterSettling: cameraTile,
+            file: file,
+            line: line
+        )
+        openKitchenDetailAndCapture(
+            in: app,
+            screenshotName: "\(Self.indexText(firstIndex + 1))-\(passName)-camera-live-view",
+            deviceID: "sample.ring:front-doorbell",
+            file: file,
+            line: line
+        )
+
+        app.terminate()
+        let signIn = launchSampleApp(
+            orientation: orientation,
+            darkAppearance: darkAppearance,
+            extraArguments: ["--sample-sign-in-preview"]
+        )
+        let form = requireElement(in: signIn, identifier: "integrations.authentication.username", timeout: 20, file: file, line: line)
+        captureScreenshot(
+            named: "\(Self.indexText(firstIndex + 2))-\(passName)-sign-in",
+            afterSettling: form,
+            file: file,
+            line: line
+        )
     }
 
     func testCaptureLandscapeDarkPass() throws {
         captureDashboardAndDetailPass(
             named: "landscape-dark",
             orientation: .landscapeLeft,
-            darkAppearance: true
+            darkAppearance: true,
+            captureHomeReview: true
         )
     }
 
@@ -490,7 +567,8 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
             named: "portrait-light",
             orientation: .portrait,
             darkAppearance: false,
-            captureNewDevice: true
+            captureNewDevice: true,
+            captureHomeReview: true
         )
     }
 
@@ -498,7 +576,8 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
         captureDashboardAndDetailPass(
             named: "portrait-dark",
             orientation: .portrait,
-            darkAppearance: true
+            darkAppearance: true,
+            captureHomeReview: true
         )
     }
 

@@ -109,7 +109,12 @@ struct DeviceDetailSheet: View {
             )
         }
         if detail.sampleNotice != nil, detail.integrationKind == .ring {
-            return AnyView(RingSampleCameraMediaNotice())
+            return AnyView(
+                VStack(alignment: .leading, spacing: Theme.Detail.controlGroupSpacing) {
+                    RingSampleLiveStage(device: detail.device)
+                    RingSampleCameraMediaNotice()
+                }
+            )
         }
         return nil
     }

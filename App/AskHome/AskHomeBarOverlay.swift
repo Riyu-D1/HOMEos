@@ -53,23 +53,17 @@ extension View {
 private struct AskHomeCommandBarOverlayModifier: ViewModifier {
     @ObservedObject var coordinator: AskHomeCoordinator
     var onShowActivity: (() -> Void)?
-    @State private var measuredHeight = AskHomeBarMetrics.fallbackReservedBottomInset
 
     func body(content: Content) -> some View {
-        // The measured height is intentionally only the compact rendered bar
-        // plus its normal baseline gap. Keyboard avoidance is supplied by
-        // SwiftUI's keyboard safe area, so this inset cannot enter a
-        // keyboard-driven resize feedback loop.
+        // `safeAreaInset` both places the bar and shortens the scrolling
+        // dashboard above it. A bottom overlay on already-padded content
+        // drew the bar over the last tile row on iPadOS 15.
         content
-            .padding(.bottom, AskHomeBarMetrics.reservedBottomInset(measuredHeight: measuredHeight))
-            .overlay(alignment: .bottom) {
+            .safeAreaInset(edge: .bottom, spacing: Theme.Spacing.baseGrid) {
                 AskHomeCommandBar(
                     coordinator: coordinator,
                     onShowActivity: onShowActivity
                 )
-            }
-            .onPreferenceChange(AskHomeBarHeightPreferenceKey.self) { height in
-                measuredHeight = AskHomeBarMetrics.reservedBottomInset(measuredHeight: height)
             }
     }
 }
