@@ -756,7 +756,7 @@ enum ShellPresentationFactory {
             return "Battery \(battery)%"
         }
         if device.supports(.camera) {
-            return "Status only"
+            return device.connectivity == .online ? "Online" : "No recent status"
         }
         return "State unknown"
     }
@@ -1173,7 +1173,7 @@ enum ShellPresentationFactory {
         let value = lightDevices.isEmpty
             ? "No light-capable devices"
             : "\(onDevices.count) of \(lightDevices.count) on"
-        var detail = lightDevices.isEmpty ? "Only light capabilities are counted; power-only plugs are not guessed." : nil
+        var detail = lightDevices.isEmpty ? "Plugs are not counted as lights." : nil
         if let attentionText = attentionDetail(attention: attention) {
             detail = [detail, attentionText].compactMap { $0 }.joined(separator: " · ")
         }

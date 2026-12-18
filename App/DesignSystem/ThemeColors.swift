@@ -160,10 +160,12 @@ extension Theme {
             }
 
             var linearGradient: LinearGradient {
+                // A gentle diagonal reads as a room wash rather than three
+                // stacked bands. It stays static: no animation and no image.
                 LinearGradient(
                     gradient: Gradient(stops: stops.map { Gradient.Stop(color: $0.color.color, location: $0.location) }),
-                    startPoint: .top,
-                    endPoint: .bottom
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
             }
         }

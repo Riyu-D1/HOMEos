@@ -97,6 +97,7 @@ struct DashboardView: View {
                     .padding(.bottom, Theme.Spacing.sectionSpacing)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .padding(.bottom, AskHomeBarMetrics.fallbackReservedBottomInset)
                 .background(WallpaperBackground())
                 .onAppear {
                     // A room-focused destination is normally created as the

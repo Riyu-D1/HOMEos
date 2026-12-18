@@ -318,12 +318,25 @@ struct RingSampleCameraMediaNotice: View {
                 .font(.footnote)
                 .foregroundColor(Theme.Colors.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
-            Label(RingMediaPresentation.liveViewUnavailableCopy, systemImage: "video.slash")
+            Text("The live-view controls above are the real screen. Start does not contact Ring in sample mode.")
                 .font(.footnote)
                 .foregroundColor(Theme.Colors.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("ringMedia.sampleNotice")
+    }
+}
+
+/// Sample-mode live-view stage. It uses the same panel as a signed-in camera.
+/// The sample ticket source fails closed, so Start never opens a Ring socket.
+struct RingSampleLiveStage: View {
+    let device: Device
+    @Environment(\.ringLiveViewCoordinator) private var coordinator
+
+    var body: some View {
+        if let coordinator {
+            RingLiveViewPanel(device: device, coordinator: coordinator)
+        }
     }
 }

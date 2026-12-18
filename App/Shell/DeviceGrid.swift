@@ -180,20 +180,20 @@ struct SummaryCapsuleView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
-            HStack(spacing: Theme.Spacing.headerToContent) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.headerToContent) {
                 Image(systemName: capsule.systemImageName)
                     .symbolRenderingMode(.monochrome)
                     .foregroundColor(iconColor)
                     .accessibilityHidden(true)
                 Text(capsule.title)
-                    .font(.headline)
-                    .foregroundColor(Theme.Colors.textPrimary.color)
+                    .font(.footnote)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
             }
             Text(capsule.valueText)
-                .font(.callout)
+                .font(.headline)
                 .foregroundColor(Theme.Colors.textPrimary.color)
                 .fixedSize(horizontal: false, vertical: true)
             if let detail = capsule.detailText {

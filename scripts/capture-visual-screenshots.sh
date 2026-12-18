@@ -396,19 +396,19 @@ append_pass_spec() {
     case "$pass_name" in
         landscape-light)
             group_kind=standard
-            spec="$pass_name|testCaptureLandscapeLightPass|8"
+            spec="$pass_name|testCaptureLandscapeLightPass|11"
             ;;
         landscape-dark)
             group_kind=standard
-            spec="$pass_name|testCaptureLandscapeDarkPass|2"
+            spec="$pass_name|testCaptureLandscapeDarkPass|5"
             ;;
         portrait-light)
             group_kind=standard
-            spec="$pass_name|testCapturePortraitLightPass|3"
+            spec="$pass_name|testCapturePortraitLightPass|6"
             ;;
         portrait-dark)
             group_kind=standard
-            spec="$pass_name|testCapturePortraitDarkPass|2"
+            spec="$pass_name|testCapturePortraitDarkPass|5"
             ;;
         landscape-accessibility-ax1)
             group_kind=standard

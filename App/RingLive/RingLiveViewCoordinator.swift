@@ -17,6 +17,21 @@ enum RingLiveViewFeature {
     }
 }
 
+/// Ticket lookup for one live view. Production uses the Ring adapter through
+/// `HomeControllerRingMediaBackend`. Sample UI uses a source that fails closed
+/// and never opens a socket.
+protocol RingLiveTicketSource: Sendable {
+    func liveViewTicket(deviceID: DeviceID) async throws -> RingLiveViewTicket
+}
+
+extension HomeControllerRingMediaBackend: RingLiveTicketSource {}
+
+struct SampleRingLiveTicketSource: RingLiveTicketSource {
+    func liveViewTicket(deviceID: DeviceID) async throws -> RingLiveViewTicket {
+        throw HomeCoreError.unsupported("Sample UI does not contact Ring.")
+    }
+}
+
 /// App-wide owner of at most one foreground Ring live-view call. Starting a
 /// camera ends any other call first (one stream at a time on the 2 GB A8),
 /// and entering the background tears the call down.
@@ -27,15 +42,15 @@ final class RingLiveViewCoordinator: ObservableObject {
     @Published private(set) var isTalking = false
     @Published private(set) var microphoneDenied = false
 
-    private let backend: HomeControllerRingMediaBackend
+    private let tickets: any RingLiveTicketSource
     private var session: RingLiveViewSession?
     private(set) var peer: WebRTCRingPeer?
     private var generation = 0
     private var backgroundObserver: NSObjectProtocol?
     private var statsTask: Task<Void, Never>?
 
-    init(backend: HomeControllerRingMediaBackend) {
-        self.backend = backend
+    init(tickets: any RingLiveTicketSource) {
+        self.tickets = tickets
         backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.stop() }
         }
@@ -54,7 +69,7 @@ final class RingLiveViewCoordinator: ObservableObject {
         Task { @MainActor in
             await requestMicrophoneAccessIfNeeded()
             do {
-                let ticket = try await backend.liveViewTicket(deviceID: deviceID)
+                let ticket = try await tickets.liveViewTicket(deviceID: deviceID)
                 guard token == generation, let request = RingLiveSignalling.webSocketRequest(ticket: ticket.ticket) else { return }
                 configureAudioSession(active: true)
                 let peer = WebRTCRingPeer()
