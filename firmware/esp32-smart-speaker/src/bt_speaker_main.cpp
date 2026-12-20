@@ -2,13 +2,39 @@
 #include <BluetoothA2DPSink.h>
 #include <driver/i2s.h>
 
+#include <atomic>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 
 namespace {
 constexpr char kDeviceName[] = "HOMEos Mini";
-constexpr uint8_t kStartupVolume = 32;  // AVRCP scale: 0–127.
-BluetoothA2DPSink sink;
+// The library's exponential curve gives roughly 35% PCM amplitude at 95/127.
+constexpr uint8_t kStartupVolume = 95;
+constexpr size_t kDmaBufferCount = 8;
+constexpr size_t kDmaBufferFrames = 64;
+constexpr char kCommands[] = "Commands: VOL <0-100>, STATUS, TONE, REBOOT";
+
+class SpeakerSink : public BluetoothA2DPSink {
+ public:
+  bool requestTone() {
+    if (tonePending_.exchange(true)) {
+      return false;
+    }
+    // Run on the sink's event task, alongside its I2S clock and state changes.
+    if (!app_work_dispatch(runTone, 0, nullptr, 0)) {
+      tonePending_ = false;
+      return false;
+    }
+    return true;
+  }
+
+ private:
+  static void runTone(uint16_t, void*);
+  std::atomic<bool> tonePending_{false};
+};
+
+SpeakerSink sink;
 
 unsigned volumePercent(int volume) {
   return (volume * 100 + 63) / 127;
@@ -45,8 +71,87 @@ void onSampleRate(uint16_t rate) {
   Serial.printf("BT sample rate: %u Hz\n", static_cast<unsigned>(rate));
 }
 
+void onAudioState(esp_a2d_audio_state_t state, void*) {
+  switch (state) {
+    case ESP_A2D_AUDIO_STATE_STARTED:
+      Serial.println("A2DP audio started");
+      break;
+    case ESP_A2D_AUDIO_STATE_REMOTE_SUSPEND:
+      Serial.println("A2DP audio suspended");
+      break;
+    case ESP_A2D_AUDIO_STATE_STOPPED:
+      Serial.println("A2DP audio stopped");
+      break;
+  }
+}
+
 void onRemoteVolume(int volume) {
   logVolume("AVRCP", volume);
+}
+
+void playTone() {
+  if (sink.get_connection_state() != ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
+    Serial.println("TONE is available when Bluetooth is disconnected");
+    return;
+  }
+
+  // Reuse the installed I2S driver and its current clock (even after a stream).
+  const esp_err_t started = i2s_start(I2S_NUM_0);
+  if (started != ESP_OK) {
+    Serial.printf("TONE: I2S start failed (%s)\n", esp_err_to_name(started));
+    return;
+  }
+  const float rate = i2s_get_clk(I2S_NUM_0);
+  if (!(rate >= 8000 && rate <= 50000)) {
+    Serial.println("TONE: invalid I2S sample rate");
+    return;
+  }
+  const esp_err_t cleared = i2s_zero_dma_buffer(I2S_NUM_0);
+  if (cleared != ESP_OK) {
+    Serial.printf("TONE: I2S clear failed (%s)\n", esp_err_to_name(cleared));
+    return;
+  }
+
+  constexpr float kToneHz = 440.0f;
+  constexpr float kAmplitude = 4096.0f;  // 12.5% of full-scale PCM.
+  constexpr float kTwoPi = 6.28318530718f;
+  const size_t toneFrames = static_cast<size_t>(rate * 0.18f);
+  const size_t fadeFrames = static_cast<size_t>(rate * 0.005f);
+  const size_t totalFrames = toneFrames + kDmaBufferCount * kDmaBufferFrames;
+  int16_t samples[kDmaBufferFrames * 2];
+
+  Serial.println("TONE: 440 Hz");
+  for (size_t offset = 0; offset < totalFrames;) {
+    const size_t count = min(kDmaBufferFrames, totalFrames - offset);
+    for (size_t i = 0; i < count; ++i) {
+      const size_t frame = offset + i;
+      int16_t sample = 0;
+      if (frame < toneFrames) {
+        const size_t edge = min(frame, toneFrames - 1 - frame);
+        const float envelope = min(1.0f, static_cast<float>(edge) / fadeFrames);
+        sample = static_cast<int16_t>(kAmplitude * envelope * sinf(kTwoPi * kToneHz * frame / rate));
+      }
+      samples[2 * i] = sample;
+      samples[2 * i + 1] = sample;
+    }
+    const size_t bytes = count * 2 * sizeof(int16_t);
+    size_t written = 0;
+    const esp_err_t result = i2s_write(I2S_NUM_0, samples, bytes, &written, pdMS_TO_TICKS(50));
+    if (result != ESP_OK || written != bytes) {
+      Serial.printf("TONE: I2S write failed (%s, %u/%u bytes)\n", esp_err_to_name(result),
+                    static_cast<unsigned>(written), static_cast<unsigned>(bytes));
+      i2s_zero_dma_buffer(I2S_NUM_0);
+      return;
+    }
+    offset += count;
+  }
+  // Trailing silence drains the DMA ring and prevents a click after the beep.
+  Serial.println("TONE complete");
+}
+
+void SpeakerSink::runTone(uint16_t, void*) {
+  playTone();
+  sink.tonePending_ = false;
 }
 
 void printStatus() {
@@ -62,6 +167,10 @@ void printStatus() {
 void handleCommand(const char* line) {
   if (strcmp(line, "STATUS") == 0) {
     printStatus();
+  } else if (strcmp(line, "TONE") == 0) {
+    if (!sink.requestTone()) {
+      Serial.println("TONE: speaker busy, try again");
+    }
   } else if (strcmp(line, "REBOOT") == 0) {
     Serial.println("Rebooting...");
     Serial.flush();
@@ -76,7 +185,7 @@ void handleCommand(const char* line) {
     sink.set_volume(static_cast<uint8_t>((percent * 127 + 50) / 100));
     logVolume("Serial", sink.get_volume());
   } else {
-    Serial.println("Commands: VOL <0-100>, STATUS, REBOOT");
+    Serial.println(kCommands);
   }
 }
 }  // namespace
@@ -103,8 +212,8 @@ void setup() {
   config.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
   config.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;
   config.communication_format = I2S_COMM_FORMAT_STAND_I2S;
-  config.dma_buf_count = 8;
-  config.dma_buf_len = 64;
+  config.dma_buf_count = kDmaBufferCount;
+  config.dma_buf_len = kDmaBufferFrames;
   config.tx_desc_auto_clear = true;
   config.mclk_multiple = I2S_MCLK_MULTIPLE_DEFAULT;
   config.bits_per_chan = I2S_BITS_PER_CHAN_DEFAULT;
@@ -113,8 +222,9 @@ void setup() {
   sink.set_pin_config(pins);
   sink.set_i2s_config(config);
   sink.set_mono_downmix(true);  // Send both music channels to the single speaker.
-  sink.set_auto_reconnect(false);
+  sink.set_auto_reconnect(true);
   sink.set_on_connection_state_changed(onConnectionState);
+  sink.set_on_audio_state_changed(onAudioState);
   sink.set_sample_rate_callback(onSampleRate);
   sink.set_avrc_rn_volumechange(onRemoteVolume);
   sink.set_volume(kStartupVolume);  // Apply attenuation before audio can arrive.
@@ -122,7 +232,7 @@ void setup() {
   sink.start(kDeviceName);
 
   Serial.printf("Pair with \"%s\" in Bluetooth settings.\n", kDeviceName);
-  Serial.println("Commands: VOL <0-100>, STATUS, REBOOT");
+  Serial.println(kCommands);
   logHeap();
 }
 
