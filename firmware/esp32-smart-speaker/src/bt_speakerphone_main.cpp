@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -14,7 +15,8 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
+#include "freertos/ringbuf.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
@@ -30,35 +32,39 @@ namespace {
 constexpr char kTag[] = "HOMEos";
 constexpr char kDeviceName[] = "HOMEos Mini";
 constexpr uint32_t kDefaultMediaRate = 44100;
-constexpr size_t kAudioBlockFrames = 256;
-constexpr size_t kAudioQueueDepth = 12;
+constexpr size_t kMediaBufferBytes = 32 * 1024;
+constexpr size_t kMediaPrefillBytes = 6 * 1024;
+constexpr size_t kCallBufferBytes = 1024;
+constexpr size_t kMediaDmaCount = 8;
+constexpr size_t kMediaDmaFrames = 256;
+constexpr size_t kCallDmaCount = 4;
+constexpr size_t kCallDmaFrames = 64;
 constexpr size_t kMicFrames = 64;
 constexpr size_t kMicRingSamples = 512;
-constexpr size_t kDmaCount = 4;
-constexpr size_t kDmaFrames = 64;
+constexpr size_t kMicDmaCount = 4;
 
 enum class Source { Idle, Media, Call };
 
 struct Route {
   Source source;
   uint32_t rate;
+  size_t channels;
   uint32_t generation;
-};
-
-struct AudioBlock {
-  uint32_t generation;
-  size_t frames;
-  int16_t stereo[kAudioBlockFrames * 2];
 };
 
 i2s_chan_handle_t speaker = nullptr;
 i2s_chan_handle_t microphone = nullptr;
-QueueHandle_t playbackQueue = nullptr;
+RingbufHandle_t mediaBuffer = nullptr;
+RingbufHandle_t callBuffer = nullptr;
+SemaphoreHandle_t bufferLock = nullptr;
+uint32_t bufferGeneration = 0;  // Accessed with bufferLock held.
+std::atomic<uint32_t> mediaDroppedBytes{0};
+std::atomic<uint32_t> callDroppedBytes{0};
 
-// Bluetooth callbacks and the audio tasks run independently. Each queued
-// block carries its route generation so late packets cannot cross a switch.
+// Bluetooth callbacks and the audio tasks run independently. A generation
+// change flushes the playback buffers before accepting PCM for a new route.
 portMUX_TYPE audioLock = portMUX_INITIALIZER_UNLOCKED;
-Route desiredRoute{Source::Idle, kDefaultMediaRate, 1};
+Route desiredRoute{Source::Idle, kDefaultMediaRate, 2, 1};
 int16_t micRing[kMicRingSamples];
 size_t micRead = 0;
 size_t micCount = 0;
@@ -67,10 +73,11 @@ size_t micCount = 0;
 uint32_t mediaRate = kDefaultMediaRate;
 bool mediaStreaming = false;
 uint32_t callRate = 0;
-std::atomic<size_t> mediaChannels{2};
-std::atomic<unsigned> mediaVolume{32};  // 25% linear PCM amplitude.
-std::atomic<unsigned> callVolume{4};    // HFP gain range is 0–15.
+size_t mediaChannels = 2;
+std::atomic<unsigned> mediaVolume{50};  // AVRCP range is 0–127.
+std::atomic<unsigned> callVolume{8};    // HFP gain range is 0–15.
 std::atomic<unsigned> microphoneGain{15};
+bool volumeNotificationPending = false;  // Owned by the AVRCP callback task.
 
 Route getRoute() {
   portENTER_CRITICAL(&audioLock);
@@ -82,9 +89,10 @@ Route getRoute() {
 void updateRoute() {
   const Source source = callRate ? Source::Call : (mediaStreaming ? Source::Media : Source::Idle);
   const uint32_t rate = callRate ? callRate : mediaRate;
+  const size_t channels = callRate ? 1 : mediaChannels;
   portENTER_CRITICAL(&audioLock);
-  if (desiredRoute.source != source || desiredRoute.rate != rate) {
-    desiredRoute = {source, rate, desiredRoute.generation + 1};
+  if (desiredRoute.source != source || desiredRoute.rate != rate || desiredRoute.channels != channels) {
+    desiredRoute = {source, rate, channels, desiredRoute.generation + 1};
     micRead = 0;
     micCount = 0;
   }
@@ -107,41 +115,34 @@ int16_t readSample(const uint8_t* data) {
   return sample;
 }
 
-void enqueuePlayback(Source source, const uint8_t* data, size_t bytes, size_t channels) {
+void enqueuePlayback(Source source, const uint8_t* data, size_t bytes) {
+  // Copy the decoder's PCM directly into the byte buffer. No audio arrays,
+  // heap allocations, DSP, or waits on the Bluetooth callback stack.
+  if (xSemaphoreTake(bufferLock, 0) != pdTRUE) return;
   const Route route = getRoute();
-  if (route.source != source) {
-    return;
-  }
-
-  AudioBlock block{};
-  block.generation = route.generation;
-  const size_t frameBytes = channels * sizeof(int16_t);
-  size_t frames = bytes / frameBytes;
-  while (frames > 0) {
-    block.frames = std::min(frames, kAudioBlockFrames);
-    for (size_t i = 0; i < block.frames; ++i) {
-      const int16_t left = readSample(data + i * frameBytes);
-      const int16_t right = channels == 2 ? readSample(data + i * frameBytes + sizeof(int16_t)) : left;
-      // The single MAX98357A speaker receives both channels, including SCO mono.
-      const int16_t mono = static_cast<int16_t>((static_cast<int32_t>(left) + right) / 2);
-      block.stereo[2 * i] = mono;
-      block.stereo[2 * i + 1] = mono;
+  if (route.source == source && route.generation == bufferGeneration) {
+    RingbufHandle_t buffer = source == Source::Media ? mediaBuffer : callBuffer;
+    const size_t frameBytes = route.channels * sizeof(int16_t);
+    bytes -= bytes % frameBytes;
+    const size_t available = std::min(bytes, xRingbufferGetCurFreeSize(buffer));
+    const size_t aligned = available - available % frameBytes;
+    const bool sent = aligned != 0 && xRingbufferSend(buffer, data, aligned, 0) == pdTRUE;
+    const size_t dropped = bytes - (sent ? aligned : 0);
+    if (dropped) {
+      auto& counter = source == Source::Media ? mediaDroppedBytes : callDroppedBytes;
+      counter.fetch_add(dropped);
     }
-    if (xQueueSend(playbackQueue, &block, 0) != pdPASS) {
-      return;  // Bounded buffering; never block a Bluetooth callback.
-    }
-    frames -= block.frames;
-    data += block.frames * frameBytes;
   }
+  xSemaphoreGive(bufferLock);
 }
 
 void onMediaData(const uint8_t* data, uint32_t bytes) {
-  enqueuePlayback(Source::Media, data, bytes, mediaChannels.load());
+  enqueuePlayback(Source::Media, data, bytes);
 }
 
 void onCallData(const uint8_t* data, uint32_t bytes) {
   if (getRoute().source == Source::Call) {
-    enqueuePlayback(Source::Call, data, bytes, 1);
+    enqueuePlayback(Source::Call, data, bytes);
     // Ask the SCO transport for an uplink packet on each incoming packet.
     esp_hf_client_outgoing_data_ready();
   }
@@ -180,28 +181,138 @@ uint32_t onMicrophoneRequest(uint8_t* data, uint32_t bytes) {
   return bytes;
 }
 
-esp_err_t initSpeaker() {
+// Normalized coefficients and transposed direct-form II state. All filter
+// and gain processing runs exclusively on the Core 1 playback task.
+struct Biquad {
+  float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a1 = 0.0f, a2 = 0.0f;
+  float z1 = 0.0f, z2 = 0.0f;
+
+  void configure(float numerator0, float numerator1, float numerator2,
+                 float denominator0, float denominator1, float denominator2) {
+    const float norm = 1.0f / denominator0;
+    b0 = numerator0 * norm;
+    b1 = numerator1 * norm;
+    b2 = numerator2 * norm;
+    a1 = denominator1 * norm;
+    a2 = denominator2 * norm;
+    z1 = z2 = 0.0f;
+  }
+
+  float process(float sample) {
+    const float result = b0 * sample + z1;
+    z1 = b1 * sample - a1 * result + z2;
+    z2 = b2 * sample - a2 * result;
+    return result;
+  }
+};
+
+struct PlaybackDsp {
+  Biquad highPass, lowPeak, highShelf;
+  float gain = 0.0f;
+  float targetGain = 0.0f;
+  float gainStep = 0.0f;
+  size_t rampRemaining = 0;
+  uint32_t rate = kDefaultMediaRate;
+
+  void reset(uint32_t sampleRate, bool media) {
+    rate = sampleRate;
+    gain = targetGain = gainStep = 0.0f;
+    rampRemaining = 0;
+    if (!media) return;
+
+    constexpr float twoPi = 6.28318530718f;
+    // 85 Hz second-order Butterworth high-pass (Q = 1/sqrt(2)).
+    float w = twoPi * 85.0f / rate;
+    float c = cosf(w);
+    float alpha = sinf(w) / (2.0f * 0.70710678f);
+    highPass.configure((1.0f + c) / 2.0f, -(1.0f + c), (1.0f + c) / 2.0f,
+                       1.0f + alpha, -2.0f * c, 1.0f - alpha);
+
+    // RBJ peaking EQ: +3 dB, 130 Hz, Q = 1.0.
+    w = twoPi * 130.0f / rate;
+    c = cosf(w);
+    alpha = sinf(w) / 2.0f;
+    float a = powf(10.0f, 3.0f / 40.0f);
+    lowPeak.configure(1.0f + alpha * a, -2.0f * c, 1.0f - alpha * a,
+                      1.0f + alpha / a, -2.0f * c, 1.0f - alpha / a);
+
+    // RBJ high-shelf: +2 dB, 3.5 kHz, Q = 0.7.
+    w = twoPi * 3500.0f / rate;
+    c = cosf(w);
+    alpha = sinf(w) / (2.0f * 0.7f);
+    a = powf(10.0f, 2.0f / 40.0f);
+    const float beta = 2.0f * sqrtf(a) * alpha;
+    highShelf.configure(a * ((a + 1.0f) + (a - 1.0f) * c + beta),
+                        -2.0f * a * ((a - 1.0f) + (a + 1.0f) * c),
+                        a * ((a + 1.0f) + (a - 1.0f) * c - beta),
+                        (a + 1.0f) - (a - 1.0f) * c + beta,
+                        2.0f * ((a - 1.0f) - (a + 1.0f) * c),
+                        (a + 1.0f) - (a - 1.0f) * c - beta);
+  }
+
+  void setVolume(Source source) {
+    const float level = source == Source::Call
+                            ? powf(callVolume.load() / 15.0f, 2.0f)
+                            : powf(mediaVolume.load() / 127.0f, 2.2f);
+    if (level != targetGain) {
+      targetGain = level;
+      rampRemaining = std::max<uint32_t>(1, rate * 15 / 1000);
+      gainStep = (targetGain - gain) / rampRemaining;
+    }
+  }
+
+  int16_t process(float sample, bool media) {
+    if (media) sample = highShelf.process(lowPeak.process(highPass.process(sample)));
+    if (rampRemaining) {
+      gain += gainStep;
+      if (--rampRemaining == 0) gain = targetGain;
+    }
+    sample *= gain;
+    // Unity slope at the knee, smoothly approaching full scale without clipping.
+    constexpr float knee = 0.85f;
+    const float magnitude = fabsf(sample);
+    if (magnitude > knee) {
+      sample = copysignf(knee + (1.0f - knee) * tanhf((magnitude - knee) / (1.0f - knee)), sample);
+    }
+    return static_cast<int16_t>(sample * 32767.0f);
+  }
+
+  int16_t processFrame(const uint8_t* pcm, size_t channels, bool media) {
+    const float left = readSample(pcm) / 32768.0f;
+    const float right = channels == 2 ? readSample(pcm + sizeof(int16_t)) / 32768.0f : left;
+    return process(0.5f * (left + right), media);
+  }
+};
+
+esp_err_t initSpeaker(const Route& route) {
+  const bool call = route.source == Source::Call;
   i2s_chan_config_t channel = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-  channel.dma_desc_num = kDmaCount;
-  channel.dma_frame_num = kDmaFrames;
+  channel.dma_desc_num = call ? kCallDmaCount : kMediaDmaCount;
+  channel.dma_frame_num = call ? kCallDmaFrames : kMediaDmaFrames;
   channel.auto_clear = true;
   esp_err_t result = i2s_new_channel(&channel, &speaker, nullptr);
   if (result != ESP_OK) return result;
 
   i2s_std_config_t config{};
-  config.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(kDefaultMediaRate);
+  config.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(route.rate);
+  if (!call) config.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
   config.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
   config.gpio_cfg.mclk = I2S_GPIO_UNUSED;
   config.gpio_cfg.bclk = static_cast<gpio_num_t>(kAmpBclkPin);
   config.gpio_cfg.ws = static_cast<gpio_num_t>(kAmpLrclkPin);
   config.gpio_cfg.dout = static_cast<gpio_num_t>(kAmpDinPin);
   config.gpio_cfg.din = I2S_GPIO_UNUSED;
-  return i2s_channel_init_std_mode(speaker, &config);
+  result = i2s_channel_init_std_mode(speaker, &config);
+  if (result != ESP_OK) {
+    i2s_del_channel(speaker);
+    speaker = nullptr;
+  }
+  return result;
 }
 
 esp_err_t initMicrophone() {
   i2s_chan_config_t channel = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
-  channel.dma_desc_num = kDmaCount;
+  channel.dma_desc_num = kMicDmaCount;
   channel.dma_frame_num = kMicFrames;
   esp_err_t result = i2s_new_channel(&channel, nullptr, &microphone);
   if (result != ESP_OK) return result;
@@ -222,23 +333,41 @@ esp_err_t initMicrophone() {
   return result;
 }
 
-// Only the playback task touches I2S0 at runtime.
-esp_err_t switchSpeakerRate(const Route& route, bool& enabled) {
+// Only the playback task touches I2S0 at runtime. Recreate the channel when
+// switching to/from SCO because DMA sizing is fixed at channel creation.
+esp_err_t switchSpeakerRate(const Route& route, bool& enabled, bool& callDma) {
+  const bool call = route.source == Source::Call;
   if (enabled) {
     const esp_err_t result = i2s_channel_disable(speaker);
     if (result != ESP_OK) return result;
     enabled = false;
   }
-  i2s_std_clk_config_t clock = I2S_STD_CLK_DEFAULT_CONFIG(route.rate);
-  esp_err_t result = i2s_channel_reconfig_std_clock(speaker, &clock);
-  if (result != ESP_OK) return result;
+
+  if (speaker && call != callDma) {
+    const esp_err_t result = i2s_del_channel(speaker);
+    if (result != ESP_OK) return result;
+    speaker = nullptr;
+  }
+  esp_err_t result;
+  if (!speaker) {
+    result = initSpeaker(route);
+    if (result != ESP_OK) return result;
+    callDma = call;
+  } else {
+    i2s_std_clk_config_t clock = I2S_STD_CLK_DEFAULT_CONFIG(route.rate);
+    if (!call) clock.clk_src = I2S_CLK_SRC_APLL;
+    result = i2s_channel_reconfig_std_clock(speaker, &clock);
+    if (result != ESP_OK) return result;
+  }
 
   // Replace any buffered audio from the previous stream with silence before
   // restarting the clocks. The TX driver also clears DMA on underrun.
-  const int16_t silence[kDmaFrames * 2] = {};
-  for (size_t i = 0; i < kDmaCount; ++i) {
+  static constexpr int16_t silence[kMediaDmaFrames * 2] = {};
+  const size_t count = call ? kCallDmaCount : kMediaDmaCount;
+  const size_t bytes = (call ? kCallDmaFrames : kMediaDmaFrames) * 2 * sizeof(int16_t);
+  for (size_t i = 0; i < count; ++i) {
     size_t loaded = 0;
-    result = i2s_channel_preload_data(speaker, silence, sizeof(silence), &loaded);
+    result = i2s_channel_preload_data(speaker, silence, bytes, &loaded);
     if (result != ESP_OK) return result;
   }
   result = i2s_channel_enable(speaker);
@@ -246,33 +375,135 @@ esp_err_t switchSpeakerRate(const Route& route, bool& enabled) {
   return result;
 }
 
+void drainPlaybackBuffer(RingbufHandle_t buffer, size_t capacity) {
+  size_t bytes = 0;
+  while (void* item = xRingbufferReceiveUpTo(buffer, &bytes, 0, capacity)) {
+    vRingbufferReturnItem(buffer, item);
+  }
+}
+
+void preparePlaybackBuffers(uint32_t generation) {
+  // Only the playback task consumes/flushes. A callback that was already
+  // copying an old packet must finish before the buffers are emptied.
+  xSemaphoreTake(bufferLock, portMAX_DELAY);
+  drainPlaybackBuffer(mediaBuffer, kMediaBufferBytes);
+  drainPlaybackBuffer(callBuffer, kCallBufferBytes);
+  bufferGeneration = generation;
+  xSemaphoreGive(bufferLock);
+}
+
 void playbackTask(void*) {
   bool enabled = false;
+  bool callDma = false;
+  bool prefilling = true;
   uint32_t generation = 0;
-  AudioBlock block{};
+  uint32_t preparedGeneration = 0;
+  TickType_t lastMediaData = xTaskGetTickCount();
+  TickType_t lastReport = lastMediaData;
+  PlaybackDsp dsp;
+  int16_t output[kMediaDmaFrames * 2];
+  uint8_t partialFrame[2 * sizeof(int16_t)];
+  size_t partialBytes = 0;
   for (;;) {
-    const bool received = xQueueReceive(playbackQueue, &block, pdMS_TO_TICKS(10)) == pdPASS;
     const Route route = getRoute();
+    const TickType_t now = xTaskGetTickCount();
+    if (now - lastReport >= pdMS_TO_TICKS(5000)) {
+      lastReport = now;
+      const uint32_t mediaDrops = mediaDroppedBytes.exchange(0);
+      const uint32_t callDrops = callDroppedBytes.exchange(0);
+      if (mediaDrops || callDrops) {
+        ESP_LOGW(kTag, "Playback buffer overflow: A2DP %lu bytes, HFP %lu bytes dropped",
+                 static_cast<unsigned long>(mediaDrops), static_cast<unsigned long>(callDrops));
+      }
+    }
+    if (preparedGeneration != route.generation) {
+      preparePlaybackBuffers(route.generation);
+      preparedGeneration = route.generation;
+    }
     if (generation != route.generation) {
-      const esp_err_t result = switchSpeakerRate(route, enabled);
+      const esp_err_t result = switchSpeakerRate(route, enabled, callDma);
       if (result != ESP_OK) {
         ESP_LOGE(kTag, "I2S0 switch failed: %s", esp_err_to_name(result));
         vTaskDelay(pdMS_TO_TICKS(50));
         continue;
       }
       generation = route.generation;
-      ESP_LOGI(kTag, "I2S0 %s: %lu Hz", sourceName(route.source), static_cast<unsigned long>(route.rate));
+      prefilling = route.source == Source::Media;
+      dsp.reset(route.rate, route.source == Source::Media);
+      partialBytes = 0;
+      lastMediaData = xTaskGetTickCount();
+      ESP_LOGI(kTag, "I2S0 %s: %lu Hz (%s)", sourceName(route.source),
+               static_cast<unsigned long>(route.rate), callDma ? "low-latency DMA" : "APLL, 8 x 256 DMA");
     }
-    if (!received || route.source == Source::Idle || block.generation != generation) continue;
+    if (route.source == Source::Idle) {
+      vTaskDelay(pdMS_TO_TICKS(5));
+      continue;
+    }
 
-    const int gain = route.source == Source::Call ? callVolume.load() : mediaVolume.load();
-    const int fullScale = route.source == Source::Call ? 15 : 127;
-    for (size_t i = 0; i < block.frames * 2; ++i) {
-      block.stereo[i] = static_cast<int16_t>(static_cast<int32_t>(block.stereo[i]) * gain / fullScale);
+    const bool media = route.source == Source::Media;
+    if (media && prefilling) {
+      UBaseType_t waiting = 0;
+      vRingbufferGetInfo(mediaBuffer, nullptr, nullptr, nullptr, nullptr, &waiting);
+      if (waiting < kMediaPrefillBytes) {
+        vTaskDelay(pdMS_TO_TICKS(5));
+        continue;
+      }
+      prefilling = false;
+      lastMediaData = xTaskGetTickCount();
+      ESP_LOGI(kTag, "A2DP prefill ready: %u bytes", static_cast<unsigned>(waiting));
     }
-    const size_t bytes = block.frames * 2 * sizeof(int16_t);
+
+    RingbufHandle_t buffer = media ? mediaBuffer : callBuffer;
+    const size_t frameBytes = route.channels * sizeof(int16_t);
+    const size_t maxBytes = (media ? kMediaDmaFrames : kCallDmaFrames) * frameBytes;
+    size_t received = 0;
+    auto* pcm = static_cast<uint8_t*>(xRingbufferReceiveUpTo(buffer, &received, pdMS_TO_TICKS(5), maxBytes));
+    if (!pcm) {
+      // A brief gap is absorbed by DMA. After a longer underflow, refill the
+      // media buffer before resuming and fade in again instead of stuttering.
+      if (media && xTaskGetTickCount() - lastMediaData >= pdMS_TO_TICKS(35)) {
+        prefilling = true;
+        dsp.reset(route.rate, true);
+        ESP_LOGW(kTag, "A2DP underrun: refilling media buffer");
+      }
+      continue;
+    }
+
+    dsp.setVolume(route.source);
+    size_t frames = 0;
+    size_t offset = 0;
+    // A byte ring can wrap midway through a PCM frame, especially when the
+    // negotiated channel count changes. Preserve the tail for the next read.
+    if (partialBytes) {
+      const size_t take = std::min(frameBytes - partialBytes, received);
+      std::memcpy(partialFrame + partialBytes, pcm, take);
+      offset = take;
+      partialBytes += take;
+      if (partialBytes == frameBytes) {
+        output[0] = output[1] = dsp.processFrame(partialFrame, route.channels, media);
+        frames = 1;
+        partialBytes = 0;
+      }
+    }
+    while (received - offset >= frameBytes) {
+      const int16_t sample = dsp.processFrame(pcm + offset, route.channels, media);
+      output[2 * frames] = output[2 * frames + 1] = sample;
+      ++frames;
+      offset += frameBytes;
+    }
+    if (offset < received) {
+      partialBytes = received - offset;
+      std::memcpy(partialFrame, pcm + offset, partialBytes);
+    }
+    // Return the input before the potentially blocking I2S write, so producers
+    // can use the whole ring while DMA transmits the processed output.
+    vRingbufferReturnItem(buffer, pcm);
+    if (getRoute().generation != generation || frames == 0) continue;
+
+    const size_t bytes = frames * 2 * sizeof(int16_t);
     size_t written = 0;
-    const esp_err_t result = i2s_channel_write(speaker, block.stereo, bytes, &written, 40);
+    const esp_err_t result = i2s_channel_write(speaker, output, bytes, &written, 40);
+    if (media) lastMediaData = xTaskGetTickCount();
     if (result != ESP_OK || written != bytes) {
       ESP_LOGW(kTag, "I2S0 write: %s (%u/%u bytes)", esp_err_to_name(result),
                static_cast<unsigned>(written), static_cast<unsigned>(bytes));
@@ -377,7 +608,7 @@ void a2dpCallback(esp_a2d_cb_event_t event, esp_a2d_cb_param_t* param) {
         else if (sbc & 0x80) mediaRate = 16000;
         mediaChannels = (sbc & 0x08) ? 1 : 2;
         ESP_LOGI(kTag, "A2DP SBC sample rate: %lu Hz, %u channel(s)",
-                 static_cast<unsigned long>(mediaRate), static_cast<unsigned>(mediaChannels.load()));
+                 static_cast<unsigned long>(mediaRate), static_cast<unsigned>(mediaChannels));
         updateRoute();
       }
       break;
@@ -430,15 +661,47 @@ void hfpCallback(esp_hf_client_cb_event_t event, esp_hf_client_cb_param_t* param
   }
 }
 
-void avrcCallback(esp_avrc_tg_cb_event_t event, esp_avrc_tg_cb_param_t* param) {
-  if (event == ESP_AVRC_TG_SET_ABSOLUTE_VOLUME_CMD_EVT) {
-    mediaVolume = std::min<unsigned>(param->set_abs_vol.volume, 127);
-    ESP_LOGI(kTag, "AVRCP media volume: %u/127", mediaVolume.load());
-  } else if (event == ESP_AVRC_TG_REGISTER_NOTIFICATION_EVT && param->reg_ntf.event_id == ESP_AVRC_RN_VOLUME_CHANGE) {
-    esp_avrc_rn_param_t response{};
-    response.volume = mediaVolume.load();
-    const esp_err_t result = esp_avrc_tg_send_rn_rsp(ESP_AVRC_RN_VOLUME_CHANGE, ESP_AVRC_RN_RSP_INTERIM, &response);
-    if (result != ESP_OK) ESP_LOGW(kTag, "AVRCP volume notification: %s", esp_err_to_name(result));
+bool notifyVolume(esp_avrc_rn_rsp_t type) {
+  esp_avrc_rn_param_t response{};
+  response.volume = mediaVolume.load();
+  const esp_err_t result = esp_avrc_tg_send_rn_rsp(ESP_AVRC_RN_VOLUME_CHANGE, type, &response);
+  if (result != ESP_OK) {
+    ESP_LOGW(kTag, "AVRCP volume notification: %s", esp_err_to_name(result));
+    return false;
+  }
+  return true;
+}
+
+void avrcTargetCallback(esp_avrc_tg_cb_event_t event, esp_avrc_tg_cb_param_t* param) {
+  switch (event) {
+    case ESP_AVRC_TG_CONNECTION_STATE_EVT:
+      volumeNotificationPending = false;
+      ESP_LOGI(kTag, "AVRCP target: %s", param->conn_stat.connected ? "connected" : "disconnected");
+      break;
+    case ESP_AVRC_TG_SET_ABSOLUTE_VOLUME_CMD_EVT: {
+      const unsigned volume = std::min<unsigned>(param->set_abs_vol.volume, 127);
+      const unsigned previous = mediaVolume.exchange(volume);
+      ESP_LOGI(kTag, "AVRCP media volume: %u/127", volume);
+      // Bluedroid acknowledges SetAbsoluteVolume itself. Complete the one-shot
+      // notification on an actual change; the controller will register again.
+      if (previous != volume && volumeNotificationPending && notifyVolume(ESP_AVRC_RN_RSP_CHANGED)) {
+        volumeNotificationPending = false;
+      }
+      break;
+    }
+    case ESP_AVRC_TG_REGISTER_NOTIFICATION_EVT:
+      if (param->reg_ntf.event_id == ESP_AVRC_RN_VOLUME_CHANGE) {
+        volumeNotificationPending = notifyVolume(ESP_AVRC_RN_RSP_INTERIM);
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+void avrcControllerCallback(esp_avrc_ct_cb_event_t event, esp_avrc_ct_cb_param_t* param) {
+  if (event == ESP_AVRC_CT_CONNECTION_STATE_EVT) {
+    ESP_LOGI(kTag, "AVRCP controller: %s", param->conn_stat.connected ? "connected" : "disconnected");
   }
 }
 
@@ -482,8 +745,10 @@ void startBluetooth() {
   ESP_ERROR_CHECK(esp_hf_client_init());
   ESP_ERROR_CHECK(esp_hf_client_register_data_callback(onCallData, onMicrophoneRequest));
 
+  ESP_ERROR_CHECK(esp_avrc_ct_init());
+  ESP_ERROR_CHECK(esp_avrc_ct_register_callback(avrcControllerCallback));
   ESP_ERROR_CHECK(esp_avrc_tg_init());
-  ESP_ERROR_CHECK(esp_avrc_tg_register_callback(avrcCallback));
+  ESP_ERROR_CHECK(esp_avrc_tg_register_callback(avrcTargetCallback));
   esp_avrc_rn_evt_cap_mask_t events{};
   esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &events, ESP_AVRC_RN_VOLUME_CHANGE);
   ESP_ERROR_CHECK(esp_avrc_tg_set_rn_evt_cap(&events));
@@ -506,10 +771,12 @@ extern "C" void app_main() {
   }
   ESP_ERROR_CHECK(result);
 
-  playbackQueue = xQueueCreate(kAudioQueueDepth, sizeof(AudioBlock));
-  ESP_ERROR_CHECK(playbackQueue ? ESP_OK : ESP_ERR_NO_MEM);
-  ESP_ERROR_CHECK(initSpeaker());
-  ESP_ERROR_CHECK(xTaskCreatePinnedToCore(playbackTask, "speaker", 4096, nullptr, 12, nullptr, 1) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+  mediaBuffer = xRingbufferCreate(kMediaBufferBytes, RINGBUF_TYPE_BYTEBUF);
+  callBuffer = xRingbufferCreate(kCallBufferBytes, RINGBUF_TYPE_BYTEBUF);
+  bufferLock = xSemaphoreCreateMutex();
+  ESP_ERROR_CHECK(mediaBuffer && callBuffer && bufferLock ? ESP_OK : ESP_ERR_NO_MEM);
+  // Create I2S0 (including its DMA interrupt) on the playback task's core.
+  ESP_ERROR_CHECK(xTaskCreatePinnedToCore(playbackTask, "speaker", 5120, nullptr, 12, nullptr, 1) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
   result = initMicrophone();
   if (result == ESP_OK) {
     ESP_ERROR_CHECK(xTaskCreatePinnedToCore(microphoneTask, "mic", 4096, nullptr, 12, nullptr, 1) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
