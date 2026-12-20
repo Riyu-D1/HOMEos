@@ -33,8 +33,8 @@ constexpr char kTag[] = "HOMEos";
 constexpr char kDeviceName[] = "HOMEos Mini";
 constexpr uint32_t kDefaultMediaRate = 44100;
 constexpr float kMediaHeadroomGain = 0.75f;
-constexpr size_t kMediaBufferBytes = 32 * 1024;
-constexpr size_t kMediaPrefillBytes = 6 * 1024;
+constexpr size_t kMediaBufferBytes = 48 * 1024;
+constexpr size_t kMediaPrefillBytes = 16 * 1024;
 constexpr size_t kCallBufferBytes = 1024;
 constexpr size_t kMediaDmaCount = 8;
 constexpr size_t kMediaDmaFrames = 256;
@@ -75,6 +75,11 @@ uint32_t mediaRate = kDefaultMediaRate;
 bool mediaStreaming = false;
 uint32_t callRate = 0;
 size_t mediaChannels = 2;
+esp_a2d_connection_state_t a2dpConnection = ESP_A2D_CONNECTION_STATE_DISCONNECTED;
+esp_hf_client_connection_state_t hfpConnection = ESP_HF_CLIENT_CONNECTION_STATE_DISCONNECTED;
+bool profilesReady = false;
+bool scansEnabled = false;
+bool scanModeKnown = false;
 std::atomic<unsigned> callVolume{8};    // HFP gain range is 0–15.
 std::atomic<unsigned> microphoneGain{15};
 
@@ -118,6 +123,7 @@ void enqueuePlayback(Source source, const uint8_t* data, size_t bytes) {
   // Copy the decoder's PCM directly into the byte buffer. No audio arrays,
   // heap allocations, DSP, or waits on the Bluetooth callback stack.
   if (xSemaphoreTake(bufferLock, 0) != pdTRUE) return;
+  size_t dropped = 0;
   const Route route = getRoute();
   if (route.source == source && route.generation == bufferGeneration) {
     RingbufHandle_t buffer = source == Source::Media ? mediaBuffer : callBuffer;
@@ -126,13 +132,13 @@ void enqueuePlayback(Source source, const uint8_t* data, size_t bytes) {
     const size_t available = std::min(bytes, xRingbufferGetCurFreeSize(buffer));
     const size_t aligned = available - available % frameBytes;
     const bool sent = aligned != 0 && xRingbufferSend(buffer, data, aligned, 0) == pdTRUE;
-    const size_t dropped = bytes - (sent ? aligned : 0);
-    if (dropped) {
-      auto& counter = source == Source::Media ? mediaDroppedBytes : callDroppedBytes;
-      counter.fetch_add(dropped);
-    }
+    dropped = bytes - (sent ? aligned : 0);
   }
   xSemaphoreGive(bufferLock);
+  if (dropped) {
+    auto& counter = source == Source::Media ? mediaDroppedBytes : callDroppedBytes;
+    counter.fetch_add(dropped);
+  }
 }
 
 void onMediaData(const uint8_t* data, uint32_t bytes) {
@@ -382,11 +388,14 @@ void drainPlaybackBuffer(RingbufHandle_t buffer, size_t capacity) {
 }
 
 void preparePlaybackBuffers(uint32_t generation) {
-  // Only the playback task consumes/flushes. A callback that was already
-  // copying an old packet must finish before the buffers are emptied.
+  // Close the generation gate after any in-flight copy finishes. Producers
+  // will skip the old buffers while the playback task drains them unlocked.
   xSemaphoreTake(bufferLock, portMAX_DELAY);
+  bufferGeneration = 0;
+  xSemaphoreGive(bufferLock);
   drainPlaybackBuffer(mediaBuffer, kMediaBufferBytes);
   drainPlaybackBuffer(callBuffer, kCallBufferBytes);
+  xSemaphoreTake(bufferLock, portMAX_DELAY);
   bufferGeneration = generation;
   xSemaphoreGive(bufferLock);
 }
@@ -395,10 +404,12 @@ void playbackTask(void*) {
   bool enabled = false;
   bool callDma = false;
   bool prefilling = true;
+  bool mediaBufferEmpty = false;
   uint32_t generation = 0;
   uint32_t preparedGeneration = 0;
-  TickType_t lastMediaData = xTaskGetTickCount();
-  TickType_t lastReport = lastMediaData;
+  uint32_t mediaEmptyEvents = 0;
+  uint32_t i2sWriteErrors = 0;
+  TickType_t lastReport = xTaskGetTickCount();
   PlaybackDsp dsp;
   int16_t output[kMediaDmaFrames * 2];
   uint8_t partialFrame[2 * sizeof(int16_t)];
@@ -410,10 +421,13 @@ void playbackTask(void*) {
       lastReport = now;
       const uint32_t mediaDrops = mediaDroppedBytes.exchange(0);
       const uint32_t callDrops = callDroppedBytes.exchange(0);
-      if (mediaDrops || callDrops) {
-        ESP_LOGW(kTag, "Playback buffer overflow: A2DP %lu bytes, HFP %lu bytes dropped",
-                 static_cast<unsigned long>(mediaDrops), static_cast<unsigned long>(callDrops));
+      if (mediaDrops || callDrops || mediaEmptyEvents || i2sWriteErrors) {
+        ESP_LOGW(kTag, "Playback (5s): A2DP empty %lu times, A2DP %lu / HFP %lu bytes dropped, I2S write errors %lu",
+                 static_cast<unsigned long>(mediaEmptyEvents), static_cast<unsigned long>(mediaDrops),
+                 static_cast<unsigned long>(callDrops), static_cast<unsigned long>(i2sWriteErrors));
       }
+      mediaEmptyEvents = 0;
+      i2sWriteErrors = 0;
     }
     if (preparedGeneration != route.generation) {
       preparePlaybackBuffers(route.generation);
@@ -428,9 +442,9 @@ void playbackTask(void*) {
       }
       generation = route.generation;
       prefilling = route.source == Source::Media;
+      mediaBufferEmpty = false;
       dsp.reset(route.rate, route.source == Source::Media);
       partialBytes = 0;
-      lastMediaData = xTaskGetTickCount();
       ESP_LOGI(kTag, "I2S0 %s: %lu Hz (%s)", sourceName(route.source),
                static_cast<unsigned long>(route.rate), callDma ? "low-latency DMA" : "PLL, 8 x 256 DMA");
     }
@@ -448,7 +462,6 @@ void playbackTask(void*) {
         continue;
       }
       prefilling = false;
-      lastMediaData = xTaskGetTickCount();
       ESP_LOGI(kTag, "A2DP prefill ready: %u bytes", static_cast<unsigned>(waiting));
     }
 
@@ -459,15 +472,15 @@ void playbackTask(void*) {
     size_t received = 0;
     auto* pcm = static_cast<uint8_t*>(xRingbufferReceiveUpTo(buffer, &received, pdMS_TO_TICKS(5), maxBytes));
     if (!pcm) {
-      // A brief gap is absorbed by DMA. After a longer underflow, refill the
-      // media buffer before resuming and fade in again instead of stuttering.
-      if (media && xTaskGetTickCount() - lastMediaData >= pdMS_TO_TICKS(35)) {
-        prefilling = true;
-        dsp.reset(route.rate, true);
-        ESP_LOGW(kTag, "A2DP underrun: refilling media buffer");
+      // DMA auto-clear supplies silence if exhausted. Resume immediately on
+      // the next PCM bytes, keeping the current filter and gain state.
+      if (media && !mediaBufferEmpty) {
+        ++mediaEmptyEvents;
+        mediaBufferEmpty = true;
       }
       continue;
     }
+    mediaBufferEmpty = false;
 
     dsp.setVolume(route.source);
     size_t frames = 0;
@@ -503,10 +516,8 @@ void playbackTask(void*) {
     const size_t bytes = frames * 2 * sizeof(int16_t);
     size_t written = 0;
     const esp_err_t result = i2s_channel_write(speaker, output, bytes, &written, 40);
-    if (media) lastMediaData = xTaskGetTickCount();
     if (result != ESP_OK || written != bytes) {
-      ESP_LOGW(kTag, "I2S0 write: %s (%u/%u bytes)", esp_err_to_name(result),
-               static_cast<unsigned>(written), static_cast<unsigned>(bytes));
+      ++i2sWriteErrors;
     }
   }
 }
@@ -570,6 +581,28 @@ void microphoneTask(void*) {
   }
 }
 
+void updateScanMode() {
+  const bool bothDisconnected = a2dpConnection == ESP_A2D_CONNECTION_STATE_DISCONNECTED &&
+                                hfpConnection == ESP_HF_CLIENT_CONNECTION_STATE_DISCONNECTED;
+  const bool connected = a2dpConnection == ESP_A2D_CONNECTION_STATE_CONNECTED ||
+                         hfpConnection == ESP_HF_CLIENT_CONNECTION_STATE_CONNECTED ||
+                         hfpConnection == ESP_HF_CLIENT_CONNECTION_STATE_SLC_CONNECTED;
+  // Preserve the current scan mode during connecting/disconnecting states.
+  // Only reopen inquiry/page scans once both profiles are fully disconnected.
+  if (!connected && (!profilesReady || !bothDisconnected)) return;
+  if (scanModeKnown && scansEnabled == bothDisconnected) return;
+
+  const esp_err_t result = esp_bt_gap_set_scan_mode(
+      bothDisconnected ? ESP_BT_CONNECTABLE : ESP_BT_NON_CONNECTABLE,
+      bothDisconnected ? ESP_BT_GENERAL_DISCOVERABLE : ESP_BT_NON_DISCOVERABLE);
+  if (result == ESP_OK) {
+    scansEnabled = bothDisconnected;
+    scanModeKnown = true;
+  }
+  ESP_LOGI(kTag, "Bluetooth inquiry/page scans %s: %s",
+           bothDisconnected ? "enabled" : "disabled", esp_err_to_name(result));
+}
+
 void advertiseSpeakerphone() {
   esp_bt_cod_t cod{};
   cod.service = ESP_BT_COD_SRVC_RENDERING | ESP_BT_COD_SRVC_AUDIO | ESP_BT_COD_SRVC_TELEPHONY;
@@ -577,7 +610,8 @@ void advertiseSpeakerphone() {
   cod.minor = 0x05;
   const esp_err_t result = esp_bt_gap_set_cod(cod, ESP_BT_SET_COD_ALL);
   ESP_LOGI(kTag, "Class of Device (Audio Loudspeaker / hands-free): %s (%d)", esp_err_to_name(result), result);
-  ESP_ERROR_CHECK(esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, ESP_BT_GENERAL_DISCOVERABLE));
+  profilesReady = true;
+  updateScanMode();
   ESP_LOGI(kTag, "Pair with %s; free heap: %lu bytes", kDeviceName, static_cast<unsigned long>(esp_get_free_heap_size()));
 }
 
@@ -592,6 +626,8 @@ void a2dpCallback(esp_a2d_cb_event_t event, esp_a2d_cb_param_t* param) {
     case ESP_A2D_CONNECTION_STATE_EVT: {
       static constexpr const char* names[] = {"disconnected", "connecting", "connected", "disconnecting"};
       const auto state = param->conn_stat.state;
+      a2dpConnection = state;
+      updateScanMode();
       ESP_LOGI(kTag, "A2DP connection: %s", names[state]);
       if (state == ESP_A2D_CONNECTION_STATE_DISCONNECTED) {
         mediaStreaming = false;
@@ -614,6 +650,7 @@ void a2dpCallback(esp_a2d_cb_event_t event, esp_a2d_cb_param_t* param) {
       break;
     case ESP_A2D_AUDIO_STATE_EVT: {
       mediaStreaming = param->audio_stat.state == ESP_A2D_AUDIO_STATE_STARTED;
+      if (mediaStreaming) updateScanMode();
       ESP_LOGI(kTag, "A2DP audio: %s", mediaStreaming ? "started" : "suspended/stopped");
       updateRoute();
       break;
@@ -627,8 +664,10 @@ void hfpCallback(esp_hf_client_cb_event_t event, esp_hf_client_cb_param_t* param
   switch (event) {
     case ESP_HF_CLIENT_CONNECTION_STATE_EVT: {
       static constexpr const char* names[] = {"disconnected", "connecting", "connected", "service level connected", "disconnecting"};
-      ESP_LOGI(kTag, "HFP connection: %s", names[param->conn_stat.state]);
-      if (param->conn_stat.state == ESP_HF_CLIENT_CONNECTION_STATE_DISCONNECTED) {
+      hfpConnection = param->conn_stat.state;
+      updateScanMode();
+      ESP_LOGI(kTag, "HFP connection: %s", names[hfpConnection]);
+      if (hfpConnection == ESP_HF_CLIENT_CONNECTION_STATE_DISCONNECTED) {
         callRate = 0;
         updateRoute();
       }
@@ -643,6 +682,7 @@ void hfpCallback(esp_hf_client_cb_event_t event, esp_hf_client_cb_param_t* param
         case ESP_HF_CLIENT_AUDIO_STATE_DISCONNECTED: callRate = 0; break;
         default: break;
       }
+      if (callRate) updateScanMode();
       updateRoute();
       break;
     }
@@ -746,7 +786,8 @@ extern "C" void app_main() {
   bufferLock = xSemaphoreCreateMutex();
   ESP_ERROR_CHECK(mediaBuffer && callBuffer && bufferLock ? ESP_OK : ESP_ERR_NO_MEM);
   // Create I2S0 (including its DMA interrupt) on the playback task's core.
-  ESP_ERROR_CHECK(xTaskCreatePinnedToCore(playbackTask, "speaker", 5120, nullptr, 12, nullptr, 1) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+  ESP_ERROR_CHECK(xTaskCreatePinnedToCore(playbackTask, "speaker", 5120, nullptr,
+                 configMAX_PRIORITIES - 6, nullptr, 1) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
   result = initMicrophone();
   if (result == ESP_OK) {
     ESP_ERROR_CHECK(xTaskCreatePinnedToCore(microphoneTask, "mic", 4096, nullptr, 12, nullptr, 1) == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
