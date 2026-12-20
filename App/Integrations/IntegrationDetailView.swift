@@ -46,10 +46,13 @@ struct IntegrationDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.sectionSpacing) {
-                header
                 healthSection
-                authenticationSection
-                actionsSection
+                if state.authenticationStatus != nil || state.actionAvailability.canSignIn {
+                    authenticationSection
+                }
+                if state.isRefreshing || state.actionAvailability.canRefresh || state.actionAvailability.refreshDisabledReason != nil {
+                    actionsSection
+                }
                 advancedSection
             }
             .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
@@ -73,28 +76,6 @@ struct IntegrationDetailView: View {
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .top, spacing: Theme.Spacing.controlRow) {
-            Image(systemName: SymbolCatalog.status.settings.activeName)
-                .font(.system(size: Theme.Detail.symbolSize))
-                .foregroundColor(Theme.Colors.textSecondary.color)
-                .frame(minWidth: Theme.HitTarget.minimum, minHeight: Theme.HitTarget.minimum)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(state.displayName)
-                    .font(.title2)
-                    .fontWeight(.semibold)
-                    .foregroundColor(Theme.Colors.textPrimary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("Integration settings")
-                    .font(.callout)
-                    .foregroundColor(Theme.Colors.textSecondary.color)
-            }
-            Spacer(minLength: 0)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
     private var healthSection: some View {
         IntegrationDetailSection(title: "Status") {
             IntegrationHealthStatusLabel(
@@ -110,11 +91,6 @@ struct IntegrationDetailView: View {
                 Text(authenticationStatus)
                     .font(.body)
                     .foregroundColor(Theme.Colors.textPrimary.color)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("No interactive sign-in is currently running. Authentication state is separate from the adapter status above.")
-                    .font(.callout)
-                    .foregroundColor(Theme.Colors.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -136,12 +112,11 @@ struct IntegrationDetailView: View {
                     .buttonStyle(.integrationAction(.secondary))
                     .disabled(true)
                     .accessibilityLabel("Refreshing \(state.displayName)")
-            } else {
+            } else if state.actionAvailability.canRefresh {
                 Button("Refresh \(state.displayName)") {
                     onRefresh()
                 }
                 .buttonStyle(.integrationAction(state.actionAvailability.canSignIn ? .secondary : .primary))
-                .disabled(!state.actionAvailability.canRefresh)
                 .accessibilityIdentifier("integrations.detail.refresh.\(state.id.rawValue)")
             }
 
@@ -161,10 +136,12 @@ struct IntegrationDetailView: View {
 
     private var advancedSection: some View {
         IntegrationDetailSection(title: "Advanced") {
-            Text("Advanced actions can change credentials or local integration data. Sign-out removes stored credentials but keeps cached devices; removal always requires confirmation.")
-                .font(.callout)
-                .foregroundColor(Theme.Colors.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
+            if state.actionAvailability.canSignOut || state.actionAvailability.canRemove {
+                Text("Signing out keeps cached devices. Removing an integration requires confirmation.")
+                    .font(.callout)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if state.isSigningOut {
                 Text("Signing out of \(state.displayName)…")

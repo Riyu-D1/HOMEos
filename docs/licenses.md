@@ -1,6 +1,6 @@
 # HOMEos licensing and fixture provenance
 
-Last updated: 2026-12-15
+Last updated: 2026-12-20
 
 This file records the licenses of runtime dependencies, behavioural references and copied/adapted fixture material. It is a compliance and provenance note, not legal advice.
 
@@ -97,12 +97,12 @@ Never commit real account credentials, refresh/access tokens, session cookies, h
 
 ## 6. Design guidance reviewed for the ship polish
 
-These repositories were read as design guidance for the ship polish. No source, assets, themes or generated HTML from them is copied into HOMEos. The interface remains the native iPadOS 15 system described in `docs/design/design-system.md`.
+The 2026-12-20 wall panel pass revisited Hallmark, unslop, AI Design Skills and HomeViewPad for layout, spacing and screenshot review. No source, assets, themes or generated HTML from them is copied into HOMEos. The interface remains the native iPadOS 15 system described in `docs/design/design-system.md`.
 
 | Reference | Licence | What was used |
 |---|---|---|
-| [Nutlope/hallmark](https://github.com/Nutlope/hallmark) | MIT | Floor rules only: contrast, no clipped text, no invented states, reduced motion. Web themes and HTML were not used. |
-| [heydamir/unslop](https://github.com/heydamir/unslop) | CC BY 4.0 | Craft order: spacing, then colour, icons, copy, type and layout. Credit: Damir Sokolovsky (@heydamir), https://github.com/heydamir/unslop. No CSS or generated imagery is included. |
+| [Nutlope/hallmark](https://github.com/Nutlope/hallmark) | MIT | Prioritise everyday controls, reduce repeated headings and check contrast. Web themes and HTML were not used. |
+| [heydamir/unslop](https://github.com/heydamir/unslop) | CC BY 4.0 | Damir Sokolovsky (@heydamir). Reviewed spacing, icons and copy in successive screenshot passes. No CSS or generated imagery is included. |
 | [elayadesign/ai-design-skills](https://github.com/elayadesign/ai-design-skills) | MIT | Component-state discipline (every control has a visible idle, busy and failure state). Landing-page and Figma instructions were not used. |
 
 Native Home-style SwiftUI projects that were inspected and not linked, because they require iPadOS 17 or later or are not SwiftUI:

@@ -276,6 +276,7 @@ struct DeviceSectionPresentation: Identifiable, Equatable {
     var emptyText: String?
     var footnoteText: String?
     var tiles: [DeviceTilePresentation]
+    var onlyFavouritesRemain = false
     var explicitID: String
 
     var id: String { explicitID }
@@ -406,6 +407,7 @@ enum ShellPresentationFactory {
                 ) : nil,
                 footnoteText: group.room == nil ? "Devices that are not assigned to a room." : nil,
                 tiles: tiles,
+                onlyFavouritesRemain: onlyFavouritesRemain,
                 explicitID: sectionID(for: group.key)
             )
         }
@@ -1270,7 +1272,7 @@ enum ShellPresentationFactory {
 
         return SummaryCapsulePresentation(
             kind: .securityCamera,
-            title: "Security & cameras",
+            title: "Security",
             valueText: value,
             detailText: securityDevices.isEmpty ? nil : countText(securityDevices.count),
             systemImageName: SymbolCatalog.spec(for: .camera).activeName,

@@ -8,7 +8,11 @@ struct StartupView: View {
     var body: some View {
         ZStack {
             WallpaperBackground()
-            VStack(spacing: Theme.Spacing.sectionSpacing) {
+            VStack(spacing: Theme.Spacing.controlRow) {
+                Image(systemName: startupError == nil ? "house.fill" : "exclamationmark.triangle.fill")
+                    .font(.largeTitle)
+                    .foregroundColor(Theme.StateColors.warning.color)
+                    .accessibilityHidden(true)
                 Text("HOMEos")
                     .font(.largeTitle)
                     .foregroundColor(Theme.Colors.textPrimary.color)
@@ -16,13 +20,13 @@ struct StartupView: View {
                     Text("HOMEos startup failed")
                         .font(.headline)
                         .foregroundColor(Theme.Colors.textPrimary.color)
-                    Text("Technical detail is kept in Diagnostics rather than normal shell copy.")
+                    Text("Try opening HOMEos again. Check Diagnostics if the problem continues.")
                         .font(.callout)
                         .foregroundColor(Theme.Colors.textSecondary.color)
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("Starting HOMEos…")
+                    Text("Preparing your home…")
                         .font(.callout)
                         .foregroundColor(Theme.Colors.textSecondary.color)
                         .multilineTextAlignment(.center)

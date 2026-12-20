@@ -1,10 +1,29 @@
 # HOMEos handoff
 
-Last updated: 2026-12-18
+Last updated: 2026-12-20
 
 This repository is the complete handoff source for the next session. Do not rely on local files outside the repo. The user's product constraints remain authoritative: native Swift only, iPad mini 4/A8/2 GB RAM, iPadOS 15 deployment target, no server or bridge, no web-view UI.
 
-## Current state — 2026-12-18 ship polish
+## Current state — 2026-12-20 wall panel
+
+Branch `codex/mini-wall-panel` starts at PR #102 (`a1d9aff`) on `main` (`22d2217`). The PR against main includes that commit. Its H.264 preference, unmasked Metal renderer, simulator sample-buffer path and frame/buffer diagnostics are unchanged. The shared detail surface rounds only its background so it cannot mask the renderer.
+
+### Implemented
+
+- Room sections share grid tracks in dashboard order. The sidebar jumps to Favourites for rooms containing only favourites. Accessibility sizes use one column. Tile symbols still open detail, light bodies open controls, plug bodies toggle and long presses show the menu.
+- Ask and the dashboard share one vertical stack. The bar owns its height and proposals scroll as a unit. The device sheet keeps Done accessible above its scroll view, moves the favourites note to the end and adds links between automation sections.
+- The picker previews eight static light/dark palettes including Coast, Alpine and Rose. The screenshot harness sets a launch-only palette to avoid picking up saved preferences. See section 6 of `docs/licenses.md` for design references.
+- Sign-in, integration health and actions, startup, settings and activity use shorter copy and clearer grouping. The phone QR protocol, kiosk dimming and backend command paths are unchanged.
+
+### Verification
+
+- `swift test` passed 356 tests. The HOMEos scheme passed 456 app tests and 22 UI tests on the iPad mini 5 simulator running iOS 26.3. The full scheme run preceded the last four-point portrait row spacing adjustment.
+- After that adjustment, `./scripts/capture-visual-screenshots.sh landscape-light portrait-light landscape-dark` exported 22 images. Reviewed all three passes at 1024×768 or 768×1024 points. The initial room headings clear Ask and the complete Colour temperature control and automation links fit in the light sheet. The Ask screenshot shows focus without visible software keys. The UI test checks keyboard clearance separately.
+- `./scripts/build-unsigned-ipa.sh` built `build/unsigned-ipa/HOMEos-unsigned.ipa` (11,628,843 bytes). ZIP integrity passed. The app declares iOS 15.0 and embeds WebRTC.
+
+Only simulator and fixture evidence applies to this pass. No live device commands or Ring streams. Ask the owner in the terminal before either. Real Ring playback, QR handoff from a phone, physical iPadOS 15.8 layout and interaction, A8 frame rate, memory, thermal behaviour and long-running kiosk stability remain unverified.
+
+## Previous state — 2026-12-18 ship polish
 
 Labels: **drafted** = researched/designed only; **implemented** = in this branch with unit or simulator evidence; **verified live** = exercised read-only against the owner's real accounts/devices; **verified on iPad** = exercised on the physical iPad mini 4. Nothing is verified on iPad yet.
 

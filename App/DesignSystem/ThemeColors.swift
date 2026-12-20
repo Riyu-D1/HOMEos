@@ -111,6 +111,9 @@ extension Theme {
             case sage
             case graphite
             case sand
+            case coast
+            case rose
+            case alpine
 
             static let defaultsKey = "homeos.wallpaper"
 
@@ -123,6 +126,9 @@ extension Theme {
                 case .sage: return "Sage"
                 case .graphite: return "Graphite"
                 case .sand: return "Sand"
+                case .coast: return "Coast"
+                case .rose: return "Rose"
+                case .alpine: return "Alpine"
                 }
             }
 
@@ -148,6 +154,24 @@ extension Theme {
                         DynamicColorValue(lightHex: "#E6E7EA", darkHex: "#0E0F12"),
                         DynamicColorValue(lightHex: "#F2F2F2", darkHex: "#15161A"),
                         DynamicColorValue(lightHex: "#E3E1DE", darkHex: "#1C1B1A")
+                    ]
+                case .coast:
+                    colors = [
+                        DynamicColorValue(lightHex: "#B7DCEF", darkHex: "#092039"),
+                        DynamicColorValue(lightHex: "#F8EFDF", darkHex: "#192E37"),
+                        DynamicColorValue(lightHex: "#A9DEDA", darkHex: "#073032")
+                    ]
+                case .rose:
+                    colors = [
+                        DynamicColorValue(lightHex: "#E1D2F4", darkHex: "#261738"),
+                        DynamicColorValue(lightHex: "#FFDCD5", darkHex: "#381D29"),
+                        DynamicColorValue(lightHex: "#F6C6BD", darkHex: "#301716")
+                    ]
+                case .alpine:
+                    colors = [
+                        DynamicColorValue(lightHex: "#C1D2ED", darkHex: "#101731"),
+                        DynamicColorValue(lightHex: "#E3E9FD", darkHex: "#1F2942"),
+                        DynamicColorValue(lightHex: "#BFDCC7", darkHex: "#122A26")
                     ]
                 case .sand:
                     colors = [

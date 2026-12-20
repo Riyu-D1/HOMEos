@@ -54,7 +54,7 @@ struct IntegrationsListView: View {
 
     private var emptyState: some View {
         VStack(alignment: .center, spacing: Theme.Spacing.controlRow) {
-            Image(systemName: SymbolCatalog.status.information.activeName)
+            Image(systemName: "house.fill")
                 .font(.system(size: Theme.Detail.symbolSize))
                 .foregroundColor(Theme.Colors.textSecondary.color)
                 .accessibilityHidden(true)
@@ -154,6 +154,7 @@ private struct IntegrationRowView: View {
                     }
                     Spacer(minLength: Theme.Spacing.headerToContent)
                     Image(systemName: "chevron.right")
+                        .padding(.top, 4)
                         .font(.footnote)
                         .foregroundColor(Theme.Colors.textSecondary.color)
                         .accessibilityHidden(true)
@@ -167,6 +168,15 @@ private struct IntegrationRowView: View {
             .accessibilityHint("Opens integration details")
             .accessibilityIdentifier("integrations.row.\(row.id.rawValue)")
 
+            if row.isRefreshing || row.actionAvailability.canRefresh || row.actionAvailability.canSignIn {
+                rowActions
+            }
+        }
+        .integrationPanel()
+    }
+
+    private var rowActions: some View {
+        VStack(spacing: 0) {
             Rectangle()
                 .fill(Theme.Colors.separator.color)
                 .frame(height: Theme.Border.hairlineWidth)
@@ -194,7 +204,6 @@ private struct IntegrationRowView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Theme.Spacing.tileInternalPadding)
         }
-        .integrationPanel()
     }
 
     @ViewBuilder
@@ -204,12 +213,11 @@ private struct IntegrationRowView: View {
                 .buttonStyle(.integrationAction(.secondary))
                 .disabled(true)
                 .accessibilityLabel("Refreshing \(row.displayName)")
-        } else {
+        } else if row.actionAvailability.canRefresh {
             Button("Refresh") {
                 onRefresh()
             }
             .buttonStyle(.integrationAction(.secondary))
-            .disabled(!row.actionAvailability.canRefresh)
             .accessibilityLabel("Refresh \(row.displayName)")
             .accessibilityIdentifier("integrations.refresh.\(row.id.rawValue)")
         }

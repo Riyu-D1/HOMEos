@@ -25,6 +25,21 @@ struct ShellPresentationTests {
             .first { $0.device.name == name }
     }
 
+    @Test func dashboardPackingKeepsEveryTileOnceAndPreservesRoomOrder() {
+        let dashboard = ShellSampleData.presentation.dashboard
+        let sections = [dashboard.favourites] + dashboard.rooms
+        let expected = sections.flatMap(\.tiles).map(\.id)
+        for columns in 1...4 {
+            let rows = dashboard.sectionRows(columns: columns)
+            let visible = rows.flatMap { $0 }
+            #expect(visible.flatMap(\.tiles).map(\.id) == expected)
+            #expect(visible.map(\.id) == sections.filter { !$0.onlyFavouritesRemain }.map(\.id))
+            for row in rows {
+                #expect(row.reduce(0) { $0 + $1.columnSpan(columns) } <= columns)
+            }
+        }
+    }
+
     // MARK: Summary capsules
 
     @Test func summaryCapsulesAreTruthfulAndCapabilityDriven() throws {

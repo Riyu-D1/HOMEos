@@ -99,19 +99,16 @@ struct DeviceSectionView: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.headerToContent) {
                 Text(section.title)
-                    .font(.title3.weight(.semibold))
+                    .font(.title3.bold())
                     .foregroundColor(Theme.Colors.textPrimary.color)
                     .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: Theme.Spacing.headerToContent)
-                Text(section.countText)
-                    .font(.footnote)
-                    .foregroundColor(Theme.Colors.textSecondary.color)
-            }
-            if let footnote = section.footnoteText {
-                Text(footnote)
-                    .font(.footnote)
-                    .foregroundColor(Theme.Colors.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
+                if section.tiles.count > 1 {
+                    Text(section.countText)
+                        .font(.footnote)
+                        .foregroundColor(Theme.Colors.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             if let emptyText = section.emptyText {
                 Text(emptyText)
@@ -155,7 +152,7 @@ struct SummaryCapsulesView: View {
             spacing: Theme.Spacing.tileSpacing
         ) {
             ForEach(capsules) { capsule in
-                SummaryCapsuleView(capsule: capsule)
+                SummaryCapsuleView(capsule: capsule, compact: availableWidth < TileGridLayout.minimumDetailWidth(forColumns: 4))
             }
         }
         .accessibilityElement(children: .contain)
@@ -165,6 +162,7 @@ struct SummaryCapsulesView: View {
 
 struct SummaryCapsuleView: View {
     let capsule: SummaryCapsulePresentation
+    let compact: Bool
 
     private var iconColor: Color {
         switch capsule.tone {
@@ -181,13 +179,14 @@ struct SummaryCapsuleView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.headerToContent) {
+            HStack(alignment: .center, spacing: Theme.Spacing.headerToContent) {
                 Image(systemName: capsule.systemImageName)
                     .symbolRenderingMode(.monochrome)
                     .foregroundColor(iconColor)
+                    .frame(width: 24, height: compact ? 18 : 24)
                     .accessibilityHidden(true)
                 Text(capsule.title)
-                    .font(.footnote)
+                    .font(.subheadline.weight(.medium))
                     .foregroundColor(Theme.Colors.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
@@ -203,8 +202,9 @@ struct SummaryCapsuleView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(Theme.Spacing.tileInternalPadding)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, Theme.Spacing.tileInternalPadding)
+        .padding(.vertical, compact ? Theme.Spacing.baseGrid : Theme.Spacing.tileInternalPadding)
+        .frame(maxWidth: .infinity, minHeight: compact ? 88 : 120, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
                 .fill(Theme.Colors.surface.color)

@@ -2,11 +2,8 @@ import CoreGraphics
 
 /// Layout contract for the floating Ask HOMEos bar.
 ///
-/// The shell can either use `askHomeCommandBarOverlay` (which measures and
-/// reserves the exact footprint) or read `AskHomeBarHeightPreferenceKey` and
-/// pass the value to `reservedBottomInset`. The collapsed fallback is always
-/// large enough for a 44 pt input target, vertical content padding and the
-/// baseline bottom gap, so the bar never covers final-row tile copy or hit targets.
+/// The shell lays out the bar and dashboard as siblings. Fallback measurements
+/// are for clients that need a conservative estimate before layout.
 enum AskHomeBarMetrics {
     static let baseBottomPadding: CGFloat = Theme.Spacing.baseGrid
     static let contentPadding: CGFloat = Theme.Spacing.tileInternalPadding

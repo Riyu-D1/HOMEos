@@ -35,7 +35,9 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
         }
 
         let app = XCUIApplication()
-        var launchArguments = ["--sample-ui"]
+        // Override only the launch domain so previous Settings choices
+        // cannot change the screenshots or be overwritten by this test.
+        var launchArguments = ["--sample-ui", "-homeos.wallpaper", darkAppearance ? "alpine" : "coast"]
         launchArguments.append(contentsOf: extraArguments)
         if let contentSizeCategoryName {
             launchArguments.append(contentsOf: [

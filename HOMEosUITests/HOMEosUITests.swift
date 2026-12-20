@@ -623,14 +623,15 @@ final class HOMEosUITests: XCTestCase {
         )
     }
 
-    /// Hit-validation-free tap at the element's frame centre. XCUI element
-    /// taps compute an activation point first, which errors out for controls
-    /// whose accessibility frame does not hit-test cleanly even when fully
-    /// visible; coordinate taps skip that validation. This is only used where
-    /// the test then asserts the semantic outcome, so a missed tap still
-    /// fails the test honestly.
-    private func tapCenter(of element: XCUIElement) {
-        element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    /// Anchor the row below the fixed sheet header. A swipe can overshoot
+    /// the first schedule, even with its toggle still inside the sheet frame.
+    private func requestSampleScheduleDeletion(in app: XCUIApplication) {
+        let jump = app.buttons["deviceDetail.jump.deviceSchedule"]
+        XCTAssertTrue(jump.waitForExistence(timeout: interactionWait))
+        jump.tap()
+        let delete = element(in: app, identifier: "automation.schedule.delete.sample-schedule-morning")
+        XCTAssertTrue(waitForHittable(delete))
+        delete.tap()
     }
 
     /// Geometry-only visibility test: the element exists, has a non-degenerate
@@ -658,10 +659,7 @@ final class HOMEosUITests: XCTestCase {
         // than pretending to write. Drive it through the delete confirmation:
         // plain buttons, unlike the SwiftUI Toggle whose synthesized taps are
         // not reliably delivered on every simulator runtime.
-        scrollDetailSheetUntilVisible(app: app, identifier: "automation.schedule.toggle.sample-schedule-morning")
-        let deleteButton = element(in: app, identifier: "automation.schedule.delete.sample-schedule-morning")
-        XCTAssertTrue(deleteButton.exists)
-        tapCenter(of: deleteButton)
+        requestSampleScheduleDeletion(in: app)
         let confirmation = app.alerts.firstMatch
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5), "deletion confirmation alert must present")
         confirmation.buttons["Delete"].tap()
@@ -738,15 +736,7 @@ final class HOMEosUITests: XCTestCase {
         // scrolled automation section. iPadOS 15 nested presentations have
         // already broken once in this surface, so the alert path is covered
         // explicitly rather than assumed.
-        // Scroll-anchored on the row toggle rather than the delete button:
-        // the toggle is a proven-findable control in the same row, and rows
-        // near the top of the section can scroll out of reach if the search
-        // itself scrolls past them. Once the toggle is settled on screen the
-        // delete affordance shares its visibility window.
-        scrollDetailSheetUntilVisible(app: app, identifier: "automation.schedule.toggle.sample-schedule-morning")
-        let deleteButton = element(in: app, identifier: "automation.schedule.delete.sample-schedule-morning")
-        XCTAssertTrue(deleteButton.exists, "delete affordance must exist in the accessibility tree once its row is visible")
-        tapCenter(of: deleteButton)
+        requestSampleScheduleDeletion(in: app)
         // Query the alert container label-agnostically: iOS concatenates
         // title and message into the alert element's accessibility label, so
         // keying `alerts` by the title string alone is version-fragile. The
