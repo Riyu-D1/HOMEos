@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <BluetoothA2DPSink.h>
 #include <driver/i2s.h>
+#include <esp_gap_bt_api.h>
 
 #include <atomic>
 #include <cmath>
@@ -30,6 +31,24 @@ class SpeakerSink : public BluetoothA2DPSink {
   }
 
  private:
+  void av_hdl_a2d_evt(uint16_t event, void* param) override {
+    BluetoothA2DPSink::av_hdl_a2d_evt(event, param);
+    if (event != ESP_A2D_PROF_STATE_EVT ||
+        static_cast<const esp_a2d_cb_param_t*>(param)->a2d_prof_stat.init_state != ESP_A2D_INIT_SUCCESS) {
+      return;
+    }
+
+    // The sink initializes its profiles asynchronously after start(). Set the
+    // class after initialization so the Bluetooth stack cannot overwrite it.
+    esp_bt_cod_t cod = {};
+    cod.service = ESP_BT_COD_SRVC_RENDERING | ESP_BT_COD_SRVC_AUDIO;
+    cod.major = ESP_BT_COD_MAJOR_DEV_AV;
+    cod.minor = 0x05;  // Loudspeaker.
+    const esp_err_t result = esp_bt_gap_set_cod(cod, ESP_BT_SET_COD_ALL);
+    Serial.printf("BT Class of Device (Audio Loudspeaker): %s (%d)\n",
+                  esp_err_to_name(result), static_cast<int>(result));
+  }
+
   static void runTone(uint16_t, void*);
   std::atomic<bool> tonePending_{false};
 };
