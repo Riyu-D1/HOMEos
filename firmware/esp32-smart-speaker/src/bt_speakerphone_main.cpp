@@ -32,6 +32,7 @@ namespace {
 constexpr char kTag[] = "HOMEos";
 constexpr char kDeviceName[] = "HOMEos Mini";
 constexpr uint32_t kDefaultMediaRate = 44100;
+constexpr float kMediaHeadroomGain = 0.75f;
 constexpr size_t kMediaBufferBytes = 32 * 1024;
 constexpr size_t kMediaPrefillBytes = 6 * 1024;
 constexpr size_t kCallBufferBytes = 1024;
@@ -74,10 +75,8 @@ uint32_t mediaRate = kDefaultMediaRate;
 bool mediaStreaming = false;
 uint32_t callRate = 0;
 size_t mediaChannels = 2;
-std::atomic<unsigned> mediaVolume{50};  // AVRCP range is 0–127.
 std::atomic<unsigned> callVolume{8};    // HFP gain range is 0–15.
 std::atomic<unsigned> microphoneGain{15};
-bool volumeNotificationPending = false;  // Owned by the AVRCP callback task.
 
 Route getRoute() {
   portENTER_CRITICAL(&audioLock);
@@ -253,7 +252,7 @@ struct PlaybackDsp {
   void setVolume(Source source) {
     const float level = source == Source::Call
                             ? powf(callVolume.load() / 15.0f, 2.0f)
-                            : powf(mediaVolume.load() / 127.0f, 2.2f);
+                            : kMediaHeadroomGain;  // Media volume is applied by the A2DP source.
     if (level != targetGain) {
       targetGain = level;
       rampRemaining = std::max<uint32_t>(1, rate * 15 / 1000);
@@ -295,7 +294,7 @@ esp_err_t initSpeaker(const Route& route) {
 
   i2s_std_config_t config{};
   config.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(route.rate);
-  if (!call) config.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
+  config.clk_cfg.clk_src = I2S_CLK_SRC_DEFAULT;
   config.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
   config.gpio_cfg.mclk = I2S_GPIO_UNUSED;
   config.gpio_cfg.bclk = static_cast<gpio_num_t>(kAmpBclkPin);
@@ -355,7 +354,7 @@ esp_err_t switchSpeakerRate(const Route& route, bool& enabled, bool& callDma) {
     callDma = call;
   } else {
     i2s_std_clk_config_t clock = I2S_STD_CLK_DEFAULT_CONFIG(route.rate);
-    if (!call) clock.clk_src = I2S_CLK_SRC_APLL;
+    clock.clk_src = I2S_CLK_SRC_DEFAULT;
     result = i2s_channel_reconfig_std_clock(speaker, &clock);
     if (result != ESP_OK) return result;
   }
@@ -433,7 +432,7 @@ void playbackTask(void*) {
       partialBytes = 0;
       lastMediaData = xTaskGetTickCount();
       ESP_LOGI(kTag, "I2S0 %s: %lu Hz (%s)", sourceName(route.source),
-               static_cast<unsigned long>(route.rate), callDma ? "low-latency DMA" : "APLL, 8 x 256 DMA");
+               static_cast<unsigned long>(route.rate), callDma ? "low-latency DMA" : "PLL, 8 x 256 DMA");
     }
     if (route.source == Source::Idle) {
       vTaskDelay(pdMS_TO_TICKS(5));
@@ -455,7 +454,8 @@ void playbackTask(void*) {
 
     RingbufHandle_t buffer = media ? mediaBuffer : callBuffer;
     const size_t frameBytes = route.channels * sizeof(int16_t);
-    const size_t maxBytes = (media ? kMediaDmaFrames : kCallDmaFrames) * frameBytes;
+    // Reserve room for the carried bytes when completing a split PCM frame.
+    const size_t maxBytes = (media ? kMediaDmaFrames : kCallDmaFrames) * frameBytes - partialBytes;
     size_t received = 0;
     auto* pcm = static_cast<uint8_t*>(xRingbufferReceiveUpTo(buffer, &received, pdMS_TO_TICKS(5), maxBytes));
     if (!pcm) {
@@ -661,41 +661,9 @@ void hfpCallback(esp_hf_client_cb_event_t event, esp_hf_client_cb_param_t* param
   }
 }
 
-bool notifyVolume(esp_avrc_rn_rsp_t type) {
-  esp_avrc_rn_param_t response{};
-  response.volume = mediaVolume.load();
-  const esp_err_t result = esp_avrc_tg_send_rn_rsp(ESP_AVRC_RN_VOLUME_CHANGE, type, &response);
-  if (result != ESP_OK) {
-    ESP_LOGW(kTag, "AVRCP volume notification: %s", esp_err_to_name(result));
-    return false;
-  }
-  return true;
-}
-
 void avrcTargetCallback(esp_avrc_tg_cb_event_t event, esp_avrc_tg_cb_param_t* param) {
-  switch (event) {
-    case ESP_AVRC_TG_CONNECTION_STATE_EVT:
-      volumeNotificationPending = false;
-      ESP_LOGI(kTag, "AVRCP target: %s", param->conn_stat.connected ? "connected" : "disconnected");
-      break;
-    case ESP_AVRC_TG_SET_ABSOLUTE_VOLUME_CMD_EVT: {
-      const unsigned volume = std::min<unsigned>(param->set_abs_vol.volume, 127);
-      const unsigned previous = mediaVolume.exchange(volume);
-      ESP_LOGI(kTag, "AVRCP media volume: %u/127", volume);
-      // Bluedroid acknowledges SetAbsoluteVolume itself. Complete the one-shot
-      // notification on an actual change; the controller will register again.
-      if (previous != volume && volumeNotificationPending && notifyVolume(ESP_AVRC_RN_RSP_CHANGED)) {
-        volumeNotificationPending = false;
-      }
-      break;
-    }
-    case ESP_AVRC_TG_REGISTER_NOTIFICATION_EVT:
-      if (param->reg_ntf.event_id == ESP_AVRC_RN_VOLUME_CHANGE) {
-        volumeNotificationPending = notifyVolume(ESP_AVRC_RN_RSP_INTERIM);
-      }
-      break;
-    default:
-      break;
+  if (event == ESP_AVRC_TG_CONNECTION_STATE_EVT) {
+    ESP_LOGI(kTag, "AVRCP target: %s", param->conn_stat.connected ? "connected" : "disconnected");
   }
 }
 
@@ -730,6 +698,8 @@ void startBluetooth() {
   esp_bt_controller_config_t controller = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(esp_bt_controller_init(&controller));
   ESP_ERROR_CHECK(esp_bt_controller_enable(ESP_BT_MODE_CLASSIC_BT));
+  const esp_err_t powerResult = esp_bredr_tx_power_set(ESP_PWR_LVL_P9, ESP_PWR_LVL_P9);
+  ESP_LOGI(kTag, "Bluetooth Classic TX power (+9 dBm): %s (%d)", esp_err_to_name(powerResult), powerResult);
   esp_bluedroid_config_t bluedroid = BT_BLUEDROID_INIT_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(esp_bluedroid_init_with_cfg(&bluedroid));
   ESP_ERROR_CHECK(esp_bluedroid_enable());
@@ -749,8 +719,8 @@ void startBluetooth() {
   ESP_ERROR_CHECK(esp_avrc_ct_register_callback(avrcControllerCallback));
   ESP_ERROR_CHECK(esp_avrc_tg_init());
   ESP_ERROR_CHECK(esp_avrc_tg_register_callback(avrcTargetCallback));
+  // An empty notification capability mask leaves media volume at the source.
   esp_avrc_rn_evt_cap_mask_t events{};
-  esp_avrc_rn_evt_bit_mask_operation(ESP_AVRC_BIT_MASK_OP_SET, &events, ESP_AVRC_RN_VOLUME_CHANGE);
   ESP_ERROR_CHECK(esp_avrc_tg_set_rn_evt_cap(&events));
 
   ESP_ERROR_CHECK(esp_a2d_register_callback(a2dpCallback));
