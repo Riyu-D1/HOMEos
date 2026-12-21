@@ -11,6 +11,8 @@ struct IntegrationDetailView: View {
     /// reducer's explicit cancellation event.
     let removalConfirmation: IntegrationRemovalConfirmation?
     let onRefresh: () -> Void
+    let onAddTapoHost: ((String) -> Void)?
+    @State private var manualIP = ""
     let onSignIn: () -> Void
     let onSignOut: () -> Void
     let onRequestRemoval: () -> Void
@@ -25,6 +27,7 @@ struct IntegrationDetailView: View {
         state: IntegrationDetailViewState,
         removalConfirmation: IntegrationRemovalConfirmation? = nil,
         onRefresh: @escaping () -> Void = {},
+        onAddTapoHost: ((String) -> Void)? = nil,
         onSignIn: @escaping () -> Void = {},
         onSignOut: @escaping () -> Void = {},
         onRequestRemoval: @escaping () -> Void = {},
@@ -35,6 +38,7 @@ struct IntegrationDetailView: View {
         self.state = state
         self.removalConfirmation = removalConfirmation
         self.onRefresh = onRefresh
+        self.onAddTapoHost = onAddTapoHost
         self.onSignIn = onSignIn
         self.onSignOut = onSignOut
         self.onRequestRemoval = onRequestRemoval
@@ -53,10 +57,37 @@ struct IntegrationDetailView: View {
                 if state.isRefreshing || state.actionAvailability.canRefresh || state.actionAvailability.refreshDisabledReason != nil {
                     actionsSection
                 }
+                if state.kind == .tapo {
+                    IntegrationDetailSection(title: "Find a Tapo device") {
+                        Text("Enter the device’s local IPv4 address from your router or Tapo app.")
+                            .font(.footnote)
+                            .fixedSize(horizontal: false, vertical: true)
+                        TextField("192.168.1.100", text: $manualIP)
+                            .keyboardType(.numbersAndPunctuation)
+                            .autocapitalization(.none)
+                            .disableAutocorrection(true)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(minHeight: Theme.HitTarget.minimum)
+                            .disabled(onAddTapoHost == nil)
+                            .accessibilityIdentifier("integrations.tapo.manualIP")
+                        if !state.manualHosts.isEmpty {
+                            Text("Saved addresses: \(state.manualHosts.replacingOccurrences(of: ",", with: ", "))")
+                                .font(.footnote)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        Button(state.actionAvailability.canRefresh ? "Save address and discover" : "Save address") {
+                            onAddTapoHost?(manualIP.trimmingCharacters(in: .whitespacesAndNewlines))
+                            manualIP = ""
+                        }
+                        .buttonStyle(.integrationAction(.secondary))
+                        .disabled(onAddTapoHost == nil || !state.actionAvailability.canRemove || !TapoAdapter.isValidIPv4(manualIP.trimmingCharacters(in: .whitespacesAndNewlines)))
+                    }
+                }
                 advancedSection
             }
             .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
             .padding(.vertical, Theme.Spacing.horizontalScreenMargin)
+            .background(ImmediateScrollTouches())
         }
         .background(WallpaperBackground())
         .accessibilityIdentifier("integrations.detail.\(state.id.rawValue)")
@@ -154,12 +185,18 @@ struct IntegrationDetailView: View {
                     .foregroundColor(Theme.Colors.textPrimary.color)
             }
 
-            AdvancedActionsMenu(
-                state: state,
-                onSignOut: onSignOut,
-                onRequestRemoval: onRequestRemoval,
-                onOpenDiagnostics: onOpenDiagnostics
-            )
+            if state.showsDiagnosticsAction, let onOpenDiagnostics {
+                Button("Open diagnostics", action: onOpenDiagnostics)
+                    .buttonStyle(.integrationAction(.secondary))
+            }
+            if state.actionAvailability.canSignOut {
+                Button("Sign out", action: onSignOut)
+                    .buttonStyle(.integrationAction(.secondary))
+            }
+            if state.actionAvailability.canRemove {
+                Button("Remove \(state.displayName)", action: onRequestRemoval)
+                    .buttonStyle(.integrationAction(.destructive))
+            }
             if !hasAvailableAdvancedAction {
                 Text("Advanced actions are unavailable while sign-in or another integration operation is running.")
                     .font(.footnote)
@@ -208,65 +245,5 @@ private struct IntegrationDetailSection<Content: View>: View {
             .padding(Theme.Spacing.horizontalScreenMargin)
             .integrationPanel()
         }
-    }
-}
-
-private struct AdvancedActionsMenu: View {
-    @Environment(\.colorSchemeContrast) private var colorSchemeContrast
-
-    private var increaseContrast: Bool {
-        IntegrationContrastAccessibility.isIncreased(colorSchemeContrast)
-    }
-
-    let state: IntegrationDetailViewState
-    let onSignOut: () -> Void
-    let onRequestRemoval: () -> Void
-    let onOpenDiagnostics: (() -> Void)?
-
-    var body: some View {
-        Menu {
-            if state.actionAvailability.canSignOut {
-                Button("Sign out") {
-                    onSignOut()
-                }
-            }
-            if state.showsDiagnosticsAction, let onOpenDiagnostics {
-                Button("Open diagnostics") {
-                    onOpenDiagnostics()
-                }
-            }
-            if state.actionAvailability.canRemove {
-                Button(role: .destructive) {
-                    onRequestRemoval()
-                } label: {
-                    Text("Remove \(state.displayName)")
-                }
-            }
-        } label: {
-            Label("Advanced actions", systemImage: SymbolCatalog.status.moreMenu.activeName)
-                .font(.headline)
-                .padding(.horizontal, 16)
-                .frame(minHeight: Theme.HitTarget.minimum)
-                .foregroundColor(Theme.Colors.textPrimary.color)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
-                        .fill(Theme.Colors.surface.color)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
-                        .stroke(
-                            increaseContrast ? Theme.Colors.textPrimary.color : Theme.Colors.separator.color,
-                            lineWidth: increaseContrast ? Theme.Border.increaseContrastWidth : Theme.Border.hairlineWidth
-                        )
-                )
-        }
-        .disabled(!hasAnyAction)
-        .accessibilityLabel("Advanced actions for \(state.displayName)")
-        .accessibilityHint("Shows sign-out, diagnostics and removal actions when available")
-        .accessibilityIdentifier("integrations.detail.advanced.\(state.id.rawValue)")
-    }
-
-    private var hasAnyAction: Bool {
-        state.actionAvailability.canSignOut || (state.showsDiagnosticsAction && onOpenDiagnostics != nil) || state.actionAvailability.canRemove
     }
 }

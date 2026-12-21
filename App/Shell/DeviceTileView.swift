@@ -106,14 +106,6 @@ struct DeviceTileView: View {
             bodyButton
             detailAffordance
         }
-        // Long press offers "Show Controls" on every tile. A context menu
-        // (UIKit's interaction) is used instead of a SwiftUI long-press
-        // gesture, which kept competing with taps elsewhere on screen.
-        .contextMenu {
-            Button(action: opensDetail) {
-                Label("Show Controls", systemImage: "slider.horizontal.3")
-            }
-        }
         .accessibilityElement(children: .contain)
     }
 
@@ -211,6 +203,9 @@ struct DeviceTileView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.shellDetailAffordance)
+        .contextMenu {
+            Button("Show Controls", action: opensDetail)
+        }
         .accessibilityLabel(tile.detailAccessibilityLabel)
         .accessibilityIdentifier("shell.tile.detail.\(tile.id.rawValue)")
     }

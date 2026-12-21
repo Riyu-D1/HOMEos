@@ -71,6 +71,14 @@ struct IntegrationPresentationTests {
         #expect(presentation.tone == .warning)
     }
 
+    @Test func tapoPartialDiscoveryShowsSafePerDeviceIssues() {
+        let issue = "192.0.2.30: authentication failed"
+        let health = AdapterHealth(state: .degraded, message: "raw transport details", tapoDiscoveryIssues: [issue])
+        let presentation = IntegrationHealthCopyMapper.presentation(for: health, integrationName: "Tapo")
+        #expect(presentation.detail == issue)
+        #expect(!presentation.detail.contains("raw transport"))
+    }
+
     @Test func degradedCopyStatesUncertaintyWhenCapabilitiesAreNotSupplied() {
         let presentation = IntegrationHealthCopyMapper.presentation(
             for: AdapterHealth(state: .degraded, message: "opaque service failure"),

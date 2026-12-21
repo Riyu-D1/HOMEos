@@ -100,6 +100,7 @@ struct DashboardView: View {
                     .padding(.top, Theme.Spacing.horizontalScreenMargin)
                     .padding(.bottom, Theme.Spacing.sectionSpacing)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(ImmediateScrollTouches())
                 }
                 .onAppear {
                     // A room-focused destination is normally created as the
@@ -212,6 +213,7 @@ struct FavouritesView: View {
                 .padding(.top, Theme.Spacing.horizontalScreenMargin)
                 .padding(.bottom, Theme.Spacing.sectionSpacing)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .background(ImmediateScrollTouches())
             }
             .background(WallpaperBackground())
         }

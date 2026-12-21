@@ -5,7 +5,7 @@ import UIKit
 ///
 /// SwiftUI's iOS 15 `NavigationView` has no public column-width modifier (the
 /// SwiftUI modifier arrived with `NavigationSplitView` in iOS 16). The shell
-/// still uses `NavigationView`; this zero-sized controller only configures the
+/// still uses `NavigationView`; this non-interactive controller only configures the
 /// public `UISplitViewController` width properties when SwiftUI's documented
 /// iOS 15 implementation happens to be backed by one. If that backing changes
 /// or the controller is outside a split view, it no-ops rather than using a
@@ -46,6 +46,12 @@ struct SidebarWidthConfigurator: UIViewControllerRepresentable {
 
         func configureSplitWidth() {
             guard let splitViewController = enclosingSplitViewController() else { return }
+            // Avoid the overlay presentation on the old double-column
+            // backing. UIKit owns the actual column bounds.
+            if splitViewController.preferredSplitBehavior != .tile {
+                splitViewController.preferredSplitBehavior = .tile
+                splitViewController.preferredDisplayMode = .oneBesideSecondary
+            }
             let width = max(splitViewController.view.bounds.width, 1)
             let desiredFraction = min(0.9, max(0.1, ShellLayout.sidebarWidth / width))
 

@@ -69,6 +69,9 @@ public actor HomeController {
             guard adapters[integration.id] == nil else { continue }
             do {
                 let adapter = try IntegrationAdapterFactory.makeAdapter(for: integration, credentialStore: credentialStore)
+                if let tapo = adapter as? TapoAdapter {
+                    await tapo.rememberDevices(cachedDevices.filter { $0.integrationID == integration.id })
+                }
                 await registerAdapter(adapter)
             } catch {
                 await publish(HomeEvent(kind: .diagnostic, integrationID: integration.id, summary: "Integration could not be restored", payload: ["error": .string(SensitiveTextSanitizer.sanitize(String(describing: error)))]))
@@ -258,6 +261,13 @@ public actor HomeController {
             if changed {
                 await publish(HomeEvent(kind: .deviceStateChanged, integrationID: integrationID, deviceID: device.id, summary: "State changed: \(device.name)"))
             }
+        case .tapoDiscoveryHosts(let hosts):
+            guard var integration = integrationCache[integrationID], integration.kind == .tapo else { return }
+            let value = hosts.joined(separator: ",")
+            guard integration.config["tapoDiscoveryHosts"] != value else { return }
+            integration.config["tapoDiscoveryHosts"] = value
+            integrationCache[integrationID] = integration
+            try? await persistence.saveIntegration(integration)
         case .homeEvent(let event):
             await publish(event)
         }
@@ -286,6 +296,7 @@ public actor HomeController {
     private func semanticallyEquivalent(_ lhs: AdapterHealth, _ rhs: AdapterHealth) -> Bool {
         lhs.state == rhs.state
             && lhs.message == rhs.message
+            && lhs.tapoDiscoveryIssues == rhs.tapoDiscoveryIssues
             && (lhs.retryAt != nil) == (rhs.retryAt != nil)
             && Set(lhs.affectedCapabilities) == Set(rhs.affectedCapabilities)
     }
@@ -611,6 +622,24 @@ public actor HomeController {
             await publish(HomeEvent(kind: .diagnostic, integrationID: adapter.integrationID, summary: "Refresh failed", payload: ["error": .string(SensitiveTextSanitizer.sanitize(String(describing: error)))]))
         }
         await setRefreshing(adapter.integrationID, false)
+    }
+
+    public func addTapoManualHost(id: IntegrationID, host: String) async throws {
+        guard TapoAdapter.isValidIPv4(host),
+              var integration = integrationCache[id],
+              let adapter = adapters[id] as? TapoAdapter else {
+            throw HomeCoreError.notConfigured("Enter a valid Tapo IPv4 address")
+        }
+        var hosts = Set(TapoAdapter.parseHosts(integration.config["manualHosts"]))
+        hosts.insert(host)
+        integration.config["manualHosts"] = hosts.sorted().joined(separator: ",")
+        integrationCache[id] = integration
+        try await persistence.saveIntegration(integration)
+        await adapter.rememberManualHost(host)
+        let health = await adapter.healthSnapshot
+        if [.ready, .degraded, .offline].contains(health.state) {
+            try await refreshIntegration(id: id)
+        }
     }
 
     public func refreshIntegration(id: IntegrationID) async throws {

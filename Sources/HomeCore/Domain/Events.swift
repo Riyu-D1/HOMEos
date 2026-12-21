@@ -47,6 +47,7 @@ public struct HomeEvent: Identifiable, Hashable, Codable, Sendable {
 
 public enum AdapterEvent: Sendable {
     case devicesChanged([Device])
+    case tapoDiscoveryHosts([String])
     case deviceStateChanged(Device)
     case homeEvent(HomeEvent)
 }

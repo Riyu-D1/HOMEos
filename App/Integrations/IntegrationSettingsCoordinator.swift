@@ -339,6 +339,20 @@ final class IntegrationSettingsCoordinator: ObservableObject {
         await reload()
     }
 
+    func addTapoManualHost(id: IntegrationID, host: String) async {
+        guard TapoAdapter.isValidIPv4(host),
+              let state = detailViewState(for: id), state.kind == .tapo,
+              state.actionAvailability.canRemove else { return }
+        operationStates[id, default: IntegrationOperationState()].isRefreshing = true
+        defer { operationStates[id]?.isRefreshing = false }
+        do {
+            try await backend.addTapoManualHost(id: id, host: host)
+        } catch {
+            operationAlert = IntegrationOperationAlert(operation: .refresh, integrationName: "Tapo")
+        }
+        await reload()
+    }
+
     func signOutIntegration(id integrationID: IntegrationID) async {
         guard let integration = integrations.first(where: { $0.id == integrationID }) else { return }
         let health = adapterHealth[integrationID] ?? integration.health

@@ -102,6 +102,7 @@ struct DeviceSectionView: View {
                     .font(.title3.bold())
                     .foregroundColor(Theme.Colors.textPrimary.color)
                     .accessibilityAddTraits(.isHeader)
+                    .layoutPriority(1)
                     .fixedSize(horizontal: false, vertical: true)
                 if section.tiles.count > 1 {
                     Text(section.countText)
@@ -183,7 +184,7 @@ struct SummaryCapsuleView: View {
                 Image(systemName: capsule.systemImageName)
                     .symbolRenderingMode(.monochrome)
                     .foregroundColor(iconColor)
-                    .frame(width: 24, height: compact ? 18 : 24)
+                    .frame(minWidth: 24, minHeight: 24)
                     .accessibilityHidden(true)
                 Text(capsule.title)
                     .font(.subheadline.weight(.medium))

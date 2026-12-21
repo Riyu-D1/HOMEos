@@ -115,8 +115,9 @@ struct DeviceDetailView: View {
                        DeviceDetailPresentation.availability(device: device, now: now).level == .online {
                         HStack(alignment: .top, spacing: Theme.Spacing.controlRow) {
                             header
+                                .layoutPriority(1)
                             availabilityBanner
-                                .frame(maxWidth: 190, alignment: .leading)
+                                .layoutPriority(1)
                         }
                     } else {
                         header
@@ -186,6 +187,7 @@ struct DeviceDetailView: View {
                 }
                 .padding(Theme.Detail.outerPadding)
                 .padding(.bottom, Theme.Spacing.sectionSpacing)
+                .background(ImmediateScrollTouches())
             }
         }
         .padding(.bottom, Theme.Spacing.horizontalScreenMargin)

@@ -610,6 +610,8 @@ actor TapoKlapSmartFixtureDevice {
 
 private actor MutableTapoDiscovery {
     private var endpoints: [TapoDiscoveredDevice]
+    private(set) var probeHosts: [String] = []
+    private(set) var broadcastCount = 0
 
     init(endpoints: [TapoDiscoveredDevice]) {
         self.endpoints = endpoints
@@ -620,7 +622,13 @@ private actor MutableTapoDiscovery {
     }
 
     func discover() -> [TapoDiscoveredDevice] {
-        endpoints
+        broadcastCount += 1
+        return endpoints
+    }
+
+    func probe(_ host: String) -> [TapoDiscoveredDevice] {
+        probeHosts.append(host)
+        return endpoints.filter { $0.host == host }
     }
 }
 
@@ -687,10 +695,125 @@ struct TapoAdapterTests {
             supportsHTTPS: false,
             httpPort: 80
         )
-        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client, discoveryProvider: {
             [endpoint]
-        }
+        })
         return (adapter, client)
+    }
+
+    @Test func manualRefreshDiscoversAndMergesWithKnownInventory() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "fixture-password")
+        let bulb = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let strip = TapoKlapSmartFixtureDevice(credentials: credentials, personality: .powerStrip)
+        let client = ScriptedHTTPClient { request in
+            if request.url.host == "192.0.2.30" { return try await bulb.handle(request) }
+            return try await strip.handle(request)
+        }
+        let store = InMemoryCredentialStore()
+        try await store.setValue(credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        let first = TapoDiscoveredDevice(host: "192.0.2.30", discoveryPort: 20002, deviceType: "SMART.TAPOBULB",
+                                        deviceModel: "L530", deviceID: "fixture-device-id", encryptionType: .klap, loginVersion: 2)
+        let second = TapoDiscoveredDevice(host: "192.0.2.31", discoveryPort: 20002, deviceType: "SMART.TAPOPLUG",
+                                         deviceModel: "P300", deviceID: "fixture-strip-id", encryptionType: .klap, loginVersion: 2)
+        let discovery = MutableTapoDiscovery(endpoints: [first])
+        let instance = IntegrationInstance(id: "tapo-merge", kind: .tapo, displayName: "Fixture",
+                                           config: ["manualHosts": "192.0.2.33"])
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client,
+                                  savedHosts: ["192.0.2.32"], unicastDiscovery: { await discovery.probe($0) },
+                                  discoveryProvider: { await discovery.discover() })
+        try await adapter.start()
+        #expect(Set(await discovery.probeHosts) == ["192.0.2.32", "192.0.2.33"])
+        await adapter.pollTick()
+        #expect(await discovery.broadcastCount == 1)
+        await discovery.setEndpoints([second])
+        try await adapter.refreshAll()
+        #expect(await discovery.broadcastCount == 2)
+        #expect(Set(await discovery.probeHosts).contains(first.host))
+        let stream = adapter.eventStream()
+        var iterator = stream.makeAsyncIterator()
+        let event = await iterator.next()
+        guard case .devicesChanged(let devices) = event else {
+            Issue.record("Expected replay of merged inventory")
+            await adapter.stop()
+            return
+        }
+        #expect(devices.contains { $0.nativeID == "fixture-device-id" })
+        #expect(devices.contains { $0.nativeID == "fixture-strip-id" })
+        #expect(devices.first { $0.nativeID == "fixture-device-id" }?.metadata["host"] == first.host)
+        await adapter.stop()
+    }
+
+    @Test func persistedAddressesAreProbedAfterAdapterRestoration() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "fixture-password")
+        let store = InMemoryCredentialStore()
+        try await store.setValue(credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        let persistence = try PersistenceController()
+        let instance = IntegrationInstance(id: "tapo-restore", kind: .tapo, displayName: "Fixture")
+        try await persistence.saveIntegration(instance)
+        let controller = HomeController(persistence: persistence, credentialStore: store)
+        try await controller.start()
+        let endpoint = TapoDiscoveredDevice(host: "192.0.2.30", discoveryPort: 20002, deviceType: "SMART.TAPOBULB",
+                                            deviceID: "fixture-device-id", encryptionType: .klap, loginVersion: 2)
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let client = ScriptedHTTPClient { try await server.handle($0) }
+        let discovery = MutableTapoDiscovery(endpoints: [endpoint])
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client,
+                                  unicastDiscovery: { await discovery.probe($0) }, discoveryProvider: { await discovery.discover() })
+        await controller.registerAdapter(adapter)
+        try await adapter.start()
+        try await controller.addTapoManualHost(id: instance.id, host: "192.0.2.31")
+        for _ in 0..<100 {
+            let persisted = try await persistence.integrations().first
+            if persisted?.config["tapoDiscoveryHosts"]?.contains(endpoint.host) == true,
+               try await persistence.devices().first?.metadata["host"] == endpoint.host { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let persisted = try #require(try await persistence.integrations().first)
+        #expect(persisted.config["manualHosts"] == "192.0.2.31")
+        #expect(persisted.config["tapoDiscoveryHosts"]?.contains(endpoint.host) == true)
+        #expect(try await persistence.devices().first?.metadata["host"] == endpoint.host)
+        await controller.stop()
+
+        let restored = TapoAdapter(instance: persisted, credentialStore: store, httpClient: client,
+                                   unicastDiscovery: { await discovery.probe($0) }, discoveryProvider: { [] })
+        try await restored.start()
+        #expect(Set(await discovery.probeHosts).isSuperset(of: [endpoint.host, "192.0.2.31"]))
+        #expect(await restored.healthSnapshot.state == .degraded)
+        await restored.stop()
+    }
+
+    @Test func partialSignInReportsRejectedDeviceAndKeepsHealthyOne() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "fixture-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        await server.setRejectedHosts(["192.0.2.31"])
+        let store = InMemoryCredentialStore()
+        let client = ScriptedHTTPClient { try await server.handle($0) }
+        let first = TapoDiscoveredDevice(host: "192.0.2.30", discoveryPort: 20002, deviceType: "SMART.TAPOBULB",
+                                        deviceID: "fixture-device-id", encryptionType: .klap, loginVersion: 2)
+        var rejected = first
+        rejected.host = "192.0.2.31"
+        rejected.deviceID = "rejected-fixture"
+        let endpoints = [first, rejected]
+        let adapter = TapoAdapter(instance: IntegrationInstance(id: "partial", kind: .tapo, displayName: "Fixture"),
+                                  credentialStore: store, httpClient: client, discoveryProvider: { endpoints })
+        let result = try await adapter.beginAuthentication(.usernamePassword(username: credentials.username, password: credentials.password))
+        if case .authenticated = result {} else { Issue.record("Healthy device should allow sign-in") }
+        #expect(await adapter.healthSnapshot.state == .degraded)
+        #expect(await adapter.healthSnapshot.tapoDiscoveryIssues == ["192.0.2.31: authentication failed"])
+        try await adapter.start()
+        await adapter.pollTick()
+        #expect(await adapter.healthSnapshot.tapoDiscoveryIssues == ["192.0.2.31: authentication failed"])
+        await adapter.stop()
+    }
+
+    @Test func rediscoveryCooldownAndManualIPv4Validation() {
+        let now = Date(timeIntervalSince1970: 1000)
+        #expect(TapoAdapter.shouldRediscover(lastDiscoveryAt: nil, now: now))
+        #expect(!TapoAdapter.shouldRediscover(lastDiscoveryAt: now.addingTimeInterval(-59), now: now))
+        #expect(TapoAdapter.shouldRediscover(lastDiscoveryAt: now.addingTimeInterval(-60), now: now))
+        #expect(TapoAdapter.isValidIPv4("192.168.1.23"))
+        #expect(!TapoAdapter.isValidIPv4("192.168.1.256"))
+        #expect(!TapoAdapter.isValidIPv4("https://192.168.1.23"))
     }
 
     @Test func adapterDiscoversFixtureBulbAndRefreshesState() async throws {
@@ -876,9 +999,9 @@ struct TapoAdapterTests {
             httpPort: 80
         )
         let discovery = MutableTapoDiscovery(endpoints: [endpoint])
-        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client, discoveryProvider: {
             await discovery.discover()
-        }
+        })
 
         try await adapter.start()
         await adapter.stop()
@@ -1119,9 +1242,9 @@ struct TapoAdapterTests {
             httpPort: 80
         )
         let discovery = MutableTapoDiscovery(endpoints: [knownEndpoint])
-        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client, discoveryProvider: {
             await discovery.discover()
-        }
+        })
 
         try await adapter.start()
         #expect(await adapter.isPollingActive)
@@ -1130,7 +1253,11 @@ struct TapoAdapterTests {
 
         let devices = try await adapter.discoverDevices()
         #expect(devices.map(\.nativeID) == ["fixture-device-id"])
-        #expect(await adapter.healthSnapshot.state == .ready)
+        #expect(await adapter.healthSnapshot.state == .degraded)
+        #expect(await adapter.healthSnapshot.tapoDiscoveryIssues?.contains("192.0.2.31: authentication failed") == true)
+        await adapter.pollTick()
+        #expect(await adapter.healthSnapshot.state == .degraded)
+        #expect(await adapter.healthSnapshot.tapoDiscoveryIssues?.contains("192.0.2.31: authentication failed") == true)
         #expect(await adapter.isPollingActive)
         await adapter.stop()
     }
@@ -1171,9 +1298,9 @@ struct TapoAdapterTests {
             httpPort: 80
         )
         let discovery = MutableTapoDiscovery(endpoints: [knownEndpoint])
-        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client, discoveryProvider: {
             await discovery.discover()
-        }
+        })
 
         try await adapter.start()
         await discovery.setEndpoints([rejectingEndpoint])
@@ -1228,9 +1355,9 @@ struct TapoAdapterTests {
             supportsHTTPS: false,
             httpPort: 80
         )
-        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client, discoveryProvider: {
             [endpoint]
-        }
+        })
 
         try await adapter.start()
         try await store.setValue(credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
@@ -1260,10 +1387,10 @@ struct TapoAdapterTests {
             httpPort: 80
         )
         let gate = BlockingDiscoveryGate()
-        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client) {
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client, discoveryProvider: {
             await gate.wait()
             return [endpoint]
-        }
+        })
 
         let authentication = Task {
             try await adapter.beginAuthentication(.usernamePassword(username: credentials.username, password: credentials.password))

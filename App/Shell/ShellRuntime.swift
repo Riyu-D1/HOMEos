@@ -8,6 +8,7 @@ import HomeCore
 /// nothing rather than imitating a backend.
 @MainActor
 final class ShellActions {
+    var didDispatchCommand: (() -> Void)?
     private let submitHandler: (DeviceCommand, DeviceID) -> CommandSubmissionOutcome?
     private let toggleFavouriteHandler: (DeviceID) -> Bool
     private let clearErrorHandler: (PendingCommandKey) -> Void
@@ -89,7 +90,9 @@ final class ShellActions {
 
     @discardableResult
     func submitCommand(_ command: DeviceCommand, on deviceID: DeviceID) -> CommandSubmissionOutcome? {
-        submitHandler(command, deviceID)
+        let outcome = submitHandler(command, deviceID)
+        didDispatchCommand?()
+        return outcome
     }
 
     @discardableResult
@@ -106,7 +109,9 @@ final class ShellActions {
     /// view or adapter shortcut around this method.
     @discardableResult
     func approveSensitiveCommand(id: UUID) -> CommandSubmissionOutcome? {
-        approveSensitiveHandler(id)
+        let outcome = approveSensitiveHandler(id)
+        didDispatchCommand?()
+        return outcome
     }
 
     /// Cancels exactly one unapproved sensitive-command request. Cancellation
@@ -174,6 +179,7 @@ final class HomeStoreShellModel: ObservableObject, ShellPresentationProviding {
         let initialSnapshot = Self.makeSnapshot(store: store)
         self.snapshot = initialSnapshot
         self.presentation = ShellPresentationFactory.makePresentation(snapshot: initialSnapshot)
+        actions.didDispatchCommand = { [weak self] in self?.rebuildNow() }
         objectWillChangeCancellable = store.objectWillChange.sink { [weak self] _ in
             self?.scheduleRebuild()
         }

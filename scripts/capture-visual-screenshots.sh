@@ -396,7 +396,7 @@ append_pass_spec() {
     case "$pass_name" in
         landscape-light)
             group_kind=standard
-            spec="$pass_name|testCaptureLandscapeLightPass|11"
+            spec="$pass_name|testCaptureLandscapeLightPass|12"
             ;;
         landscape-dark)
             group_kind=standard

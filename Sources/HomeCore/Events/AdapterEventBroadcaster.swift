@@ -23,7 +23,7 @@ public final class AdapterEventBroadcaster: @unchecked Sendable {
             if hasDeviceSnapshot {
                 deviceSnapshot[device.id] = device
             }
-        case .homeEvent:
+        case .homeEvent, .tapoDiscoveryHosts:
             break
         }
         let current = Array(continuations.values)

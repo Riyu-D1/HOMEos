@@ -158,6 +158,8 @@ struct DeviceDetailButtonStyle: ButtonStyle {
 
         return configuration.label
             .font(.headline)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundColor(foreground)
             .padding(.horizontal, Theme.Spacing.controlRow)
             .frame(minHeight: Theme.HitTarget.minimum)
@@ -167,7 +169,6 @@ struct DeviceDetailButtonStyle: ButtonStyle {
                     shape.strokeBorder(borderColor.color, lineWidth: borderWidth)
                 }
             )
-            .clipShape(shape)
             .scaleEffect(PressFeedbackScale.resolve(isPressed: configuration.isPressed, reduceMotion: reduceMotion))
             .animation(
                 PressFeedbackTiming.resolve(reduceMotion: reduceMotion).animation,

@@ -73,7 +73,9 @@ enum IntegrationHealthCopyMapper {
         case .degraded:
             var detail: String
             let affected = affectedCapabilityCopy(health.affectedCapabilities)
-            if !affected.isEmpty {
+            if let issues = health.tapoDiscoveryIssues, !issues.isEmpty {
+                detail = issues.joined(separator: "\n")
+            } else if !affected.isEmpty {
                 detail = "Some \(integrationName) features are degraded. Affected: \(affected)."
             } else if health.message != nil {
                 detail = "\(integrationName) reports a problem. HOMEos doesn't know which features are affected."
@@ -205,6 +207,7 @@ struct IntegrationDetailViewState: Equatable, Identifiable, Sendable {
     var isRemoving: Bool
     var actionAvailability: IntegrationActionAvailability
     var showsDiagnosticsAction: Bool
+    var manualHosts: String = ""
 }
 
 enum IntegrationPresentationFactory {
@@ -254,7 +257,8 @@ enum IntegrationPresentationFactory {
             isSigningOut: operationState.isSigningOut,
             isRemoving: operationState.isRemoving,
             actionAvailability: availability,
-            showsDiagnosticsAction: showsDiagnosticsAction
+            showsDiagnosticsAction: showsDiagnosticsAction,
+            manualHosts: integration.config["manualHosts"] ?? ""
         )
     }
 

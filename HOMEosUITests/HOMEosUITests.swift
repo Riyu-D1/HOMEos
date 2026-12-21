@@ -824,6 +824,17 @@ final class HOMEosUITests: XCTestCase {
         wait(for: [rejected], timeout: 10)
         XCTAssertTrue(app.buttons["integrations.authentication.tryAgain"].exists)
         app.buttons["integrations.authentication.done"].tap()
+
+        // The integration list is offscreen when its detail is pushed.
+        // Authentication must still present from the shell on that route.
+        let hiveRow = element(in: app, identifier: "integrations.row.hive.main")
+        XCTAssertTrue(hiveRow.waitForExistence(timeout: interactionWait))
+        hiveRow.tap()
+        let detailSignIn = app.buttons["integrations.detail.signIn.hive.main"]
+        XCTAssertTrue(detailSignIn.waitForExistence(timeout: interactionWait))
+        detailSignIn.tap()
+        XCTAssertTrue(submit.waitForExistence(timeout: interactionWait))
+        app.buttons["integrations.authentication.cancel"].tap()
     }
 
     func testSignInWithPhoneShowsSingleUseQRCodeAndCancelStopsIt() throws {

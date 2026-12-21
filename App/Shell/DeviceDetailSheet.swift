@@ -252,6 +252,7 @@ struct DeviceDetailSheet: View {
                     favouriteButton
                     Spacer(minLength: Theme.Spacing.controlRow)
                     doneButton
+                        .layoutPriority(1)
                 }
             }
 

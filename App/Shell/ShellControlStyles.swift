@@ -9,6 +9,8 @@ struct ShellSecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundColor(Theme.Colors.textPrimary.color)
             .padding(.horizontal, Theme.Spacing.controlRow)
             .frame(minHeight: Theme.HitTarget.minimum)
@@ -33,6 +35,8 @@ struct ShellPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundColor(Theme.Colors.surface.color)
             .padding(.horizontal, Theme.Spacing.controlRow)
             .frame(minHeight: Theme.HitTarget.minimum)

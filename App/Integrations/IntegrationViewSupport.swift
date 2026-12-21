@@ -91,6 +91,7 @@ struct IntegrationActionButtonStyle: ButtonStyle {
         configuration.label
             .font(.headline)
             .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, minHeight: Theme.HitTarget.minimum)
             .foregroundColor(foregroundColor)

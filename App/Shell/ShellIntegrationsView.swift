@@ -57,18 +57,6 @@ struct LiveShellIntegrationsView<DiagnosticsContent: View>: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shell.integrations")
         .background(programmaticNavigationLink)
-        .sheet(item: coordinator.authenticationPresentationBinding) { _ in
-            IntegrationAuthenticationCoordinatorView(coordinator: coordinator)
-        }
-        .alert(item: coordinator.operationAlertPresentationBinding) { operationAlert in
-            Alert(
-                title: Text(operationAlert.title),
-                message: Text(operationAlert.message),
-                dismissButton: .default(Text("OK")) {
-                    coordinator.dismissOperationAlert()
-                }
-            )
-        }
         .task {
             await coordinator.reload()
         }
@@ -100,6 +88,7 @@ struct LiveShellIntegrationsView<DiagnosticsContent: View>: View {
         ) {
             EmptyView()
         }
+        .isDetailLink(false)
         .hidden()
     }
 }
@@ -139,6 +128,9 @@ private struct LiveShellIntegrationDetailView<DiagnosticsContent: View>: View {
                         await coordinator.refreshIntegration(id: integrationID)
                     }
                 },
+                onAddTapoHost: state.kind == .tapo ? { host in
+                    Task { await coordinator.addTapoManualHost(id: integrationID, host: host) }
+                } : nil,
                 onSignIn: {
                     coordinator.startAuthentication(for: integrationID)
                 },
@@ -170,6 +162,7 @@ private struct LiveShellIntegrationDetailView<DiagnosticsContent: View>: View {
                 ) {
                     EmptyView()
                 }
+                .isDetailLink(false)
                 .hidden()
             )
         } else {
@@ -260,6 +253,7 @@ struct SampleShellIntegrationsView<DiagnosticsContent: View>: View {
         ) {
             EmptyView()
         }
+        .isDetailLink(false)
         .hidden()
     }
 }
@@ -308,7 +302,43 @@ private struct SampleShellIntegrationDetailView<DiagnosticsContent: View>: View 
             ) {
                 EmptyView()
             }
+            .isDetailLink(false)
             .hidden()
         )
+    }
+}
+
+
+// Keep authentication and operation alerts on the visible shell even when
+// an integration detail has pushed the list offscreen on iPadOS 15.
+struct IntegrationPresentationHost<Content: View>: View {
+    @ObservedObject var coordinator: IntegrationSettingsCoordinator
+    let content: Content
+
+    var body: some View {
+        content
+            .sheet(item: coordinator.authenticationPresentationBinding) { _ in
+                IntegrationAuthenticationCoordinatorView(coordinator: coordinator)
+            }
+            .alert(item: coordinator.operationAlertPresentationBinding) { operationAlert in
+                Alert(
+                    title: Text(operationAlert.title),
+                    message: Text(operationAlert.message),
+                    dismissButton: .default(Text("OK")) {
+                        coordinator.dismissOperationAlert()
+                    }
+                )
+            }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func integrationPresentations(coordinator: IntegrationSettingsCoordinator?) -> some View {
+        if let coordinator {
+            IntegrationPresentationHost(coordinator: coordinator, content: self)
+        } else {
+            self
+        }
     }
 }

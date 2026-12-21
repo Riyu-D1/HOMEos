@@ -1,10 +1,27 @@
 # HOMEos handoff
 
-Last updated: 2026-12-20
+Last updated: 2026-12-21
 
 This repository is the complete handoff source for the next session. Do not rely on local files outside the repo. The user's product constraints remain authoritative: native Swift only, iPad mini 4/A8/2 GB RAM, iPadOS 15 deployment target, no server or bridge, no web-view UI.
 
-## Current state — 2026-12-20 wall panel
+## iPadOS 15.8 hardware follow-up (2026-12-21)
+
+The owner's TrollStore trial on the physical iPad mini 4 reported incomplete Tapo discovery, delayed tile/button taps, and clipped or overlapping UI. Branch `codex/ipados15-hardware-fixes` starts from `ca33233` on main.
+
+- Manual Tapo refresh discovers and merges devices. Routine polling refreshes known sessions, with rediscovery every 60 seconds and two broadcast windows. Remembered IPv4 addresses receive UDP unicast probes and a read-only discovery fallback. Successful devices already persist their host metadata. The controller now restores those addresses and saves discovered/manual addresses in integration config, including addresses that did not authenticate. The Tapo detail screen can save an address before sign-in or save and discover when connected.
+- Partial authentication errors remain visible by address through sign-in and ordinary polls. All successful devices stay in the inventory.
+- Tile bodies no longer carry a context-menu recognizer. The icon still opens controls and offers the controls menu. Enclosing UIKit scroll views disable delayed content touches and the shell publishes pending command state synchronously after submission.
+- The split controller prefers tiled columns, labels have room to wrap, integration actions appear inline and sign-in is presented from the shell even when detail navigation has pushed the list away.
+
+Verification on an isolated 1024×768 iPad mini 5 simulator running iOS 26.3:
+
+- 68 targeted Swift package tests passed, including persisted-host restoration, partial sign-in, manual merge and the rediscovery interval.
+- 73 targeted app unit tests and seven UI tests passed, including sign-in from the integration detail screen.
+- Three capture tests passed and exported 23 screenshots. The 18 landscape-light and portrait-light images were visually reviewed for clipping, keyboard clearance, the manual IP field, and navigation. The five dark-labelled captures rendered in light appearance, so dark-mode rendering is unverified.
+
+The final implementation needs validation on the physical iPadOS 15.8 device. No live device control or live Ring streaming was performed during this pass.
+
+## Previous state — 2026-12-20 wall panel
 
 Branch `codex/mini-wall-panel` starts at PR #102 (`a1d9aff`) on `main` (`22d2217`). The PR against main includes that commit. Its H.264 preference, unmasked Metal renderer, simulator sample-buffer path and frame/buffer diagnostics are unchanged. The shared detail surface rounds only its background so it cannot mask the renderer.
 

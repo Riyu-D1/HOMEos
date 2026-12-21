@@ -108,14 +108,16 @@ public struct TapoDiscoveryService: Sendable {
         let aesQuery = try TapoDiscoveryQuery.aesQuery(publicKeyPEM: publicKeyPEM, secret: UInt32.random(in: UInt32.min...UInt32.max))
 
         var discovered: [String: TapoDiscoveredDevice] = [:]
-        let deadline = Date().addingTimeInterval(timeout)
+        let passes = target == "255.255.255.255" ? 2 : 1
+        let totalPackets = max(packetCount, 1) * passes
+        let deadline = Date().addingTimeInterval(timeout * Double(passes))
         let interval = timeout / Double(max(packetCount, 1))
         var packetsSent = 0
         var nextSend = Date.distantPast
 
         while Date() < deadline {
             let now = Date()
-            if packetsSent < packetCount && now >= nextSend {
+            if packetsSent < totalPackets && now >= nextSend {
                 send(xorQuery, to: target, port: 9999, fd: fd)
                 send(aesQuery, to: target, port: 20002, fd: fd)
                 send(aesQuery, to: target, port: 20004, fd: fd)
@@ -123,7 +125,7 @@ public struct TapoDiscoveryService: Sendable {
                 nextSend = now.addingTimeInterval(interval)
             }
 
-            let waitUntil = packetsSent < packetCount ? min(nextSend, deadline) : deadline
+            let waitUntil = packetsSent < totalPackets ? min(nextSend, deadline) : deadline
             let waitMilliseconds = max(0, Int(waitUntil.timeIntervalSinceNow * 1000))
             var pollDescriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             let pollResult = poll(&pollDescriptor, 1, Int32(min(waitMilliseconds, 1000)))
@@ -132,7 +134,7 @@ public struct TapoDiscoveryService: Sendable {
             }
             if pollResult > 0, (pollDescriptor.revents & Int16(POLLIN)) != 0 {
                 if let response = receive(fd: fd), let parsed = try? parseResponse(response.data, host: response.host, port: response.port, keyPair: keyPair) {
-                    if discovered[parsed.host] == nil {
+                    if discovered[parsed.host] == nil || (discovered[parsed.host]?.encryptionType == .xor && parsed.encryptionType != .xor) {
                         discovered[parsed.host] = parsed
                     }
                 }
