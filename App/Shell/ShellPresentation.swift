@@ -276,6 +276,7 @@ struct DeviceSectionPresentation: Identifiable, Equatable {
     var emptyText: String?
     var footnoteText: String?
     var tiles: [DeviceTilePresentation]
+    var onlyFavouritesRemain = false
     var explicitID: String
 
     var id: String { explicitID }
@@ -406,6 +407,7 @@ enum ShellPresentationFactory {
                 ) : nil,
                 footnoteText: group.room == nil ? "Devices that are not assigned to a room." : nil,
                 tiles: tiles,
+                onlyFavouritesRemain: onlyFavouritesRemain,
                 explicitID: sectionID(for: group.key)
             )
         }
@@ -756,7 +758,7 @@ enum ShellPresentationFactory {
             return "Battery \(battery)%"
         }
         if device.supports(.camera) {
-            return "Status only"
+            return device.connectivity == .online ? "Online" : "No recent status"
         }
         return "State unknown"
     }
@@ -1173,7 +1175,7 @@ enum ShellPresentationFactory {
         let value = lightDevices.isEmpty
             ? "No light-capable devices"
             : "\(onDevices.count) of \(lightDevices.count) on"
-        var detail = lightDevices.isEmpty ? "Only light capabilities are counted; power-only plugs are not guessed." : nil
+        var detail = lightDevices.isEmpty ? "Plugs are not counted as lights." : nil
         if let attentionText = attentionDetail(attention: attention) {
             detail = [detail, attentionText].compactMap { $0 }.joined(separator: " · ")
         }
@@ -1270,7 +1272,7 @@ enum ShellPresentationFactory {
 
         return SummaryCapsulePresentation(
             kind: .securityCamera,
-            title: "Security & cameras",
+            title: "Security",
             valueText: value,
             detailText: securityDevices.isEmpty ? nil : countText(securityDevices.count),
             systemImageName: SymbolCatalog.spec(for: .camera).activeName,

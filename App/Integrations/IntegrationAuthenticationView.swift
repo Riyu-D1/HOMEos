@@ -1,3 +1,4 @@
+import HomeCore
 import SwiftUI
 
 /// Reusable interactive authentication surface. The one-time-code field is
@@ -53,7 +54,7 @@ struct IntegrationAuthenticationView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.sectionSpacing) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.tileSpacing) {
                 header
                 statusPanel
                 if showsInputControls {
@@ -61,6 +62,8 @@ struct IntegrationAuthenticationView: View {
                 }
                 actionsPanel
             }
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
             .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
             .padding(.vertical, Theme.Spacing.horizontalScreenMargin)
         }
@@ -75,7 +78,7 @@ struct IntegrationAuthenticationView: View {
                 .fontWeight(.semibold)
                 .foregroundColor(Theme.Colors.textPrimary.color)
                 .fixedSize(horizontal: false, vertical: true)
-            Text("Use secure fields for passwords, codes and tokens. HOMEos stores only the credentials each service requires in Keychain.")
+            Text("HOMEos keeps your sign-in details in Keychain on this iPad.")
                 .font(.callout)
                 .foregroundColor(Theme.Colors.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
@@ -85,9 +88,10 @@ struct IntegrationAuthenticationView: View {
     private var statusPanel: some View {
         HStack(alignment: .top, spacing: Theme.Spacing.controlRow) {
             Image(systemName: statusSymbolName)
-                .font(.system(size: Theme.Detail.symbolSize))
+                .font(.title2)
                 .foregroundColor(statusSymbolColor)
-                .frame(minWidth: Theme.HitTarget.minimum, minHeight: Theme.HitTarget.minimum)
+                .frame(width: Theme.HitTarget.minimum, height: Theme.HitTarget.minimum)
+                .background(Circle().fill(statusSymbolColor.opacity(0.1)))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(statusTitle)
@@ -132,13 +136,12 @@ struct IntegrationAuthenticationView: View {
                         Text("Username")
                             .font(.headline)
                             .foregroundColor(Theme.Colors.textPrimary.color)
-                        TextField("Username", text: username)
+                        TextField("Email address", text: username)
                             .textContentType(.username)
                             .keyboardType(.emailAddress)
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(minHeight: Theme.HitTarget.minimum)
+                            .signInField()
                             .disabled(isAuthenticating)
                             .accessibilityLabel("\(state.integrationName) username")
                             .accessibilityIdentifier("integrations.authentication.username")
@@ -147,10 +150,9 @@ struct IntegrationAuthenticationView: View {
                         Text("Password")
                             .font(.headline)
                             .foregroundColor(Theme.Colors.textPrimary.color)
-                        SecureField("Password", text: password)
+                        SecureField("Enter password", text: password)
                             .textContentType(.password)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(minHeight: Theme.HitTarget.minimum)
+                            .signInField()
                             .disabled(isAuthenticating)
                             .accessibilityLabel("\(state.integrationName) password")
                             .accessibilityIdentifier("integrations.authentication.password")
@@ -162,8 +164,7 @@ struct IntegrationAuthenticationView: View {
                             .foregroundColor(Theme.Colors.textPrimary.color)
                         SecureField("Refresh token", text: refreshToken)
                             .textContentType(.password)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(minHeight: Theme.HitTarget.minimum)
+                            .signInField()
                             .disabled(isAuthenticating)
                             .accessibilityLabel("Ring refresh token")
                             .accessibilityIdentifier("integrations.authentication.refreshToken")
@@ -182,8 +183,7 @@ struct IntegrationAuthenticationView: View {
                         .foregroundColor(Theme.Colors.textPrimary.color)
                     SecureField("Verification code", text: oneTimeCode)
                         .textContentType(.oneTimeCode)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(minHeight: Theme.HitTarget.minimum)
+                        .signInField()
                         .accessibilityLabel("\(state.integrationName) verification code")
                         .accessibilityIdentifier("integrations.authentication.oneTimeCode")
                 }
@@ -211,8 +211,8 @@ struct IntegrationAuthenticationView: View {
                         .accessibilityIdentifier("integrations.authentication.submitHint")
                 }
                 if let onSignInWithPhone, state.method == .usernamePassword {
-                    Button("Sign in with phone") {
-                        onSignInWithPhone()
+                    Button(action: onSignInWithPhone) {
+                        Label("Sign in with phone", systemImage: "qrcode")
                     }
                     .buttonStyle(.integrationAction(.secondary))
                     .accessibilityHint("Shows a QR code to type your details on a phone on the same Wi-Fi")
@@ -432,5 +432,71 @@ private struct AuthenticationMethodChooser: View {
             }
         }
         .accessibilityElement(children: .contain)
+    }
+}
+
+private struct SignInFieldModifier: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .padding(.horizontal, Theme.Spacing.tileInternalPadding)
+            .frame(minHeight: Theme.HitTarget.minimum, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                    .fill(Theme.Colors.tileOffFallback.color)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                    .strokeBorder(Theme.Colors.separator.color, lineWidth: Theme.Border.hairlineWidth)
+            )
+    }
+}
+
+private extension View {
+    func signInField() -> some View {
+        modifier(SignInFieldModifier())
+    }
+}
+
+/// Read-only sign-in appearance for visual review. Submitting does nothing and
+/// contacts no service.
+struct SampleSignInPreview: View {
+    @State private var username = ""
+    @State private var password = ""
+    @State private var oneTimeCode = ""
+    @State private var refreshToken = ""
+
+    private var state: IntegrationAuthenticationFlowState {
+        IntegrationAuthenticationFlowState(
+            integrationID: IntegrationID(rawValue: "sample.hive"),
+            integrationName: "Hive",
+            kind: .hive,
+            phase: .credentialEntry(prompt: nil)
+        )
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text("Sample preview. Nothing is sent to Hive.")
+                .font(.footnote)
+                .foregroundColor(Theme.Colors.textSecondary.color)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: 560)
+                .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
+                .padding(.top, Theme.Spacing.horizontalScreenMargin)
+                .accessibilityIdentifier("sample.signInPreview.notice")
+            IntegrationAuthenticationView(
+                state: state,
+                username: $username,
+                password: $password,
+                oneTimeCode: $oneTimeCode,
+                refreshToken: $refreshToken,
+                canSubmitCredentials: !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !password.isEmpty,
+                canSubmitOneTimeCode: false,
+                onSignInWithPhone: {}
+            )
+        }
+        .background(WallpaperBackground())
+        .accessibilityIdentifier("sample.signInPreview")
     }
 }

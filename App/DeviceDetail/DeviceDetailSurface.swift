@@ -46,6 +46,8 @@ struct DeviceDetailSurfaceModifier: ViewModifier {
             borderWidth = Theme.Border.hairlineWidth
         }
 
+        // Shape only the background. Masking the content also masks the
+        // camera's Metal layer, which must composite directly on device.
         return content
             .background(
                 ZStack {
@@ -60,7 +62,6 @@ struct DeviceDetailSurfaceModifier: ViewModifier {
                     )
                 }
             )
-            .clipShape(shape)
     }
 }
 

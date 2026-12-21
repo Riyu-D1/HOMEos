@@ -14,11 +14,16 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
         "stun:stun.l.google.com:19302"
     ]
 
-    /// One factory for the app's lifetime. Video is receive-only, so no
-    /// encoder factory is created.
+    /// One factory for the app's lifetime. The encoder factory is required even
+    /// though HOMEos never sends video: WebRTC builds the offer's video codec
+    /// list from it. A nil encoder advertises no H.264, so Ring can complete
+    /// ICE and keep-alives while the picture stays black.
     private static let factory: RTCPeerConnectionFactory = {
         RTCInitializeSSL()
-        return RTCPeerConnectionFactory(encoderFactory: nil, decoderFactory: RTCDefaultVideoDecoderFactory())
+        return RTCPeerConnectionFactory(
+            encoderFactory: RTCDefaultVideoEncoderFactory(),
+            decoderFactory: RTCDefaultVideoDecoderFactory()
+        )
     }()
 
     private var peerConnection: RTCPeerConnection?
@@ -26,6 +31,7 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
     private var videoTransceiver: RTCRtpTransceiver?
     private let lock = NSLock()
     private let frameCounter = FrameCountingRenderer()
+    private var renderers: [RTCVideoRenderer] = []
     private var localCandidateHandler: ((String, Int) -> Void)?
     private var connectionHandler: ((RingPeerConnectionEvent) -> Void)?
 
@@ -47,8 +53,28 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
         videoInit.direction = .recvOnly
         _ = peerConnection.addTransceiver(with: audioTrack, init: audioInit)
         videoTransceiver = peerConnection.addTransceiver(of: .video, init: videoInit)
+        preferRingH264(on: videoTransceiver)
         (videoTransceiver?.receiver.track as? RTCVideoTrack)?.add(frameCounter)
         self.peerConnection = peerConnection
+    }
+
+    /// Ring sends H.264 High profile (`profile-level-id=640029`). Prefer every
+    /// H.264 receiver codec, with that profile first when the factory lists it.
+    private func preferRingH264(on transceiver: RTCRtpTransceiver?) {
+        guard let transceiver else { return }
+        let codecs = Self.factory.rtpReceiverCapabilities(forKind: kRTCMediaStreamTrackKindVideo).codecs
+        let h264 = codecs.filter { $0.name.caseInsensitiveCompare("H264") == .orderedSame }
+        guard !h264.isEmpty else {
+            RingDiagnostics.log.info("live h264 codec missing from receiver capabilities")
+            return
+        }
+        let ordered = h264.sorted { lhs, rhs in
+            (lhs.parameters["profile-level-id"] == "640029") && rhs.parameters["profile-level-id"] != "640029"
+        }
+        // The NSError overload is not usable from Swift in this WebRTC build
+        // (the error argument imports as `()`). The one-argument call is the
+        // same preference write.
+        transceiver.setCodecPreferences(ordered)
     }
 
     func setHandlers(localCandidate: @escaping (String, Int) -> Void, connection: @escaping (RingPeerConnectionEvent) -> Void) {
@@ -59,11 +85,31 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
     }
 
     func attach(_ renderer: RTCVideoRenderer) {
-        (videoTransceiver?.receiver.track as? RTCVideoTrack)?.add(renderer)
+        if !renderers.contains(where: { $0 === renderer }) {
+            renderers.append(renderer)
+        }
+        bind(renderer, to: videoTransceiver?.receiver.track as? RTCVideoTrack)
     }
 
     func detach(_ renderer: RTCVideoRenderer) {
+        renderers.removeAll { $0 === renderer }
         (videoTransceiver?.receiver.track as? RTCVideoTrack)?.remove(renderer)
+    }
+
+    /// The receiver track created with the transceiver can be replaced once
+    /// Ring starts sending. Re-bind every renderer, including the frame counter.
+    private func bindRenderersToCurrentTrack() {
+        let track = videoTransceiver?.receiver.track as? RTCVideoTrack
+        bind(frameCounter, to: track)
+        for renderer in renderers {
+            bind(renderer, to: track)
+        }
+    }
+
+    private func bind(_ renderer: RTCVideoRenderer, to track: RTCVideoTrack?) {
+        guard let track else { return }
+        track.remove(renderer)
+        track.add(renderer)
     }
 
     /// Logs inbound video counters (no media content) so a black picture can
@@ -74,7 +120,7 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
         peerConnection?.statistics { report in
             for stats in report.statistics.values where stats.type == "inbound-rtp" && (stats.values["kind"] as? String) == "video" {
                 let value: (String) -> String = { key in stats.values[key].map { "\($0)" } ?? "nil" }
-                let line = "packets=\(value("packetsReceived")) bytes=\(value("bytesReceived")) framesReceived=\(value("framesReceived")) framesDecoded=\(value("framesDecoded")) keyFrames=\(value("keyFramesDecoded")) size=\(value("frameWidth"))x\(value("frameHeight")) decoder=\(value("decoderImplementation")) delivered=\(delivered.count) deliveredSize=\(delivered.size)"
+                let line = "packets=\(value("packetsReceived")) bytes=\(value("bytesReceived")) framesReceived=\(value("framesReceived")) framesDecoded=\(value("framesDecoded")) keyFrames=\(value("keyFramesDecoded")) size=\(value("frameWidth"))x\(value("frameHeight")) decoder=\(value("decoderImplementation")) delivered=\(delivered.count) deliveredSize=\(delivered.size) buffer=\(delivered.buffer)"
                 RingDiagnostics.log.info("live video \(line, privacy: .public)")
             }
         }
@@ -160,6 +206,11 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
         if let event { handler?(event) }
     }
 
+    func peerConnection(_ peerConnection: RTCPeerConnection, didStartReceivingOn transceiver: RTCRtpTransceiver) {
+        guard transceiver.mediaType == .video else { return }
+        bindRenderersToCurrentTrack()
+    }
+
     func peerConnection(_ peerConnection: RTCPeerConnection, didChange stateChanged: RTCSignalingState) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didAdd stream: RTCMediaStream) {}
     func peerConnection(_ peerConnection: RTCPeerConnection, didRemove stream: RTCMediaStream) {}
@@ -178,18 +229,23 @@ private final class FrameCountingRenderer: NSObject, RTCVideoRenderer, @unchecke
     private let lock = NSLock()
     private var count = 0
     private var size = CGSize.zero
+    private var buffer = "none"
 
     func setSize(_ size: CGSize) {
         lock.lock(); self.size = size; lock.unlock()
     }
 
     func renderFrame(_ frame: RTCVideoFrame?) {
-        guard frame != nil else { return }
-        lock.lock(); count += 1; lock.unlock()
+        guard let frame else { return }
+        let kind = frame.buffer is RTCCVPixelBuffer ? "cvpixel" : "other"
+        lock.lock()
+        count += 1
+        buffer = kind
+        lock.unlock()
     }
 
-    func snapshot() -> (count: Int, size: String) {
+    func snapshot() -> (count: Int, size: String, buffer: String) {
         lock.lock(); defer { lock.unlock() }
-        return (count, "\(Int(size.width))x\(Int(size.height))")
+        return (count, "\(Int(size.width))x\(Int(size.height))", buffer)
     }
 }

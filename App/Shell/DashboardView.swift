@@ -23,6 +23,29 @@ enum DashboardAccessibility {
     }
 }
 
+extension DeviceSectionPresentation {
+    func columnSpan(_ columns: Int) -> Int {
+        tiles.isEmpty ? columns : min(tiles.count, columns)
+    }
+}
+
+extension DashboardPresentation {
+    func sectionRows(columns: Int) -> [[DeviceSectionPresentation]] {
+        var rows: [[DeviceSectionPresentation]] = []
+        var remaining = 0
+        for section in [favourites] + rooms where !section.onlyFavouritesRemain {
+            let span = section.columnSpan(columns)
+            if span > remaining {
+                rows.append([])
+                remaining = columns
+            }
+            rows[rows.count - 1].append(section)
+            remaining -= span
+        }
+        return rows
+    }
+}
+
 /// Vertically scrolling Home dashboard. Room sidebar selections keep this full
 /// dashboard in place and move the scroll position to the requested room
 /// section rather than replacing it with a room-only mental model.
@@ -35,40 +58,21 @@ struct DashboardView: View {
     let ringMediaCoordinator: RingMediaCoordinator?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.sizeCategory) private var sizeCategory
     @State private var lastAnnouncedScrollTarget: String?
 
     var body: some View {
         GeometryReader { geometry in
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: Theme.Spacing.sectionSpacing) {
+                    VStack(alignment: .leading, spacing: gridOrientation == .portrait ? 3 * Theme.Spacing.baseGrid : Theme.Spacing.sectionSpacing) {
                         SummaryCapsulesView(
                             capsules: presentation.capsules,
                             availableWidth: geometry.size.width
                         )
                         .id("shell.dashboard.top")
 
-                        DeviceSectionView(
-                            section: presentation.favourites,
-                            availableWidth: geometry.size.width,
-                            orientation: gridOrientation,
-                            actions: actions,
-                            opensDetail: opensDetail,
-                            ringMediaCoordinator: ringMediaCoordinator
-                        )
-                        .id("shell.section.favourites")
-
-                        ForEach(presentation.rooms) { section in
-                            DeviceSectionView(
-                                section: section,
-                                availableWidth: geometry.size.width,
-                                orientation: gridOrientation,
-                                actions: actions,
-                                opensDetail: opensDetail,
-                                ringMediaCoordinator: ringMediaCoordinator
-                            )
-                            .id(section.explicitID)
-                        }
+                        sections(width: geometry.size.width)
 
                         if let emptyText = presentation.emptyText {
                             Text(emptyText)
@@ -97,7 +101,6 @@ struct DashboardView: View {
                     .padding(.bottom, Theme.Spacing.sectionSpacing)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .background(WallpaperBackground())
                 .onAppear {
                     // A room-focused destination is normally created as the
                     // direct result of a sidebar choice, so its initial jump
@@ -114,10 +117,42 @@ struct DashboardView: View {
         .accessibilityIdentifier("shell.dashboard")
     }
 
+    // Let small rooms share a row, preserving the same grid tracks as a
+    // full-width room. Eager section IDs keep sidebar jumps reachable.
+    private func sections(width: CGFloat) -> some View {
+        let columns = TileGridLayout.columnCount(
+            availableWidth: width, orientation: gridOrientation,
+            isAccessibilityTextSize: TileGridLayout.isAccessibilityTextSize(sizeCategory)
+        )
+        let track = TileGridLayout.tileWidth(availableWidth: width, columns: columns)
+        let rows = presentation.sectionRows(columns: columns)
+        return ForEach(rows, id: \.first?.id) { row in
+            HStack(alignment: .top, spacing: Theme.Spacing.tileSpacing) {
+                ForEach(row) { section in
+                    let span = section.columnSpan(columns)
+                    let sectionWidth = track * CGFloat(span) + Theme.Spacing.tileSpacing * CGFloat(span - 1)
+                    DeviceSectionView(
+                        section: section,
+                        availableWidth: sectionWidth + 2 * Theme.Spacing.horizontalScreenMargin,
+                        orientation: gridOrientation,
+                        actions: actions,
+                        opensDetail: opensDetail,
+                        ringMediaCoordinator: ringMediaCoordinator
+                    )
+                    .frame(width: sectionWidth)
+                    .id(section.id)
+                }
+            }
+        }
+    }
+
     private func scrollToFocusedRoom(proxy: ScrollViewProxy, announcesJump: Bool) {
         // Let the destination layout materialize first. The scroll is a direct
         // navigation jump, not decorative scroll-jacking or continuous motion.
-        let targetID = focusRoom.map(ShellPresentationFactory.sectionID(for:)) ?? "shell.dashboard.top"
+        let room = presentation.rooms.first { $0.key == focusRoom }
+        let targetID = room?.onlyFavouritesRemain == true
+            ? presentation.favourites.id
+            : (room?.id ?? "shell.dashboard.top")
         DispatchQueue.main.async {
             if DashboardAccessibility.disablesScrollAnimation(reduceMotion: reduceMotion) {
                 var transaction = Transaction()

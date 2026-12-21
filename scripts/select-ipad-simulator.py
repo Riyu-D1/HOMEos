@@ -89,8 +89,57 @@ def create_ipad_device():
     return None
 
 
+def create_preferred_device():
+    """Create the 1024×768 iPad mini 5 on the newest runtime that still offers it.
+
+    Newer runtimes can drop that device type. An existing newer iPad must not
+    hide the exact size this app is laid out for.
+    """
+    runtimes_data = simctl_json("list", "runtimes", "-j")
+    runtimes = [
+        runtime
+        for runtime in runtimes_data.get("runtimes", [])
+        if runtime.get("isAvailable") and "SimRuntime.iOS-" in runtime.get("identifier", "")
+    ]
+    runtimes.sort(key=lambda runtime: version_key(runtime.get("version", "0")), reverse=True)
+    for runtime in runtimes:
+        match = next(
+            (
+                device_type
+                for device_type in runtime.get("supportedDeviceTypes", [])
+                if device_type.get("identifier") == PREFERRED_DEVICE_TYPE
+            ),
+            None,
+        )
+        if match is None:
+            continue
+        return subprocess.check_output(
+            [
+                "xcrun",
+                "simctl",
+                "create",
+                PREFERRED_DEVICE_NAME,
+                match["identifier"],
+                runtime["identifier"],
+            ],
+            text=True,
+        ).strip()
+    return None
+
+
 def main():
     candidates = available_ipad_devices()
+    preferred = [candidate for candidate in candidates if candidate[0]]
+    if preferred:
+        preferred.sort()
+        print(preferred[-1][3])
+        return 0
+
+    created = create_preferred_device()
+    if created:
+        print(created)
+        return 0
+
     if candidates:
         candidates.sort()
         print(candidates[-1][3])

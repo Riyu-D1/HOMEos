@@ -132,7 +132,6 @@ struct PillSlider: View {
                 track(width: geometry.size.width)
             }
             .frame(
-                minWidth: Theme.PillSlider.minimumWidth,
                 maxWidth: .infinity,
                 minHeight: Theme.PillSlider.height,
                 maxHeight: Theme.PillSlider.height
@@ -167,7 +166,7 @@ struct PillSlider: View {
         return ZStack(alignment: .leading) {
             shape.fill(Theme.Colors.tileOffFallback.color)
             shape
-                .fill(usesAccentFill ? accentColor.color : Theme.Colors.tileOffPressedFallback.color)
+                .fill(usesAccentFill ? accentColor.color.opacity(0.45) : Theme.Colors.tileOffPressedFallback.color)
                 .frame(width: max(fillWidth, 0))
             shape.strokeBorder(borderColor.color, lineWidth: borderWidth)
 

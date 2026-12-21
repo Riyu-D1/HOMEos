@@ -143,6 +143,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
             }
         }
         .listStyle(SidebarListStyle())
+        .accentColor(Theme.StateColors.warning.color)
         .frame(width: ShellLayout.sidebarWidth)
         .background(SidebarWidthConfigurator())
         .navigationTitle("HOMEos")
@@ -185,6 +186,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
             }
         } else {
             Label(title, systemImage: systemImage)
+                .font(.body.weight(.medium))
         }
     }
 
@@ -204,7 +206,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
     private func roomDestinationLabel(_ room: SidebarRoomPresentation) -> some View {
         if usesAccessibilitySidebarLayout {
             VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
-                Image(systemName: "square.grid.2x2")
+                Image(systemName: room.key == .unassigned ? "tray" : "square.grid.2x2")
                     .accessibilityHidden(true)
                 Text(room.title)
                     .multilineTextAlignment(.leading)
@@ -218,14 +220,14 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
             Label {
                 HStack {
                     Text(room.title)
-                        .lineLimit(1)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: Theme.Spacing.headerToContent)
                     Text(room.countText)
                         .font(.footnote)
                         .foregroundColor(Theme.Colors.textSecondary.color)
                 }
             } icon: {
-                Image(systemName: "square.grid.2x2")
+                Image(systemName: room.key == .unassigned ? "tray" : "square.grid.2x2")
             }
         }
     }
@@ -242,10 +244,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                 opensDetail: openDevice,
                 ringMediaCoordinator: ringMediaCoordinator
             )
-            // The merged overlay measures the exact rendered bar and reserves
-            // that bottom inset itself. Dashboard content no longer carries a
-            // hand-maintained seam or a second copy of Ask UI state.
-            .askHomeCommandBarOverlay(
+            .withAskHomeBar(
                 coordinator: askHomeCoordinator,
                 onShowActivity: {
                     selection = .activity

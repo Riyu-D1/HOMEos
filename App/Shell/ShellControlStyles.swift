@@ -25,9 +25,7 @@ struct ShellSecondaryButtonStyle: ButtonStyle {
     }
 }
 
-/// Filled primary action used sparingly in transitional detail surfaces. The
-/// system accent keeps it recognisably operable while the shell avoids adding
-/// a new owner colour token for this temporary control.
+/// Invert the surface and text pair for strong contrast in both appearances.
 struct ShellPrimaryButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.isEnabled) private var isEnabled
@@ -35,12 +33,12 @@ struct ShellPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.headline)
-            .foregroundColor(.white)
+            .foregroundColor(Theme.Colors.surface.color)
             .padding(.horizontal, Theme.Spacing.controlRow)
             .frame(minHeight: Theme.HitTarget.minimum)
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
-                    .fill(Color.accentColor.opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1) : 0.45))
+                    .fill(Theme.Colors.textPrimary.color.opacity(isEnabled ? (configuration.isPressed ? 0.78 : 1) : 0.45))
             )
             .scaleEffect(PressFeedbackScale.resolve(isPressed: configuration.isPressed && isEnabled, reduceMotion: reduceMotion))
             .animation(PressFeedbackTiming.resolve(reduceMotion: reduceMotion).animation, value: configuration.isPressed)

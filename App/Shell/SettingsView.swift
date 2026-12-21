@@ -28,7 +28,7 @@ struct SettingsView<DiagnosticsContent: View>: View {
                     if isSampleMode {
                         SettingsTextRow(
                             title: "Sample UI mode",
-                            detail: "The dashboard is showing deterministic read-only sample values for UI validation. Diagnostics still uses the real HOMEos runtime."
+                            detail: "Devices are read-only samples. Diagnostics shows the actual app status."
                         )
                     }
                 }
@@ -47,7 +47,7 @@ struct SettingsView<DiagnosticsContent: View>: View {
                     settingsSection(title: "Ask HOMEos") {
                         SettingsTextRow(
                             title: "AI provider",
-                            detail: "AI provider settings are unavailable in sample UI mode. No provider, model, endpoint or key change can be made here."
+                            detail: "AI provider settings are unavailable in sample UI mode."
                         )
                         .accessibilityIdentifier("settings.aiProvider.sampleNotice")
                     }
@@ -57,7 +57,7 @@ struct SettingsView<DiagnosticsContent: View>: View {
                     if startupError != nil {
                         SettingsTextRow(
                             title: "Startup failed",
-                            detail: "HOMEos could not start. Diagnostics contains technical detail when it is available; raw errors are not echoed here."
+                            detail: "Open Diagnostics for startup details."
                         )
                     } else if startupMessage != nil {
                         SettingsTextRow(
@@ -67,7 +67,7 @@ struct SettingsView<DiagnosticsContent: View>: View {
                     } else {
                         SettingsTextRow(
                             title: "Starting",
-                            detail: "HOMEos is starting. No realtime availability is implied."
+                            detail: "Preparing your home…"
                         )
                     }
                 }
@@ -87,6 +87,7 @@ struct SettingsView<DiagnosticsContent: View>: View {
             .padding(.bottom, Theme.Spacing.sectionSpacing)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.bottom, Theme.Spacing.controlRow)
         .background(WallpaperBackground())
         .navigationTitle("Settings")
         .accessibilityIdentifier("shell.settings")
@@ -183,20 +184,29 @@ private struct WallpaperPicker: View {
     @AppStorage(Theme.Wallpaper.Option.defaultsKey) private var selection = Theme.Wallpaper.Option.daylight.rawValue
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: Theme.Spacing.tileSpacing)], alignment: .leading, spacing: Theme.Spacing.tileSpacing) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: Theme.Spacing.tileSpacing)], alignment: .leading, spacing: Theme.Spacing.tileSpacing) {
             ForEach(Theme.Wallpaper.Option.allCases) { option in
                 let isSelected = option.rawValue == selection
                 Button {
                     selection = option.rawValue
                 } label: {
                     VStack(alignment: .leading, spacing: 8) {
-                        RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
-                            .fill(option.linearGradient)
+                        option.artwork
                             .frame(height: 72)
+                            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
                                     .stroke(isSelected ? Theme.Colors.textPrimary.color : Theme.Colors.separator.color, lineWidth: isSelected ? 3 : 1)
                             )
+                            .overlay(alignment: .topTrailing) {
+                                if isSelected {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .font(.body)
+                                        .foregroundColor(Theme.Colors.textPrimary.color)
+                                        .padding(8)
+                                        .accessibilityHidden(true)
+                                }
+                            }
                         Text(option.title)
                             .font(.subheadline.weight(isSelected ? .semibold : .regular))
                             .foregroundColor(Theme.Colors.textPrimary.color)

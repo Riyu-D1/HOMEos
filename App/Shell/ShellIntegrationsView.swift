@@ -179,7 +179,7 @@ private struct LiveShellIntegrationDetailView<DiagnosticsContent: View>: View {
                     .font(.headline)
                     .foregroundColor(Theme.Colors.textPrimary.color)
                     .multilineTextAlignment(.center)
-                Text("Return to Integrations to see the current authoritative list.")
+                Text("Go back to Integrations to see connected services.")
                     .font(.body)
                     .foregroundColor(Theme.Colors.textSecondary.color)
                     .multilineTextAlignment(.center)

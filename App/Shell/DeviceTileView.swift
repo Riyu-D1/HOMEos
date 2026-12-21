@@ -133,31 +133,38 @@ struct DeviceTileView: View {
         VStack(alignment: .leading, spacing: 0) {
             // Reserves the owner-required 22 pt symbol row. The visible symbol
             // itself is supplied by the sibling detail affordance above.
-            Color.clear
-                .frame(height: Theme.Tile.symbolSize)
-            Spacer()
-                .frame(height: 10)
+            // Flexible space below it sits the name and state on the bottom
+            // edge, which is how an Apple Home tile reads at a glance.
+            HStack {
+                Spacer(minLength: 0)
+                if let badge = statusBadge {
+                    Image(systemName: badge)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(textResolution.secondaryText.color)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(height: Theme.Tile.symbolSize + Theme.Spacing.baseGrid)
+            Spacer(minLength: Theme.Spacing.headerToContent)
             if let mediaContent, let resolvedMediaContent = mediaContent(textResolution.secondaryText.color) {
                 resolvedMediaContent
                 Spacer()
-                    .frame(height: 10)
+                    .frame(height: 8)
             }
             Text(tile.device.name)
                 .font(.headline)
                 .foregroundColor(textResolution.primaryText.color)
                 .lineLimit(nil)
                 .multilineTextAlignment(.leading)
-                .frame(minHeight: 44, alignment: .topLeading)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer()
                 .frame(height: 4)
             stateLine
-            Spacer(minLength: 0)
         }
         .padding(Theme.Spacing.tileInternalPadding)
         .frame(
             maxWidth: .infinity,
-            minHeight: Theme.Tile.minimumHeight,
+            minHeight: Theme.Tile.minimumHeight + Theme.Spacing.horizontalScreenMargin,
             alignment: .topLeading
         )
     }
@@ -178,6 +185,15 @@ struct DeviceTileView: View {
         }
     }
 
+    private var statusBadge: String? {
+        switch tile.availability {
+        case .offline: return "wifi.slash"
+        case .stale: return "clock"
+        case .unsupported, .unknown: return "questionmark.circle"
+        case .current: return tile.isFavourite ? "star.fill" : nil
+        }
+    }
+
     private var detailAffordance: some View {
         Button(action: opensDetail) {
             ZStack(alignment: .topLeading) {
@@ -186,8 +202,10 @@ struct DeviceTileView: View {
                     .symbolRenderingMode(tile.symbolSpec.renderingGuidance.renderingMode)
                     .font(.system(size: Theme.Tile.symbolSize))
                     .foregroundColor(accentColor.color)
-                    .padding(.top, Theme.Spacing.tileInternalPadding)
-                    .padding(.leading, Theme.Spacing.tileInternalPadding)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(accentColor.color.opacity(tile.visualState.presentsActive ? 0.18 : 0.08)))
+                    .padding(.top, Theme.Spacing.baseGrid)
+                    .padding(.leading, Theme.Spacing.baseGrid)
             }
             .frame(width: Theme.HitTarget.minimum, height: Theme.HitTarget.minimum)
             .contentShape(Rectangle())

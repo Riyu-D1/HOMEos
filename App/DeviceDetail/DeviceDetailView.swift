@@ -51,6 +51,8 @@ struct DeviceDetailView: View {
     /// is injected as a view so this reusable capability surface still has no
     /// knowledge of Ring helpers or media backends.
     let additionalMediaContent: AnyView?
+    let footer: String?
+    @Environment(\.sizeCategory) private var sizeCategory
 
     @Environment(\.colorScheme) private var colorScheme
     /// Detail-root ownership of automation editor presentation. The `.sheet`
@@ -75,7 +77,8 @@ struct DeviceDetailView: View {
         onPresentAutomationDeletion: @escaping (AutomationDeletionRequest) -> Void = { _ in },
         onRetryFailure: (() -> Void)? = nil,
         onDismissFailure: (() -> Void)? = nil,
-        additionalMediaContent: AnyView? = nil
+        additionalMediaContent: AnyView? = nil,
+        footer: String? = nil
     ) {
         self.device = device
         self.roomName = roomName
@@ -93,58 +96,100 @@ struct DeviceDetailView: View {
         self.onRetryFailure = onRetryFailure
         self.onDismissFailure = onDismissFailure
         self.additionalMediaContent = additionalMediaContent
+        self.footer = footer
     }
 
     private var sections: [DeviceDetailSectionPlan] {
         DeviceDetailSectionPlanner.plan(device: device)
     }
 
+    private var automationSections: [DeviceDetailSectionPlan] {
+        sections.filter { [.deviceSchedule, .countdownTimer, .awayMode].contains($0.kind) }
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Detail.controlGroupSpacing) {
-                header
-                availabilityBanner
-                if let failureCopy = executionState.failureCopy {
-                    CommandFailureCopy(
-                        copy: failureCopy,
-                        retry: onRetryFailure,
-                        dismiss: onDismissFailure
-                    )
-                }
-                if let additionalMediaContent {
-                    additionalMediaContent
-                }
-                if sections.isEmpty {
-                    emptyCapabilitiesCopy
-                } else {
-                    ForEach(sections) { section in
-                        DeviceDetailSectionView(
-                            device: device,
-                            plan: section,
-                            integrationKind: integrationKind,
-                            events: events,
-                            executionState: executionState,
-                            formatters: formatters,
-                            now: now,
-                            onPropose: onPropose,
-                            scheduleEntry: section.kind == .thermostat
-                                ? scheduleEntries.first { $0.kind == .heating }
-                                : (section.kind == .hotWater ? scheduleEntries.first { $0.kind == .hotWater } : nil),
-                            onOpenSchedule: onOpenSchedule,
-                            automation: automation,
-                            onAutomationIntent: onAutomationIntent,
-                            onPresentAutomationEditor: { draft in
-                                automationEditorDraft = draft
-                            },
-                            onPresentAutomationDeletion: onPresentAutomationDeletion
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Spacing.horizontalScreenMargin) {
+                    if sizeCategory <= .extraLarge,
+                       DeviceDetailPresentation.availability(device: device, now: now).level == .online {
+                        HStack(alignment: .top, spacing: Theme.Spacing.controlRow) {
+                            header
+                            availabilityBanner
+                                .frame(maxWidth: 190, alignment: .leading)
+                        }
+                    } else {
+                        header
+                        availabilityBanner
+                    }
+                    if let failureCopy = executionState.failureCopy {
+                        CommandFailureCopy(
+                            copy: failureCopy,
+                            retry: onRetryFailure,
+                            dismiss: onDismissFailure
                         )
                     }
+                    if let additionalMediaContent {
+                        additionalMediaContent
+                    }
+                    if sections.isEmpty {
+                        emptyCapabilitiesCopy
+                    } else {
+                        ForEach(sections) { section in
+                            if section.id == automationSections.first?.id, automationSections.count > 1 {
+                                LazyVGrid(columns: [GridItem(.adaptive(minimum: sizeCategory.isAccessibilityCategory ? 280 : 140),
+                                                             spacing: Theme.Spacing.controlRow)]) {
+                                    ForEach(automationSections) { target in
+                                        Button {
+                                            proxy.scrollTo("control.\(target.id)", anchor: .top)
+                                        } label: {
+                                            Text(target.title)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                                .frame(maxWidth: .infinity)
+                                        }
+                                        .buttonStyle(.homeosDetail(.normal))
+                                        .accessibilityIdentifier("deviceDetail.jump.\(target.id)")
+                                        .accessibilityHint("Scroll to \(target.title)")
+                                    }
+                                }
+                                .padding(.bottom, Theme.Spacing.controlRow)
+                            }
+                            DeviceDetailSectionView(
+                                device: device,
+                                plan: section,
+                                integrationKind: integrationKind,
+                                events: events,
+                                executionState: executionState,
+                                formatters: formatters,
+                                now: now,
+                                onPropose: onPropose,
+                                scheduleEntry: section.kind == .thermostat
+                                    ? scheduleEntries.first { $0.kind == .heating }
+                                    : (section.kind == .hotWater ? scheduleEntries.first { $0.kind == .hotWater } : nil),
+                                onOpenSchedule: onOpenSchedule,
+                                automation: automation,
+                                onAutomationIntent: onAutomationIntent,
+                                onPresentAutomationEditor: { draft in
+                                    automationEditorDraft = draft
+                                },
+                                onPresentAutomationDeletion: onPresentAutomationDeletion
+                            )
+                            .id("control.\(section.id)")
+                        }
+                    }
+                    if let footer {
+                        Text(footer)
+                            .font(.footnote)
+                            .foregroundColor(Theme.Colors.textSecondary.color)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
+                .padding(Theme.Detail.outerPadding)
+                .padding(.bottom, Theme.Spacing.sectionSpacing)
             }
-            .padding(Theme.Detail.outerPadding)
         }
+        .padding(.bottom, Theme.Spacing.horizontalScreenMargin)
         .accessibilityIdentifier("deviceDetail.scroll")
-        .deviceDetailSurface()
         // Local draft state (colour/boost/hot-water adjustments) belongs to
         // this device identity. If a future shell reuses the same detail view
         // structural position for another device, SwiftUI must recreate those
@@ -206,6 +251,7 @@ struct DeviceDetailView: View {
                 .font(.system(size: Theme.Detail.symbolSize))
                 .foregroundColor(accentColor.color)
                 .frame(width: Theme.HitTarget.minimum, height: Theme.HitTarget.minimum)
+                .background(Circle().fill(accentColor.color.opacity(0.12)))
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {

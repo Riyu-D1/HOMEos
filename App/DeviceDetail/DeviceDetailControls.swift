@@ -121,39 +121,50 @@ struct PowerControl: View {
 
     @Environment(\.colorScheme) private var colorScheme
 
+    @Environment(\.sizeCategory) private var sizeCategory
+
     private var currentPower: Bool? {
         DeviceStateReader.bool(device, .power)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
-            HStack(spacing: Theme.Spacing.headerToContent) {
-                Image(systemName: SymbolCatalog.spec(for: .power).activeName)
-                    .foregroundColor(powerAccentColor.color)
-                Text(statusCopy)
-                    .font(.callout)
-                    .foregroundColor(Theme.Colors.textPrimary.color)
-            }
-
-            if !capability.isWritable {
-                Label("Power control is read-only on this device.", systemImage: SymbolCatalog.status.information.activeName)
-                    .font(.body)
-                    .foregroundColor(Theme.Colors.textSecondary.color)
-            } else if let currentPower {
-                powerButton(targetOn: !currentPower, primary: true)
+            if let currentPower, capability.isWritable, !TileGridLayout.isAccessibilityTextSize(sizeCategory) {
+                HStack(spacing: Theme.Spacing.controlRow) {
+                    powerStatus
+                    powerButton(targetOn: !currentPower, primary: true)
+                }
             } else {
-                Text("State unknown. Choose the power action you want to propose.")
-                    .font(.footnote)
-                    .foregroundColor(Theme.Colors.textSecondary.color)
-                powerButton(targetOn: true, primary: true)
-                powerButton(targetOn: false, primary: false)
+                powerStatus
+                expandedActions
             }
-
-            Text(DeviceDetailPresentation.updatedContext(device: device, now: now))
-                .font(.footnote)
-                .foregroundColor(Theme.Colors.textSecondary.color)
         }
         .disabled(executionState.isExecuting)
+    }
+
+    private var powerStatus: some View {
+        Text(statusCopy)
+            .font(.headline)
+            .foregroundColor(powerAccentColor.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var expandedActions: some View {
+        if !capability.isWritable {
+            Label("Power control is read-only on this device.", systemImage: SymbolCatalog.status.information.activeName)
+                .font(.body)
+                .foregroundColor(Theme.Colors.textSecondary.color)
+        } else if let currentPower {
+            powerButton(targetOn: !currentPower, primary: true)
+        } else {
+            Text("State unknown. Choose the power action you want to propose.")
+                .font(.footnote)
+                .foregroundColor(Theme.Colors.textSecondary.color)
+            powerButton(targetOn: true, primary: true)
+            powerButton(targetOn: false, primary: false)
+        }
     }
 
     private var statusCopy: String {
@@ -169,9 +180,15 @@ struct PowerControl: View {
     }
 
     private var powerAccentColor: SRGBColor {
-        ThemeAppearance(colorScheme: colorScheme) == .dark
-            ? Theme.Accents.plugs.onDarkSurface
-            : Theme.Accents.plugs.onLightSurface
+        let accent: Theme.CategoryAccent
+        switch DeviceDetailSectionPlanner.category(for: device) {
+        case .lights: accent = Theme.Accents.lights
+        case .climateHeating: accent = Theme.Accents.climateHeating
+        case .securityCamera: accent = Theme.Accents.securityCamera
+        case .plugs: accent = Theme.Accents.plugs
+        case .neutral: accent = Theme.Accents.neutral
+        }
+        return ThemeAppearance(colorScheme: colorScheme) == .dark ? accent.onDarkSurface : accent.onLightSurface
     }
 
     private func powerButton(targetOn: Bool, primary: Bool) -> some View {
@@ -277,9 +294,6 @@ struct ColorTemperatureControl: View {
                     formatters: formatters
                 ))
             }
-            Text("Brightness stays controlled separately; it is never combined into this colour-temperature command.")
-                .font(.footnote)
-                .foregroundColor(Theme.Colors.textSecondary.color)
         }
     }
 }

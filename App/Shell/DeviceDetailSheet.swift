@@ -109,7 +109,12 @@ struct DeviceDetailSheet: View {
             )
         }
         if detail.sampleNotice != nil, detail.integrationKind == .ring {
-            return AnyView(RingSampleCameraMediaNotice())
+            return AnyView(
+                VStack(alignment: .leading, spacing: Theme.Detail.controlGroupSpacing) {
+                    RingSampleLiveStage(device: detail.device)
+                    RingSampleCameraMediaNotice()
+                }
+            )
         }
         return nil
     }
@@ -117,6 +122,7 @@ struct DeviceDetailSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             chrome
+            Divider()
             DeviceDetailView(
                 device: detail.device,
                 roomName: detail.roomName,
@@ -144,11 +150,12 @@ struct DeviceDetailSheet: View {
                 onDismissFailure: detail.commandFailure == nil ? nil : {
                     dismissCommandFailure()
                 },
-                additionalMediaContent: ringMediaContent
+                additionalMediaContent: ringMediaContent,
+                footer: Self.favouriteFootnote
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.Colors.surface.color.ignoresSafeArea())
+        .deviceDetailSurface()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shell.detail")
         .alert(item: $activeAlert, content: makeAlert)
@@ -248,11 +255,6 @@ struct DeviceDetailSheet: View {
                 }
             }
 
-            Text(Self.favouriteFootnote)
-                .font(.footnote)
-                .foregroundColor(Theme.Colors.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-
             if let sampleNotice = detail.sampleNotice {
                 Text(sampleNotice)
                     .font(.footnote)
@@ -264,24 +266,27 @@ struct DeviceDetailSheet: View {
         .padding(.horizontal, Theme.Detail.outerPadding)
         .padding(.top, Theme.Spacing.controlRow)
         .padding(.bottom, Theme.Spacing.headerToContent)
-        .background(Theme.Colors.surface.color)
     }
 
     private var doneButton: some View {
         Button("Done") {
             presentationMode.wrappedValue.dismiss()
         }
-        .buttonStyle(.shellSecondary)
+        .buttonStyle(.shellPrimary)
         .accessibilityIdentifier("shell.detail.done")
     }
 
     private var favouriteButton: some View {
-        Button(detail.isFavourite ? "Remove favourite" : "Add favourite") {
+        Button {
             guard !actions.isReadOnly else {
                 activeAlert = .sampleReadOnly
                 return
             }
             _ = actions.toggleFavourite(detail.id)
+        } label: {
+            Label(detail.isFavourite ? "Remove favourite" : "Add favourite",
+                  systemImage: detail.isFavourite ? "star.fill" : "star")
+                .fixedSize(horizontal: false, vertical: true)
         }
         .buttonStyle(.shellSecondary)
         .accessibilityIdentifier("shell.detail.favourite.\(detail.id.rawValue)")

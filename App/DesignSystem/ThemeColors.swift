@@ -111,6 +111,9 @@ extension Theme {
             case sage
             case graphite
             case sand
+            case coast
+            case rose
+            case alpine
 
             static let defaultsKey = "homeos.wallpaper"
 
@@ -123,6 +126,9 @@ extension Theme {
                 case .sage: return "Sage"
                 case .graphite: return "Graphite"
                 case .sand: return "Sand"
+                case .coast: return "Coast"
+                case .rose: return "Rose"
+                case .alpine: return "Alpine"
                 }
             }
 
@@ -149,6 +155,24 @@ extension Theme {
                         DynamicColorValue(lightHex: "#F2F2F2", darkHex: "#15161A"),
                         DynamicColorValue(lightHex: "#E3E1DE", darkHex: "#1C1B1A")
                     ]
+                case .coast:
+                    colors = [
+                        DynamicColorValue(lightHex: "#B7DCEF", darkHex: "#092039"),
+                        DynamicColorValue(lightHex: "#F8EFDF", darkHex: "#192E37"),
+                        DynamicColorValue(lightHex: "#A9DEDA", darkHex: "#073032")
+                    ]
+                case .rose:
+                    colors = [
+                        DynamicColorValue(lightHex: "#E1D2F4", darkHex: "#261738"),
+                        DynamicColorValue(lightHex: "#FFDCD5", darkHex: "#381D29"),
+                        DynamicColorValue(lightHex: "#F6C6BD", darkHex: "#301716")
+                    ]
+                case .alpine:
+                    colors = [
+                        DynamicColorValue(lightHex: "#C1D2ED", darkHex: "#101731"),
+                        DynamicColorValue(lightHex: "#E3E9FD", darkHex: "#1F2942"),
+                        DynamicColorValue(lightHex: "#BFDCC7", darkHex: "#122A26")
+                    ]
                 case .sand:
                     colors = [
                         DynamicColorValue(lightHex: "#F2E6D6", darkHex: "#1E1712"),
@@ -160,10 +184,12 @@ extension Theme {
             }
 
             var linearGradient: LinearGradient {
+                // A gentle diagonal reads as a room wash rather than three
+                // stacked bands. It stays static: no animation and no image.
                 LinearGradient(
                     gradient: Gradient(stops: stops.map { Gradient.Stop(color: $0.color.color, location: $0.location) }),
-                    startPoint: .top,
-                    endPoint: .bottom
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
                 )
             }
         }

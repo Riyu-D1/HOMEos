@@ -1,10 +1,58 @@
 # HOMEos handoff
 
-Last updated: 2026-12-16
+Last updated: 2026-12-20
 
 This repository is the complete handoff source for the next session. Do not rely on local files outside the repo. The user's product constraints remain authoritative: native Swift only, iPad mini 4/A8/2 GB RAM, iPadOS 15 deployment target, no server or bridge, no web-view UI.
 
-## Current state — 2026-12-17 final pass (PRs #90–#100)
+## Current state — 2026-12-20 wall panel
+
+Branch `codex/mini-wall-panel` starts at PR #102 (`a1d9aff`) on `main` (`22d2217`). The PR against main includes that commit. Its H.264 preference, unmasked Metal renderer, simulator sample-buffer path and frame/buffer diagnostics are unchanged. The shared detail surface rounds only its background so it cannot mask the renderer.
+
+### Implemented
+
+- Room sections share grid tracks in dashboard order. The sidebar jumps to Favourites for rooms containing only favourites. Accessibility sizes use one column. Tile symbols still open detail, light bodies open controls, plug bodies toggle and long presses show the menu.
+- Ask and the dashboard share one vertical stack. The bar owns its height and proposals scroll as a unit. The device sheet keeps Done accessible above its scroll view, moves the favourites note to the end and adds links between automation sections.
+- The picker previews eight static light/dark palettes including Coast, Alpine and Rose. The screenshot harness sets a launch-only palette to avoid picking up saved preferences. See section 6 of `docs/licenses.md` for design references.
+- Sign-in, integration health and actions, startup, settings and activity use shorter copy and clearer grouping. The phone QR protocol, kiosk dimming and backend command paths are unchanged.
+
+### Verification
+
+- `swift test` passed 356 tests. The HOMEos scheme passed 456 app tests and 22 UI tests on the iPad mini 5 simulator running iOS 26.3. The full scheme run preceded the last four-point portrait row spacing adjustment.
+- After that adjustment, `./scripts/capture-visual-screenshots.sh landscape-light portrait-light landscape-dark` exported 22 images. Reviewed all three passes at 1024×768 or 768×1024 points. The initial room headings clear Ask and the complete Colour temperature control and automation links fit in the light sheet. The Ask screenshot shows focus without visible software keys. The UI test checks keyboard clearance separately.
+- `./scripts/build-unsigned-ipa.sh` built `build/unsigned-ipa/HOMEos-unsigned.ipa` (11,628,843 bytes). ZIP integrity passed. The app declares iOS 15.0 and embeds WebRTC.
+
+Only simulator and fixture evidence applies to this pass. No live device commands or Ring streams. Ask the owner in the terminal before either. Real Ring playback, QR handoff from a phone, physical iPadOS 15.8 layout and interaction, A8 frame rate, memory, thermal behaviour and long-running kiosk stability remain unverified.
+
+## Previous state — 2026-12-18 ship polish
+
+Labels: **drafted** = researched/designed only; **implemented** = in this branch with unit or simulator evidence; **verified live** = exercised read-only against the owner's real accounts/devices; **verified on iPad** = exercised on the physical iPad mini 4. Nothing is verified on iPad yet.
+
+- Starting point: `main` at `22d2217` (PR #101 frame counters, no ticket text in logs).
+- This branch polishes the Apple Home shell and fixes two frontend defects found in the iPad mini 5 simulator (1024×768 points): the Ask bar covered the last tile row, and Ring live view could connect with a black picture.
+- Design references read, not copied: Nutlope/hallmark (MIT), heydamir/unslop (CC BY 4.0), elayadesign/ai-design-skills (MIT). Native Home dashboards inspected and not linked because they need iPadOS 17+: kuscholar/HomeViewPad, kochj23/HomekitControl. Recorded in `docs/licenses.md`.
+- Simulator evidence is from an iPad mini 5-size device (2048×1536 pixels, 1024×768 points) on the newest runtime that still offers that device type. iOS 27.2 on this machine does not include the iPad mini 5 type; `scripts/select-ipad-simulator.py` now creates that size on the newest runtime that supports it instead of picking a newer, different-sized iPad.
+
+### UI and frontend changes
+
+- Dashboard tiles keep the icon at the top and sit the name and state on the bottom edge.
+- Summary capsules lead with the status value. Empty-lights copy is “Plugs are not counted as lights.” A camera with no other reading says “Online” or “No recent status” instead of “Status only”.
+- Wallpapers use the same three static stops on a gentle diagonal. The settings picker marks the selected swatch.
+- The Ask bar uses `safeAreaInset`, so the last tile row scrolls clear of it in landscape and portrait. The previous bottom overlay drew the bar over that row.
+- Light detail uses the lights accent for power, not the plug accent. Sign-in fields use the same radius and fill as the rest of the shell. Sample mode can show that form with `--sample-sign-in-preview`; submitting sends nothing.
+- Sample mode shows the real live-view stage (“Not started”) for the doorbell. Start fails closed and does not open a Ring socket.
+
+### Ring live view
+
+**Implemented, not verified against a real stream.**
+
+On 2026-12-17 a view-only doorbell test reached Live (keep-alives answered, Stop closed cleanly) with a black picture. Two code defects match that report:
+
+1. The peer factory was created with a nil video encoder. WebRTC advertises receive codecs from that factory, so the offer could complete ICE with no H.264 payload. The factory now includes the default encoder and decoder, and the video transceiver prefers H.264, High profile `640029` first when the factory lists it.
+2. The Metal view was masked with SwiftUI `clipShape`. Metal does not composite into that mask, so a decoded picture stays black. The device path no longer masks the view. The simulator path draws `CVPixelBuffer` frames with `AVSampleBufferDisplayLayer`, because `RTCMTLVideoView` stays black in the simulator even when frames decode. Renderers are rebound when the transceiver starts receiving. The five-second log line now includes `buffer=cvpixel` or `buffer=other`.
+
+Still unverified without an owner-approved stream: whether Ring’s answer actually carries H.264 High, whether frames decode (`framesDecoded` versus `delivered`), whether the device Metal view shows them, and microphone/echo. Do not treat the simulator stage as proof of a picture. No live stream was opened for this change.
+
+## Previous state — 2026-12-17 final pass (PRs #90–#100)
 
 Labels: **drafted** = researched/designed only; **implemented** = merged or in a PR with unit/fixture tests; **verified live** = exercised read-only against the owner's real accounts/devices; **verified on iPad** = exercised on the physical iPad mini 4. Nothing is verified on iPad yet.
 
@@ -32,7 +80,7 @@ Labels: **drafted** = researched/designed only; **implemented** = merged or in a
 | Hive | Heating mode/target/boost controls, schedule editing (#83) | implemented, not live-verified (writes need owner approval) |
 | Ring | Sign-in, inventory, snapshots | verified live (simulator, 2026-12-17) |
 | Ring | Online-camera status for empty battery / snapshots blocked (#98) | implemented, mapping checked against live read-only fields |
-| Ring | WebRTC live view / push-to-talk (#93) | implemented; **fails on the owner's doorbell, root cause open, needs an approved live test with #98 logging** |
+| Ring | WebRTC live view / push-to-talk (#93, ship polish) | implemented; black-picture defects fixed in code (codec advertisement, unmasked renderer, simulator sample-buffer path). **Not verified against a real stream.** Frame log now includes `buffer=`. |
 | All | New-device auto-onboarding (#92) | implemented (Tapo placeholders; Hive/Ring unknown shapes still omitted) |
 | All | Anything on the physical iPad mini 4 / iPadOS 15.8 | **not verified on iPad** |
 
@@ -129,8 +177,8 @@ The simulator smoke test builds the app, verifies the linker-embedded entitlemen
 
 ## Next concrete steps, in order
 
-1. Merge #97, rebase/merge #98, #99, #100; rebuild the IPA from `main` and install it.
-2. With owner approval: one Ring live-view test on the doorbell while running `xcrun simctl spawn <sim> log stream --level info --predicate 'subsystem == "com.riyud1.homeos" AND category == "ring"'` (or Console.app on the iPad). Fix from the logged step (ticket, signalling, answer, ICE).
+1. With owner approval: one Ring live-view test on the doorbell while running `xcrun simctl spawn <sim> log stream --level info --predicate 'subsystem == "com.riyud1.homeos" AND category == "ring"'` (or Console.app on the iPad). Read `framesDecoded`, `delivered` and `buffer=`. `buffer=other` means the decoder did not hand over a `CVPixelBuffer`. A non-zero `delivered` with a black device picture means the Metal view is still not on screen.
+2. Rebuild the IPA from this branch and install it on the iPad (`./scripts/build-unsigned-ipa.sh`).
 3. Charge the empty Stick Up Cam; turn motion detection back on for the other if snapshots are wanted.
 4. With owner approval: one supervised L900 brightness/colour write to confirm #90.
 5. Physical iPad checks listed above.

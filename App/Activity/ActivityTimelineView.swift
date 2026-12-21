@@ -115,7 +115,7 @@ struct ActivityTimelineView: View {
     }
 
     private func standardRowLayout(_ row: ActivityRowPresentation) -> some View {
-        HStack(alignment: .top, spacing: Theme.Spacing.tileInternalPadding) {
+        HStack(alignment: .center, spacing: Theme.Spacing.tileInternalPadding) {
             rowSymbol(row)
             VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
                 Text(row.title)
@@ -131,7 +131,7 @@ struct ActivityTimelineView: View {
             }
             Spacer(minLength: Theme.Spacing.headerToContent)
             Text(row.timeText)
-                .font(.footnote)
+                .font(.footnote.monospacedDigit())
                 .foregroundColor(Theme.Colors.textSecondary.color)
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
@@ -154,7 +154,7 @@ struct ActivityTimelineView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             Text(row.timeText)
-                .font(.footnote)
+                .font(.footnote.monospacedDigit())
                 .foregroundColor(Theme.Colors.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -164,7 +164,8 @@ struct ActivityTimelineView: View {
         Image(systemName: row.symbolName)
             .font(.body)
             .foregroundColor(toneColor(row.tone))
-            .frame(minWidth: Theme.Spacing.baseGrid * 3, alignment: .leading)
+            .frame(width: 32, height: 32)
+            .background(Circle().fill(toneColor(row.tone).opacity(0.1)))
             .accessibilityHidden(true)
     }
 

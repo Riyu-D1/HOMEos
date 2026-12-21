@@ -10,8 +10,6 @@ struct RingCameraTileMediaContent: View {
     let state: RingSnapshotMediaState
     let secondaryTextColor: Color
 
-    @Environment(\.sizeCategory) private var sizeCategory
-
     var body: some View {
         if let snapshot = state.image {
             VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent / 2) {
@@ -26,7 +24,6 @@ struct RingCameraTileMediaContent: View {
                 snapshotCaption(snapshot: snapshot)
                     .font(.footnote)
                     .foregroundColor(secondaryTextColor)
-                    .lineLimit(TileGridLayout.isAccessibilityTextSize(sizeCategory) ? 4 : 2)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

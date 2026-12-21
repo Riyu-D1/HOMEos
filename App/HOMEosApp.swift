@@ -12,7 +12,9 @@ struct HOMEosApp: App {
     var body: some Scene {
         WindowGroup {
             ZStack {
-                if let shellModel = model.shellModel {
+                if CommandLine.arguments.contains("--sample-sign-in-preview") {
+                    SampleSignInPreview()
+                } else if let shellModel = model.shellModel {
                     let diagnostics = DiagnosticsView(
                         controller: model.controller,
                         startupMessage: model.startupMessage,
@@ -32,6 +34,7 @@ struct HOMEosApp: App {
                             diagnosticsContent: diagnostics,
                             kioskAmbientEnabled: CommandLine.arguments.contains("--kiosk-ambient")
                         )
+                        .environment(\.ringLiveViewCoordinator, model.sampleRingLiveViewCoordinator)
                     } else if let integrationSettingsCoordinator = model.integrationSettingsCoordinator,
                               let hiveScheduleCoordinator = model.hiveScheduleCoordinator,
                               let askHomeCoordinator = model.askHomeCoordinator,
@@ -110,6 +113,9 @@ final class HOMEosAppModel: ObservableObject {
         stateProvenanceCopy: "Sample fixture data is not live Hive state and does not update continuously."
     )
     lazy var sampleRingMediaCoordinator = RingMediaCoordinator.disabled()
+    /// Shows the real live-view panel in sample captures. Start fails closed
+    /// and does not open a Ring socket.
+    lazy var sampleRingLiveViewCoordinator = RingLiveViewCoordinator(tickets: SampleRingLiveTicketSource())
 
     private var startupTask: Task<Void, Never>?
     private var lifecycleTask: Task<Void, Never>?
@@ -203,7 +209,7 @@ final class HOMEosAppModel: ObservableObject {
             self.askHomeCoordinator = askHomeCoordinator
             self.ringMediaCoordinator = ringMediaCoordinator
             self.ringLiveViewCoordinator = RingLiveViewFeature.isEnabled
-                ? RingLiveViewCoordinator(backend: HomeControllerRingMediaBackend(controller: controller))
+                ? RingLiveViewCoordinator(tickets: HomeControllerRingMediaBackend(controller: controller))
                 : nil
             self.aiProviderSettingsCoordinator = aiProviderSettingsCoordinator
 

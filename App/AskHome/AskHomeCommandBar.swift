@@ -38,7 +38,15 @@ struct AskHomeCommandBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
-            statePanel
+            if coordinator.phase != .idle {
+                // Scroll the entire review as one unit. Large text must not
+                // push the exact actions or the reject button off screen.
+                ScrollView {
+                    statePanel
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: AskHomeBarMetrics.actionListMaximumHeight)
+            }
             if showsInput {
                 inputRow
                     .transition(.identity)
@@ -49,11 +57,6 @@ struct AskHomeCommandBar: View {
         .overlay(barBorder)
         .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
         .padding(.bottom, AskHomeBarMetrics.baseBottomPadding)
-        // Only the compact rendered bar and its normal baseline gap reserve
-        // dashboard space. iPadOS 15 already supplies keyboard avoidance through
-        // the keyboard safe area; adding a second geometric offset here double-
-        // lifts the bar above the visible window in landscape.
-        .measureAskHomeBarHeight()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("askHome.commandBar")
         .onChange(of: coordinator.phase) { phase in
@@ -65,9 +68,9 @@ struct AskHomeCommandBar: View {
 
     private var inputRow: some View {
         HStack(alignment: .center, spacing: Theme.Spacing.tileInternalPadding) {
-            Image(systemName: SymbolCatalog.spec(for: .lightEffect).activeName)
-                .font(.body)
-                .foregroundColor(Theme.Colors.textSecondary.color)
+            Image(systemName: "sparkles")
+                .font(.title3)
+                .foregroundColor(Theme.StateColors.warning.color)
                 .accessibilityHidden(true)
 
             ZStack(alignment: .topLeading) {
@@ -91,7 +94,7 @@ struct AskHomeCommandBar: View {
                 .accessibilityFocused($accessibilityFocus, equals: .promptEditor)
 
                 if coordinator.prompt.isEmpty {
-                    Text("Ask HOMEos to control devices")
+                    Text("Ask HOMEos")
                         .font(.body)
                         .foregroundColor(Theme.Colors.textSecondary.color)
                         .padding(.top, AskHomeBarMetrics.promptTextVerticalInset)
@@ -108,14 +111,6 @@ struct AskHomeCommandBar: View {
             // landscape detail width even though it remains in the accessibility
             // tree.
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
-                    .fill(Theme.Colors.surface.color)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
-                    .stroke(Theme.Colors.separator.color, lineWidth: Theme.Border.hairlineWidth)
-            )
 
             AskHomeBarActionButton(
                 title: "Send",
@@ -165,9 +160,9 @@ struct AskHomeCommandBar: View {
 
     private func progressPanel(title: String, message: String) -> some View {
         HStack(alignment: .top, spacing: Theme.Spacing.tileInternalPadding) {
-            Image(systemName: SymbolCatalog.spec(for: .lightEffect).activeName)
-                .font(.body)
-                .foregroundColor(Theme.Colors.textSecondary.color)
+            Image(systemName: "sparkles")
+                .font(.title3)
+                .foregroundColor(Theme.StateColors.warning.color)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
                 Text(title)
@@ -226,11 +221,6 @@ struct AskHomeCommandBar: View {
                 Text(presentation.modelSummary)
                     .font(.body)
                     .foregroundColor(Theme.Colors.textPrimary.color)
-                    // The model summary is secondary context, not approval
-                    // authority. It is already length-bounded during mapping;
-                    // cap its visual footprint while the exact action rows
-                    // below remain untruncated and scrollable.
-                    .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -239,7 +229,7 @@ struct AskHomeCommandBar: View {
                 .foregroundColor(Theme.Colors.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
 
-            exactActionList(presentation.actions)
+            exactActionRows(presentation.actions)
 
             HStack(spacing: Theme.Spacing.headerToContent) {
                 Image(systemName: SymbolCatalog.status.staleHistoryDelayed.activeName)
@@ -266,19 +256,6 @@ struct AskHomeCommandBar: View {
         .transition(.identity)
     }
 
-    private func exactActionList(_ actions: [AskHomeActionPresentation]) -> some View {
-        Group {
-            if usesScrollingList(forItemCount: actions.count) {
-                ScrollView {
-                    exactActionRows(actions)
-                }
-                .frame(maxHeight: AskHomeBarMetrics.actionListMaximumHeight)
-            } else {
-                exactActionRows(actions)
-            }
-        }
-    }
-
     private func exactActionRows(_ actions: [AskHomeActionPresentation]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(actions) { action in
@@ -290,14 +267,6 @@ struct AskHomeCommandBar: View {
                 }
             }
         }
-    }
-
-    /// Keep one/two normal-size rows fully inline so the collapsed review
-    /// surface stays compact. Accessibility text sizes and larger bounded
-    /// backend proposals use a capped scrolling region instead of allowing
-    /// the floating panel to grow without limit.
-    private func usesScrollingList(forItemCount count: Int) -> Bool {
-        sizeCategory.isAccessibilityCategory || count > 2
     }
 
     private func actionRow(_ action: AskHomeActionPresentation) -> some View {
@@ -409,12 +378,11 @@ struct AskHomeCommandBar: View {
                 Text(completion.summary)
                     .font(.body)
                     .foregroundColor(Theme.Colors.textPrimary.color)
-                    .lineLimit(4)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             if !completion.results.isEmpty {
-                resultList(completion.results)
+                resultRows(completion.results)
             }
 
             actionRowGroup {
@@ -440,19 +408,6 @@ struct AskHomeCommandBar: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .transition(.identity)
-    }
-
-    private func resultList(_ results: [AskHomeResultPresentation]) -> some View {
-        Group {
-            if usesScrollingList(forItemCount: results.count) {
-                ScrollView {
-                    resultRows(results)
-                }
-                .frame(maxHeight: AskHomeBarMetrics.actionListMaximumHeight)
-            } else {
-                resultRows(results)
-            }
-        }
     }
 
     private func resultRows(_ results: [AskHomeResultPresentation]) -> some View {
