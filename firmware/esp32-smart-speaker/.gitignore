@@ -1,0 +1,11 @@
+.pio/
+.pioenvs/
+.piolibdeps/
+.vscode/
+*.elf
+*.bin
+*.map
+host/check
+.DS_Store
+sdkconfig.bt_speakerphone
+sdkconfig.bt_speakerphone.old
