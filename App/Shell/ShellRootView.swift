@@ -116,6 +116,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                 }
             }
             .animation(.easeInOut(duration: 0.3), value: kioskMonitor.state)
+            .integrationPresentations(coordinator: integrationSettingsCoordinator)
         }
     }
 
@@ -144,7 +145,6 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
         }
         .listStyle(SidebarListStyle())
         .accentColor(Theme.StateColors.warning.color)
-        .frame(width: ShellLayout.sidebarWidth)
         .background(SidebarWidthConfigurator())
         .navigationTitle("HOMEos")
         // The large navigation title cannot remain legible in a 260 pt
@@ -162,6 +162,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
             selection: $selection
         ) {
             fixedDestinationLabel(title: destination.title, systemImage: systemImage)
+                .background(ImmediateScrollTouches())
         }
         .accessibilityIdentifier("shell.sidebar.fixed.\(destination.id)")
     }
@@ -198,6 +199,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
             selection: $selection
         ) {
             roomDestinationLabel(room)
+                .background(ImmediateScrollTouches())
         }
         .accessibilityIdentifier("shell.sidebar.\(destination.id)")
     }

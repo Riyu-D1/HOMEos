@@ -6,6 +6,10 @@ import HomeCore
 /// authentication input shapes and drives only scripted continuations; it never
 /// contacts the network or uses real credentials.
 actor FakeIntegrationSettingsBackend: IntegrationSettingsBackend {
+    func addTapoManualHost(id: IntegrationID, host: String) async throws {
+        throw HomeCoreError.unsupported("Fixture")
+    }
+
     enum RecordedAuthenticationInput: Equatable, Sendable {
         case usernamePassword(username: String, password: String)
         case oneTimeCode(String)

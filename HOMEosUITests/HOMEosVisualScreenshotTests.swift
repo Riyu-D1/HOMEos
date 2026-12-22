@@ -475,6 +475,15 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
         let ringDetail = requireElement(in: app, identifier: "integrations.detail.sample.ring")
         captureScreenshot(named: "05-landscape-light-integration-detail-ring", afterSettling: ringDetail)
 
+        element(in: app, identifier: "shell.sidebar.fixed.activity").tap()
+        _ = requireElement(in: app, identifier: "shell.activity")
+        element(in: app, identifier: "shell.sidebar.fixed.integrations").tap()
+        requireElement(in: app, identifier: "integrations.row.sample.tapo").tap()
+        let manualIP = requireElement(in: app, identifier: "integrations.tapo.manualIP")
+        XCTAssertFalse(manualIP.isEnabled, "Sample mode must not probe any address")
+        captureScreenshot(named: "12-landscape-light-tapo-manual-discovery", afterSettling: manualIP)
+
+
         element(in: app, identifier: "shell.sidebar.fixed.settings").tap()
         let settings = requireElement(in: app, identifier: "shell.settings")
         let sampleNotice = requireElement(in: app, identifier: "settings.aiProvider.sampleNotice")

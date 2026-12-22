@@ -47,6 +47,7 @@ struct IntegrationsListView: View {
             }
             .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
             .padding(.vertical, Theme.Spacing.horizontalScreenMargin)
+            .background(ImmediateScrollTouches())
         }
         .background(WallpaperBackground())
         .accessibilityIdentifier("integrations.list")
@@ -101,28 +102,29 @@ struct IntegrationsListView: View {
 private struct AddIntegrationMenu: View {
     let availableKinds: [IntegrationKind]
     let onAdd: (IntegrationKind) -> Void
+    @State private var expanded = false
 
     var body: some View {
-        Menu {
-            ForEach(availableKinds, id: \.self) { kind in
-                Button(IntegrationCatalog.displayName(for: kind)) {
-                    onAdd(kind)
+        VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
+            Button {
+                expanded.toggle()
+            } label: {
+                Label("Add integration", systemImage: expanded ? "chevron.up" : SymbolCatalog.status.add.activeName)
+            }
+            .buttonStyle(.integrationAction(.primary))
+            .accessibilityIdentifier("integrations.addIntegration")
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+
+            if expanded {
+                ForEach(availableKinds, id: \.self) { kind in
+                    Button(IntegrationCatalog.displayName(for: kind)) {
+                        expanded = false
+                        onAdd(kind)
+                    }
+                    .buttonStyle(.integrationAction(.secondary))
                 }
             }
-        } label: {
-            Label("Add integration", systemImage: SymbolCatalog.status.add.activeName)
-                .font(.headline)
-                .padding(.horizontal, 16)
-                .frame(minHeight: Theme.HitTarget.minimum)
-                .foregroundColor(Theme.Colors.surface.color)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
-                        .fill(Theme.Colors.textPrimary.color)
-                )
         }
-        .accessibilityLabel("Add integration")
-        .accessibilityHint("Shows supported integration types")
-        .accessibilityIdentifier("integrations.addIntegration")
     }
 }
 

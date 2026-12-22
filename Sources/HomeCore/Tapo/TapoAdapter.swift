@@ -28,6 +28,19 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     private let credentialStore: any CredentialStore
     private let httpClient: any HTTPClient
     private let discoveryProvider: DiscoveryProvider
+    private let unicastDiscovery: @Sendable (String) async throws -> [TapoDiscoveredDevice]
+    private let allowsHTTPProbe: Bool
+    private var savedHosts: Set<String>
+    private var manualHosts: Set<String>
+    private var lastKnownHosts: [DeviceID: String] = [:]
+    private var discoveryFailures: [String] = []
+    private var discoveryTask: Task<[Device], Error>?
+    private var discoveryTaskEpoch: Int?
+    static let rediscoveryInterval: TimeInterval = 60
+
+    static func shouldRediscover(lastDiscoveryAt: Date?, now: Date) -> Bool {
+        lastDiscoveryAt.map { now.timeIntervalSince($0) >= rediscoveryInterval } ?? true
+    }
     private let eventBroadcaster = AdapterEventBroadcaster()
     private let healthBroadcaster = AdapterHealthBroadcaster(initial: .notConfigured)
 
@@ -42,12 +55,22 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         instance: IntegrationInstance,
         credentialStore: any CredentialStore,
         httpClient: any HTTPClient = URLSessionHTTPClient(),
+        savedHosts: [String] = [],
+        unicastDiscovery: (@Sendable (String) async throws -> [TapoDiscoveredDevice])? = nil,
         discoveryProvider: DiscoveryProvider? = nil
     ) {
         self.instance = instance
         self.integrationID = instance.id
         self.credentialStore = credentialStore
         self.httpClient = httpClient
+        self.manualHosts = Set(Self.parseHosts(instance.config["manualHosts"]))
+        self.savedHosts = Set(savedHosts.filter(Self.isValidIPv4) + Self.parseHosts(instance.config["manualHosts"]) + Self.parseHosts(instance.config["tapoDiscoveryHosts"]))
+        // Injected discovery must never fall through to sockets during fixture tests.
+        self.allowsHTTPProbe = discoveryProvider == nil
+        self.unicastDiscovery = unicastDiscovery ?? { host in
+            guard discoveryProvider == nil else { return [] }
+            return try await TapoDiscoveryService(target: host, timeout: 2, packetCount: 2).discover()
+        }
         self.discoveryProvider = discoveryProvider ?? {
             try await TapoDiscoveryService().discover()
         }
@@ -78,7 +101,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             var startupError = error
             if shouldRefreshExistingContexts(after: error), !contexts.isEmpty {
                 do {
-                    try await refreshAll()
+                    try await refreshKnownDevices()
                     startPollingIfNeeded()
                     return
                 } catch {
@@ -100,6 +123,8 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     public func stop() async {
+        credentialEpoch += 1
+        discoveryTask?.cancel()
         started = false
         pollingTask?.cancel()
         pollingTask = nil
@@ -109,6 +134,25 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     public func discoverDevices() async throws -> [Device] {
+        if let discoveryTask, discoveryTaskEpoch == credentialEpoch {
+            return try await discoveryTask.value
+        }
+        let epoch = credentialEpoch
+        let task = Task {
+            defer {
+                if discoveryTaskEpoch == epoch {
+                    discoveryTask = nil
+                    discoveryTaskEpoch = nil
+                }
+            }
+            return try await self.performDiscovery()
+        }
+        discoveryTask = task
+        discoveryTaskEpoch = epoch
+        return try await task.value
+    }
+
+    private func performDiscovery() async throws -> [Device] {
         guard let credentials else {
             suspendPollingForReauthentication()
             publishHealth(AdapterHealth(state: .needsAuthentication, message: "Tapo username and password are required"))
@@ -116,7 +160,11 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         }
 
         let discoveryEpoch = credentialEpoch
+        guard !Task.isCancelled else { throw CancellationError() }
+        lastDiscoveryAt = Date()
         let endpoints = try await discoverEndpoints(credentials: credentials)
+        guard credentialEpoch == discoveryEpoch else { throw CancellationError() }
+        savedHosts.formUnion(endpoints.map(\.host).filter(Self.isValidIPv4))
         var devices: [Device] = []
         var failures: [String] = []
         var unsupported = 0
@@ -125,10 +173,16 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         var firstUnsupportedMessage: String?
 
         for endpoint in endpoints {
+            guard credentialEpoch == discoveryEpoch, !Task.isCancelled else { throw CancellationError() }
             if !TapoDeviceMapper.isSupportedParentDevice(endpoint.deviceType),
                let placeholder = TapoDeviceMapper.unsupportedDevice(endpoint: endpoint, integrationID: integrationID) {
                 var placeholder = placeholder
                 placeholder.roomID = unsupportedDevices[placeholder.id]?.roomID
+                if contexts[placeholder.id] != nil {
+                    contexts[placeholder.id]?.identityMismatch = true
+                    markDeviceUnavailable(placeholder.id, error: TapoTransportError.unsupported("Device type changed"))
+                    contexts.removeValue(forKey: placeholder.id)
+                }
                 unsupportedDevices[placeholder.id] = placeholder
                 devices.append(placeholder)
                 unsupported += 1
@@ -148,10 +202,23 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                         context.device.roomID = existingRoomID
                     }
                     discoveredIDs.insert(context.device.id)
+                    if context.parentDeviceID == nil {
+                        for oldID in contexts.keys.filter({ $0 != context.device.id && contexts[$0]?.parentDeviceID == nil && contexts[$0]?.endpoint.host == context.endpoint.host }) {
+                            contexts[oldID]?.identityMismatch = true
+                            markDeviceUnavailable(oldID, error: TapoTransportError.transport("Address now belongs to another device"))
+                        }
+                    }
                     contexts[context.device.id] = context
+                    unsupportedDevices.removeValue(forKey: context.device.id)
                     devices.append(context.device)
                 }
                 if let parent = endpointContexts.first(where: { $0.parentDeviceID == nil }) {
+                    let host = parent.endpoint.host
+                    let oldHost = lastKnownHosts.updateValue(host, forKey: parent.device.id)
+                    if let oldHost, oldHost != host, !manualHosts.contains(oldHost),
+                       !lastKnownHosts.values.contains(oldHost) {
+                        savedHosts.remove(oldHost)
+                    }
                     let staleChildIDs = contexts.keys.filter { contexts[$0]?.parentDeviceID == parent.device.id && !discoveredIDs.contains($0) }
                     for childID in staleChildIDs {
                         contexts.removeValue(forKey: childID)
@@ -163,31 +230,46 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 switch error {
                 case .authentication:
                     if firstAuthenticationError == nil { firstAuthenticationError = error }
+                    failures.append("\(endpoint.host): authentication failed")
+                    continue
                 case .unsupported(let message):
                     unsupported += 1
                     if firstUnsupportedMessage == nil { firstUnsupportedMessage = message }
                 default:
                     if firstOperationalError == nil { firstOperationalError = error }
                 }
-                failures.append("\(endpoint.host): \(redactedErrorMessage(error))")
+                failures.append("\(endpoint.host): \(isUnsupportedError(error) ? "unsupported device" : "connection failed")")
             } catch {
                 if firstOperationalError == nil { firstOperationalError = error }
-                failures.append("\(endpoint.host): \(redactedErrorMessage(error))")
+                failures.append("\(endpoint.host): \(isUnsupportedError(error) ? "unsupported device" : "connection failed")")
             }
         }
 
         guard credentialEpoch == discoveryEpoch else {
             throw CancellationError()
         }
-        lastDiscoveryAt = Date()
+        eventBroadcaster.publish(.tapoDiscoveryHosts(savedHosts.sorted()))
+        let respondingHosts = Set(endpoints.map(\.host))
+        for host in savedHosts.sorted() where !respondingHosts.contains(host) {
+            failures.append("\(host): no discovery response")
+        }
+        discoveryFailures = failures
+        if unsupported > 0 {
+            discoveryFailures.append("Some Tapo devices are unsupported")
+        }
         if !devices.isEmpty {
-            eventBroadcaster.publish(.devicesChanged(devices))
-            if unsupported > 0 || !failures.isEmpty {
-                publishHealth(AdapterHealth(state: .degraded, message: failures.first ?? "Some Tapo devices are not supported yet and are shown without controls"))
+            let discoveredIDs = Set(devices.map(\.id))
+            for id in contexts.keys.filter({ !discoveredIDs.contains($0) && contexts[$0]?.parentDeviceID == nil }) {
+                markDeviceUnavailable(id, error: TapoTransportError.transport("Not found during discovery"))
+            }
+            let inventory = currentInventory()
+            eventBroadcaster.publish(.devicesChanged(inventory))
+            if !discoveryFailures.isEmpty {
+                publishHealth(AdapterHealth(state: .degraded, message: discoveryFailures.joined(separator: "\n"), tapoDiscoveryIssues: discoveryFailures))
             } else {
                 publishHealth(AdapterHealth(state: .ready))
             }
-            return devices
+            return inventory
         }
 
         if let firstAuthenticationError {
@@ -224,21 +306,20 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                     throw error
                 } catch {
                     if firstRecoveryError == nil { firstRecoveryError = error }
-                    recoveryFailures.append("\(existing.endpoint.host): \(redactedErrorMessage(error))")
+                    recoveryFailures.append("\(existing.endpoint.host): recovery failed")
                 }
             }
             guard credentialEpoch == discoveryEpoch else {
                 throw CancellationError()
             }
             if !recoveredDevices.isEmpty {
-                let sortedDevices = recoveredDevices.sorted { $0.id.rawValue < $1.id.rawValue }
-                eventBroadcaster.publish(.devicesChanged(sortedDevices))
-                if recoveryFailures.isEmpty {
-                    publishHealth(AdapterHealth(state: .ready))
-                } else {
-                    publishHealth(AdapterHealth(state: .degraded, message: recoveryFailures.first))
-                }
-                return sortedDevices
+                let recoveredHosts = Set(recoveredDevices.compactMap { $0.metadata["host"] })
+                discoveryFailures.removeAll { issue in recoveredHosts.contains { issue.hasPrefix("\($0): ") } }
+                discoveryFailures += recoveryFailures
+                let inventory = currentInventory()
+                eventBroadcaster.publish(.devicesChanged(inventory))
+                publishHealth(AdapterHealth(state: .degraded, message: discoveryFailures.joined(separator: "\n"), tapoDiscoveryIssues: discoveryFailures))
+                return inventory
             }
             if let firstRecoveryError {
                 throw firstRecoveryError
@@ -255,28 +336,59 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     public func refreshAll() async throws {
-        if contexts.isEmpty {
+        do {
             _ = try await discoverDevices()
-            return
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            guard credentials != nil else { throw error }
+            guard !contexts.isEmpty else {
+                let state: AdapterHealthState = isAuthenticationError(error) ? .needsAuthentication :
+                    (isUnsupportedError(error) ? .unsupported : .offline)
+                if state == .needsAuthentication { suspendPollingForReauthentication() }
+                publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error),
+                                            retryAt: state == .offline ? Date().addingTimeInterval(30) : nil,
+                                            tapoDiscoveryIssues: discoveryFailures))
+                throw error
+            }
+            try await refreshKnownDevices()
         }
+    }
+
+    private func currentInventory() -> [Device] {
+        (contexts.values.map(\.device) + unsupportedDevices.values).sorted { $0.id.rawValue < $1.id.rawValue }
+    }
+
+    private func refreshKnownDevices() async throws {
 
         var errors: [Error] = []
         var refreshed = 0
         let parentIDs = contexts.compactMap { $0.value.parentDeviceID == nil ? $0.key : nil }.sorted(by: { $0.rawValue < $1.rawValue })
+        let epoch = credentialEpoch
         for id in parentIDs {
+            let session = contexts[id]?.smartProtocol
             do {
                 try await refresh(deviceID: id)
                 refreshed += 1
+                if let host = contexts[id]?.endpoint.host {
+                    discoveryFailures.removeAll { $0.hasPrefix("\(host): ") }
+                }
             } catch {
+                guard credentialEpoch == epoch, contexts[id]?.smartProtocol === session else { throw CancellationError() }
+                if error is CancellationError { throw error }
                 errors.append(error)
                 markDeviceUnavailable(id, error: error)
             }
         }
 
         if refreshed == parentIDs.count {
-            publishHealth(AdapterHealth(state: .ready))
+            if discoveryFailures.isEmpty {
+                publishHealth(AdapterHealth(state: .ready))
+            } else {
+                publishHealth(AdapterHealth(state: .degraded, message: discoveryFailures.joined(separator: "\n"), tapoDiscoveryIssues: discoveryFailures))
+            }
         } else if refreshed > 0 {
-            publishHealth(AdapterHealth(state: .degraded, message: errors.first.map(redactedErrorMessage)))
+            publishHealth(AdapterHealth(state: .degraded, message: (discoveryFailures + errors.map(redactedErrorMessage)).joined(separator: "\n"), tapoDiscoveryIssues: discoveryFailures))
         } else if let first = errors.first {
             let state: AdapterHealthState = isAuthenticationError(first) ? .needsAuthentication : .offline
             if state == .needsAuthentication {
@@ -313,7 +425,11 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 requests["get_child_device_component_list"] = .null
             }
         }
+        let epoch = credentialEpoch
         let responses = try await context.smartProtocol.query(requests)
+        guard credentialEpoch == epoch,
+              contexts[deviceID]?.smartProtocol === context.smartProtocol,
+              contexts[deviceID]?.identityMismatch == false else { throw CancellationError() }
         guard let info = optionalValue(responses["get_device_info"]) else {
             throw TapoTransportError.invalidResponse("Refresh did not return get_device_info")
         }
@@ -732,7 +848,6 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 return .failed(message: "Tapo authentication was cancelled")
             }
             try await storeCredentials(credentials)
-            publishHealth(AdapterHealth(state: .ready))
             if started {
                 startPollingIfNeeded()
             }
@@ -767,6 +882,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         }
         contexts = [:]
         unsupportedDevices = [:]
+        discoveryFailures = []
         credentials = nil
         let empty: TapoCredentials? = nil
         try await credentialStore.setValue(empty, for: credentialKey())
@@ -875,21 +991,42 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     private func discoverEndpoints(credentials: TapoCredentials) async throws -> [TapoDiscoveredDevice] {
-        var endpoints = try await discoveryProvider()
-        let manualHosts = manualHosts()
-        for host in manualHosts where !endpoints.contains(where: { $0.host == host }) {
-            let targetedService = TapoDiscoveryService(target: host, timeout: 2, packetCount: 2)
-            if let targeted = try? await targetedService.discover().first(where: { $0.host == host }) {
-                endpoints.append(targeted)
-            } else if let probed = try? await probeManualHost(host, credentials: credentials) {
-                endpoints.append(probed)
+        // UDP unicast on every remembered address, even on a successful broadcast.
+        // Run probes together so a missing device does not add two seconds per IP.
+        async let broadcast = discoveryProvider()
+        let hosts = savedHosts.sorted()
+        let targeted = await withTaskGroup(of: [TapoDiscoveredDevice].self) { group in
+            for host in hosts {
+                group.addTask { [unicastDiscovery] in
+                    (try? await unicastDiscovery(host)) ?? []
+                }
+            }
+            var results: [TapoDiscoveredDevice] = []
+            for await devices in group { results += devices }
+            return results
+        }
+        var endpoints: [TapoDiscoveredDevice]
+        do {
+            endpoints = try await broadcast
+        } catch {
+            guard !targeted.isEmpty || !hosts.isEmpty else { throw error }
+            endpoints = []
+        }
+        endpoints += targeted
+        if allowsHTTPProbe {
+            for host in hosts where !endpoints.contains(where: { $0.host == host }) {
+                if let probed = try? await probeManualHost(host, credentials: credentials) {
+                    endpoints.append(probed)
+                }
             }
         }
 
         var unique: [String: TapoDiscoveredDevice] = [:]
-        for endpoint in endpoints {
-            let key = endpoint.deviceID ?? endpoint.mac ?? endpoint.host
-            unique[key] = endpoint
+        for endpoint in endpoints where Self.isValidIPv4(endpoint.host) {
+            // Some devices announce both legacy and SMART protocols. Prefer SMART.
+            if unique[endpoint.host] == nil || unique[endpoint.host]?.encryptionType == .xor {
+                unique[endpoint.host] = endpoint
+            }
         }
         return Array(unique.values).sorted { $0.host < $1.host }
     }
@@ -1097,23 +1234,11 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
 
     func pollTick() async {
         guard started else { return }
-        if let lastDiscoveryAt, Date().timeIntervalSince(lastDiscoveryAt) < 900 {
-            try? await refreshAll()
+        guard discoveryTask == nil else { return }
+        if !Self.shouldRediscover(lastDiscoveryAt: lastDiscoveryAt, now: Date()) {
+            if !contexts.isEmpty { try? await refreshKnownDevices() }
         } else {
-            do {
-                _ = try await discoverDevices()
-            } catch {
-                let state: AdapterHealthState
-                if isAuthenticationError(error) {
-                    state = .needsAuthentication
-                    suspendPollingForReauthentication()
-                } else if isUnsupportedError(error) {
-                    state = .unsupported
-                } else {
-                    state = .offline
-                }
-                publishHealth(AdapterHealth(state: state, message: redactedErrorMessage(error), retryAt: state == .offline ? Date().addingTimeInterval(30) : nil))
-            }
+            try? await refreshAll()
         }
     }
 
@@ -1135,11 +1260,36 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         }
     }
 
-    private func manualHosts() -> [String] {
-        (instance.config["manualHosts"] ?? "")
+    public func rememberDevices(_ devices: [Device]) {
+        for device in devices where device.metadata["tapo.parentDeviceID"] == nil {
+            guard let host = device.metadata["host"], Self.isValidIPv4(host) else { continue }
+            lastKnownHosts[device.id] = host
+            savedHosts.insert(host)
+        }
+    }
+
+    public func rememberManualHost(_ host: String) async {
+        // If a scan is in progress, let it finish before adding an address
+        // so the manual refresh cannot join a scan that omitted the new IP.
+        if let discoveryTask { _ = try? await discoveryTask.value }
+        guard Self.isValidIPv4(host) else { return }
+        manualHosts.insert(host)
+        savedHosts.insert(host)
+    }
+
+    public static func isValidIPv4(_ host: String) -> Bool {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts.allSatisfy { part in
+            guard let octet = UInt8(part) else { return false }
+            return String(octet) == part
+        } && host != "0.0.0.0" && host != "255.255.255.255"
+    }
+
+    static func parseHosts(_ value: String?) -> [String] {
+        (value ?? "")
             .split { $0 == "," || $0 == ";" || $0 == " " || $0 == "\n" }
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
+            .filter(Self.isValidIPv4)
     }
 
     private func credentialKey() -> CredentialKey {

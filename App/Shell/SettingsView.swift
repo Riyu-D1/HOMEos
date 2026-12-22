@@ -85,6 +85,7 @@ struct SettingsView<DiagnosticsContent: View>: View {
             .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
             .padding(.top, Theme.Spacing.horizontalScreenMargin)
             .padding(.bottom, Theme.Spacing.sectionSpacing)
+            .background(ImmediateScrollTouches())
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.bottom, Theme.Spacing.controlRow)
@@ -123,6 +124,7 @@ private struct SettingsNavigationRow<Destination: View>: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title)
                         .font(.headline)
+                        .fixedSize(horizontal: false, vertical: true)
                         .foregroundColor(Theme.Colors.textPrimary.color)
                     Text(detail)
                         .font(.callout)
@@ -136,7 +138,8 @@ private struct SettingsNavigationRow<Destination: View>: View {
                     .accessibilityHidden(true)
             }
             .padding(Theme.Spacing.tileInternalPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: Theme.HitTarget.minimum, alignment: .leading)
+            .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
                     .fill(Theme.Colors.surface.color)

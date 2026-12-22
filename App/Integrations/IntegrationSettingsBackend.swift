@@ -17,6 +17,7 @@ protocol IntegrationSettingsBackend: Sendable {
     func configureIntegration(_ kind: IntegrationKind) async throws -> IntegrationID
 
     func refreshIntegration(id: IntegrationID) async throws
+    func addTapoManualHost(id: IntegrationID, host: String) async throws
     func signOutIntegration(id: IntegrationID) async throws
     func removeIntegration(id: IntegrationID) async throws
 
@@ -50,6 +51,10 @@ struct HomeControllerIntegrationSettingsBackend: IntegrationSettingsBackend {
 
     func refreshIntegration(id: IntegrationID) async throws {
         try await controller.refreshIntegration(id: id)
+    }
+
+    func addTapoManualHost(id: IntegrationID, host: String) async throws {
+        try await controller.addTapoManualHost(id: id, host: host)
     }
 
     func signOutIntegration(id: IntegrationID) async throws {
@@ -110,6 +115,9 @@ struct UITestScriptedAuthenticationBackend: IntegrationSettingsBackend {
     func adapterHealth() async -> [IntegrationID: AdapterHealth] { await base.adapterHealth() }
     func configureIntegration(_ kind: IntegrationKind) async throws -> IntegrationID { try await base.configureIntegration(kind) }
     func refreshIntegration(id: IntegrationID) async throws { try await base.refreshIntegration(id: id) }
+    func addTapoManualHost(id: IntegrationID, host: String) async throws {
+        throw HomeCoreError.unsupported("Unavailable in scripted sign-in")
+    }
     func signOutIntegration(id: IntegrationID) async throws { try await base.signOutIntegration(id: id) }
     func removeIntegration(id: IntegrationID) async throws { try await base.removeIntegration(id: id) }
     func cancelAuthentication(id: IntegrationID) async {}
