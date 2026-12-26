@@ -14,6 +14,8 @@ Branch `cursor/ship-ready-audit-e83a` starts from `main` at `6bd78e0`. Main CI f
 - Dark screenshot passes set simulator appearance to dark and fail if the capture is still light. Tile bodies open details on long-press without restoring the delayed context-menu recognizer. Phone QR sign-in stays in a waiting state until credentials are submitted.
 - Light tiles still open their sheet on tap; power-only plugs stay tap-to-toggle.
 
+Verification on this pass: `swift test` passed 360 tests. The HOMEos scheme passed 457 app tests and 23 UI tests on the iPad mini 5-size simulator. `./scripts/capture-visual-screenshots.sh landscape-light landscape-dark portrait-light` exported 23 images. Dark captures measured corner luminance around 0.07–0.13, so dark mode actually rendered dark. Landscape and portrait layouts showed no clipped labels or overlapping menus. `./scripts/build-unsigned-ipa.sh` produced `build/unsigned-ipa/HOMEos-unsigned.ipa` with TrollStore entitlements and embedded `WebRTC.framework`.
+
 Physical iPadOS 15.8, live device writes and live Ring streaming remain unverified.
 
 ## iPadOS 15.8 hardware follow-up (2026-12-21)
