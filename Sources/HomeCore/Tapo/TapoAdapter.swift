@@ -1235,10 +1235,26 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     func pollTick() async {
         guard started else { return }
         guard discoveryTask == nil else { return }
-        if !Self.shouldRediscover(lastDiscoveryAt: lastDiscoveryAt, now: Date()) {
-            if !contexts.isEmpty { try? await refreshKnownDevices() }
-        } else {
-            try? await refreshAll()
+        do {
+            if !Self.shouldRediscover(lastDiscoveryAt: lastDiscoveryAt, now: Date()) {
+                if !contexts.isEmpty { try await refreshKnownDevices() }
+            } else {
+                try await refreshAll()
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            // refreshKnownDevices/refreshAll already publish operational health.
+            // Keep a ready adapter from looking healthy if a poll failed before
+            // that health update ran.
+            if healthBroadcaster.health().state == .ready {
+                publishHealth(AdapterHealth(
+                    state: .degraded,
+                    message: redactedErrorMessage(error),
+                    retryAt: Date().addingTimeInterval(30),
+                    tapoDiscoveryIssues: discoveryFailures
+                ))
+            }
         }
     }
 

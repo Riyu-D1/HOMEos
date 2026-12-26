@@ -117,6 +117,12 @@ enum RingDeviceMapper {
         if let batteryAlert, ["low", "lowest"].contains(batteryAlert) {
             metadata["ring.batteryAlert"] = batteryAlert
         }
+        if let connection = camera["alerts"]?["connection"]?.stringValue, !connection.isEmpty {
+            metadata["ring.connection"] = connection
+        }
+        if let powerMode = camera["settings"]?["power_mode"]?.stringValue, !powerMode.isEmpty {
+            metadata["ring.powerMode"] = powerMode
+        }
 
         return Device(
             id: DeviceID(integrationID: integrationID, nativeID: nativeID),

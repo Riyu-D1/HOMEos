@@ -80,7 +80,7 @@ struct IntegrationDetailView: View {
                             manualIP = ""
                         }
                         .buttonStyle(.integrationAction(.secondary))
-                        .disabled(onAddTapoHost == nil || !state.actionAvailability.canRemove || !TapoAdapter.isValidIPv4(manualIP.trimmingCharacters(in: .whitespacesAndNewlines)))
+                        .disabled(onAddTapoHost == nil || !TapoAdapter.isValidIPv4(manualIP.trimmingCharacters(in: .whitespacesAndNewlines)))
                     }
                 }
                 advancedSection

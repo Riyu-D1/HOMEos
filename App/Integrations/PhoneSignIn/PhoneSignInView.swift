@@ -74,6 +74,8 @@ struct PhoneSignInView: View {
             return "Starting…"
         case .waiting:
             return "Waiting for your phone…"
+        case .phoneOpened(let from):
+            return "Phone at \(from) opened the sign-in page."
         case .signingIn(let from):
             return "Phone at \(from) connected. Signing in…"
         case .needsCode(let from):

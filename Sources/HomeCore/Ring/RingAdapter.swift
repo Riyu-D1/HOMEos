@@ -647,7 +647,13 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
 
     private func redactedErrorMessage(_ error: Error) -> String {
         var message = String(describing: error)
-        for secret in [storedSession?.tokens.accessToken, storedSession?.tokens.refreshToken, pendingPassword].compactMap({ $0 }) where !secret.isEmpty {
+        for secret in [
+            storedSession?.tokens.accessToken,
+            storedSession?.tokens.refreshToken,
+            storedSession?.username,
+            pendingUsername,
+            pendingPassword
+        ].compactMap({ $0 }) where !secret.isEmpty {
             message = message.replacingOccurrences(of: secret, with: "<redacted>")
         }
         return SensitiveTextSanitizer.sanitize(message)

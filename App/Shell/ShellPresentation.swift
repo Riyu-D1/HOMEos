@@ -664,6 +664,9 @@ enum ShellPresentationFactory {
             if let lastKnown = powerPresentation.lastKnownPower {
                 return "Offline · last known \(lastKnown ? "On" : "Off")"
             }
+            if device.supports(.camera), device.metadata["ring.connection"] == "offline" {
+                return "Offline · Ring reports disconnected"
+            }
             return "Offline"
         case .stale:
             if let lastKnown = powerPresentation.lastKnownPower {

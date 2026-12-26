@@ -104,11 +104,13 @@ struct ShellPresentationTests {
             return
         }
         devices[doorbellIndex].connectivity = .offline
+        devices[doorbellIndex].metadata["ring.connection"] = "offline"
         snapshot.devices = devices
 
         let security = try #require(presentation(for: snapshot).dashboard.capsules.first { $0.kind == .securityCamera })
         #expect(security.valueText == "1 unavailable")
         #expect(security.tone == .warning)
+        #expect(tile(named: "Front Doorbell", in: presentation(for: snapshot))?.stateText == "Offline · Ring reports disconnected")
     }
 
     @Test func securitySummaryDoesNotInventAttentionWhenPersistentStateIsMissing() throws {

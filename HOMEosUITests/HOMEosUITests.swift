@@ -308,6 +308,16 @@ final class HOMEosUITests: XCTestCase {
         )
     }
 
+    func testLightTileBodyOpensDetailSheet() throws {
+        let app = launchSampleApp()
+        XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
+        let tileBody = element(in: app, identifier: "shell.tile.body.sample.tapo:kitchen-lamp")
+        XCTAssertTrue(tileBody.waitForExistence(timeout: interactionWait))
+        tileBody.tap()
+        XCTAssertTrue(element(in: app, identifier: "shell.detail").waitForExistence(timeout: interactionWait))
+        XCTAssertTrue(app.staticTexts["Kitchen Lamp"].exists)
+    }
+
     func testSidebarFavouritesAndDeviceDetailOpenInSampleMode() throws {
         let app = launchSampleApp()
         XCTAssertTrue(element(in: app, identifier: "shell.dashboard").waitForExistence(timeout: 20))
