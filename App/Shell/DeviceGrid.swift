@@ -99,7 +99,7 @@ struct DeviceSectionView: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.headerToContent) {
                 Text(section.title)
-                    .font(.title3.bold())
+                    .font(.title3.weight(.bold))
                     .foregroundColor(Theme.Colors.textPrimary.color)
                     .accessibilityAddTraits(.isHeader)
                     .layoutPriority(1)

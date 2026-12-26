@@ -46,6 +46,7 @@ struct ActivityTimelineView: View {
             }
             .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
             .padding(.vertical, Theme.Spacing.sectionSpacing)
+            .background(ImmediateScrollTouches())
         }
     }
 

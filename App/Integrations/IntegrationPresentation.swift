@@ -258,7 +258,7 @@ enum IntegrationPresentationFactory {
             isRemoving: operationState.isRemoving,
             actionAvailability: availability,
             showsDiagnosticsAction: showsDiagnosticsAction,
-            manualHosts: integration.config["manualHosts"] ?? ""
+            manualHosts: Self.savedTapoHosts(from: integration.config)
         )
     }
 
@@ -302,5 +302,10 @@ enum IntegrationPresentationFactory {
     private static func surfaceAuthenticationStatus(for state: IntegrationAuthenticationFlowState?) -> String? {
         guard let state, state.phase.isUserRelevant else { return nil }
         return state.statusCopy
+    }
+
+    private static func savedTapoHosts(from config: [String: String]) -> String {
+        let hosts = Set(TapoAdapter.parseHosts(config["manualHosts"]) + TapoAdapter.parseHosts(config["tapoDiscoveryHosts"]))
+        return hosts.sorted().joined(separator: ",")
     }
 }

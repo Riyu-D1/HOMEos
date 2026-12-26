@@ -67,6 +67,8 @@ struct RingAdapterTests {
         #expect(garden.metadata["ring.edgeLocalStorage"] == "true")
         #expect(garden.metadata["ring.recordingSubscriptionInactive"] == "true")
         #expect(garden.metadata["ring.videoEndToEndEncryption"] == "true")
+        #expect(garden.metadata["ring.connection"] == "offline")
+        #expect(doorbell.metadata["ring.connection"] == "online")
         #expect(doorbell.metadata["ring.videoEndToEndEncryption"] == nil)
     }
 

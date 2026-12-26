@@ -13,6 +13,7 @@ final class PhoneSignInController: ObservableObject {
         case idle
         case starting
         case waiting
+        case phoneOpened(from: String)
         case signingIn(from: String)
         case needsCode(from: String)
         case finished(success: Bool, message: String)
@@ -143,7 +144,7 @@ final class PhoneSignInController: ObservableObject {
         }
         switch route {
         case .form:
-            if case .waiting = status { status = .signingIn(from: remote) }
+            if case .waiting = status { status = .phoneOpened(from: remote) }
             return PhoneSignInPage.credentialsForm(token: token, integrationName: flow.integrationName)
         case .submitCredentials:
             status = .signingIn(from: remote)

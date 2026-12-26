@@ -100,6 +100,10 @@ struct PhoneSignInControllerTests {
         #expect(controller.qrImage != nil)
 
         let token = try token(of: controller)
+        let formPage = String(decoding: await controller.handle(PhoneSignInHTTPRequest(method: "GET", path: "/\(token)", form: [:]), remote: "192.168.1.33"), as: UTF8.self)
+        #expect(formPage.contains("password") || formPage.contains("Password") || formPage.contains("Sign in"))
+        #expect(controller.status == .phoneOpened(from: "192.168.1.33"))
+
         let request = PhoneSignInHTTPRequest(method: "POST", path: "/\(token)/signin", form: ["email": "owner@example.invalid", "password": "fixture-pw"])
         let page = String(decoding: await controller.handle(request, remote: "192.168.1.33"), as: UTF8.self)
 

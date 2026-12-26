@@ -49,6 +49,9 @@ struct RingLiveViewPanel: View {
         .onChange(of: scenePhase) { phase in
             if phase == .background, coordinator.deviceID == device.id { coordinator.stop() }
         }
+        .onChange(of: device.connectivity) { connectivity in
+            if connectivity != .online, coordinator.deviceID == device.id { coordinator.stop() }
+        }
     }
 
     private var talkButton: some View {
@@ -66,7 +69,11 @@ struct RingLiveViewPanel: View {
             )
             .accessibilityLabel(coordinator.microphoneDenied ? "Talk unavailable, microphone access is off" : "Hold to talk")
             .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Press and hold to speak through the camera")
             .accessibilityIdentifier("ringLive.talk")
+            .accessibilityAction {
+                coordinator.setTalking(!coordinator.isTalking)
+            }
     }
 
     /// The picture area is always present so the sheet has a stable stage.
@@ -82,6 +89,10 @@ struct RingLiveViewPanel: View {
                 if state == .connecting {
                     ProgressView("Connecting…")
                         .progressViewStyle(.circular)
+                        .foregroundColor(.white)
+                } else if state == .live, !coordinator.hasPicture {
+                    Text("Waiting for picture…")
+                        .font(.callout)
                         .foregroundColor(.white)
                 }
             }
@@ -112,9 +123,14 @@ struct RingLiveViewPanel: View {
             return "Live view ended"
         case .failed:
             return "Live view didn’t start"
-        case .connecting, .live:
-            return ""
+        case .connecting:
+            return "Connecting…"
+        case .live:
+            return "Waiting for picture…"
         case nil:
+            if let active = coordinator.deviceID, active != device.id, coordinator.state == .connecting || coordinator.state == .live {
+                return "Another camera is live"
+            }
             return device.connectivity == .online ? "Not started" : "Camera offline"
         }
     }
@@ -141,6 +157,9 @@ struct RingLiveViewPanel: View {
         case .connecting:
             return "Connecting to the camera through Ring…"
         case .live:
+            if !coordinator.hasPicture {
+                return "Connected. Waiting for the camera picture…"
+            }
             return coordinator.microphoneDenied
                 ? "Live. Talk is off because microphone access is turned off in Settings."
                 : "Live. Hold Talk to speak through the camera. Live view stops when you leave this screen."
@@ -149,6 +168,9 @@ struct RingLiveViewPanel: View {
         case .ended:
             return "Live view ended."
         case nil:
+            if let active = coordinator.deviceID, active != device.id, coordinator.state == .connecting || coordinator.state == .live {
+                return "Another camera is using live view. Stop that call before starting this one."
+            }
             return device.connectivity == .online
                 ? "Starts a live view through Ring. One camera at a time, only while HOMEos is open."
                 : "The camera is offline, so live view isn’t available."

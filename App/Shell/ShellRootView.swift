@@ -94,10 +94,20 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                     .onChange(of: kioskMonitor.state) { state in
                         // Dim the backlight on the ambient screen and restore
                         // on the first touch (docs/research-notes/wake-to-app.md).
-                        if state == .ambient { AmbientBrightness.dim() } else { AmbientBrightness.restore() }
+                        if state == .ambient {
+                            AmbientBrightness.dim()
+                        } else {
+                            AmbientBrightness.restore()
+                            selectedDevice = nil
+                            selection = .dashboard
+                            integrationSettingsCoordinator?.dismissAuthentication()
+                        }
                     }
                     .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
                         AmbientBrightness.restore()
+                        if kioskMonitor.state == .ambient {
+                            kioskMonitor.userInteracted()
+                        }
                     }
 
                     if kioskMonitor.state == .ambient {

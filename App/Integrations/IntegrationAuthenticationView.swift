@@ -66,6 +66,7 @@ struct IntegrationAuthenticationView: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
             .padding(.vertical, Theme.Spacing.horizontalScreenMargin)
+            .background(ImmediateScrollTouches())
         }
         .background(WallpaperBackground())
         .accessibilityIdentifier("integrations.authentication.\(state.integrationID.rawValue)")
@@ -396,6 +397,12 @@ struct IntegrationAuthenticationCoordinatorView: View {
             }
         }
         .onDisappear { phoneSignIn.reset() }
+        .onChange(of: phoneSignIn.status) { status in
+            if case .finished(success: true, message: _) = status {
+                phoneSignIn.reset()
+                coordinator.dismissAuthentication()
+            }
+        }
     }
 }
 

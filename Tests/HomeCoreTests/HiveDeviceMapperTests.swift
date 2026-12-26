@@ -12,6 +12,14 @@ struct HiveDeviceMapperTests {
         let heating = try #require(byNativeID["heating-synthetic-1"])
         #expect(heating.supports(.thermostat))
         #expect(heating.supports(.heatingBoost))
+        if case .heatingBoost(let boost) = heating.capabilities.first(where: {
+            if case .heatingBoost = $0 { return true }
+            return false
+        }) {
+            #expect(boost.maximumMinutes == 360)
+        } else {
+            Issue.record("heating boost capability missing")
+        }
         #expect(heating.supports(.heatOnDemand))
         #expect(heating.supports(.battery))
         #expect(heating.state[.temperatureCelsius]?.doubleValue == 20.3)

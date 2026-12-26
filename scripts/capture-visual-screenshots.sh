@@ -395,59 +395,59 @@ append_pass_spec() {
 
     case "$pass_name" in
         landscape-light)
-            group_kind=standard
+            group_kind=standard-light
             spec="$pass_name|testCaptureLandscapeLightPass|12"
             ;;
         landscape-dark)
-            group_kind=standard
+            group_kind=standard-dark
             spec="$pass_name|testCaptureLandscapeDarkPass|5"
             ;;
         portrait-light)
-            group_kind=standard
+            group_kind=standard-light
             spec="$pass_name|testCapturePortraitLightPass|6"
             ;;
         portrait-dark)
-            group_kind=standard
+            group_kind=standard-dark
             spec="$pass_name|testCapturePortraitDarkPass|5"
             ;;
         landscape-accessibility-ax1)
-            group_kind=standard
+            group_kind=standard-light
             spec="$pass_name|testCaptureLandscapeAccessibilityAX1Pass|2"
             ;;
         landscape-accessibility-ax3)
-            group_kind=standard
+            group_kind=standard-light
             spec="$pass_name|testCaptureLandscapeAccessibilityAX3Pass|3"
             ;;
         landscape-accessibility-ax5)
-            group_kind=standard
+            group_kind=standard-light
             spec="$pass_name|testCaptureLandscapeAccessibilityAX5Pass|2"
             ;;
         portrait-accessibility-ax5)
-            group_kind=standard
+            group_kind=standard-light
             spec="$pass_name|testCapturePortraitAccessibilityAX5Pass|2"
             ;;
         landscape-contrast-light)
-            group_kind=contrast
+            group_kind=contrast-light
             spec="$pass_name|testCaptureLandscapeContrastLightPass|2"
             ;;
         landscape-contrast-dark)
-            group_kind=contrast
+            group_kind=contrast-dark
             spec="$pass_name|testCaptureLandscapeContrastDarkPass|2"
             ;;
         landscape-transparency-light)
-            group_kind=transparency
+            group_kind=transparency-light
             spec="$pass_name|testCaptureLandscapeTransparencyLightPass|2"
             ;;
         landscape-transparency-dark)
-            group_kind=transparency
+            group_kind=transparency-dark
             spec="$pass_name|testCaptureLandscapeTransparencyDarkPass|2"
             ;;
         landscape-contrast-transparency-light)
-            group_kind=combined
+            group_kind=combined-light
             spec="$pass_name|testCaptureLandscapeContrastTransparencyLightPass|2"
             ;;
         landscape-contrast-transparency-dark)
-            group_kind=combined
+            group_kind=combined-dark
             spec="$pass_name|testCaptureLandscapeContrastTransparencyDarkPass|2"
             ;;
         *)
@@ -457,17 +457,29 @@ append_pass_spec() {
     esac
 
     case "$group_kind" in
-        standard)
-            standard_capture_specs+=("$spec")
+        standard-light)
+            standard_light_capture_specs+=("$spec")
             ;;
-        contrast)
-            contrast_capture_specs+=("$spec")
+        standard-dark)
+            standard_dark_capture_specs+=("$spec")
             ;;
-        transparency)
-            transparency_capture_specs+=("$spec")
+        contrast-light)
+            contrast_light_capture_specs+=("$spec")
             ;;
-        combined)
-            combined_capture_specs+=("$spec")
+        contrast-dark)
+            contrast_dark_capture_specs+=("$spec")
+            ;;
+        transparency-light)
+            transparency_light_capture_specs+=("$spec")
+            ;;
+        transparency-dark)
+            transparency_dark_capture_specs+=("$spec")
+            ;;
+        combined-light)
+            combined_light_capture_specs+=("$spec")
+            ;;
+        combined-dark)
+            combined_dark_capture_specs+=("$spec")
             ;;
         *)
             echo "error: internal visual capture grouping failure for $pass_name" >&2
@@ -476,10 +488,14 @@ append_pass_spec() {
     esac
 }
 
-standard_capture_specs=()
-contrast_capture_specs=()
-transparency_capture_specs=()
-combined_capture_specs=()
+standard_light_capture_specs=()
+standard_dark_capture_specs=()
+contrast_light_capture_specs=()
+contrast_dark_capture_specs=()
+transparency_light_capture_specs=()
+transparency_dark_capture_specs=()
+combined_light_capture_specs=()
+combined_dark_capture_specs=()
 
 if [[ $# -gt 0 ]]; then
     for requested_pass in "$@"; do
@@ -514,21 +530,32 @@ reset_simulator_state
 
 build_visual_tests
 
-# Appearance is deliberately controlled inside each test method because a
-# batch can contain both light and dark passes in any XCTest execution order.
-# The batches below only share device-wide accessibility state that the tests
-# cannot change for themselves.
-if [[ ${#standard_capture_specs[@]} -gt 0 ]]; then
-    run_capture_group "standard" "light" "disabled" "NO" "${standard_capture_specs[@]}"
+# Light and dark passes run in separate groups so `simctl ui appearance`
+# matches the pass. Mixing them in one light-forced batch previously exported
+# light screenshots under dark filenames.
+if [[ ${#standard_light_capture_specs[@]} -gt 0 ]]; then
+    run_capture_group "standard-light" "light" "disabled" "NO" "${standard_light_capture_specs[@]}"
 fi
-if [[ ${#contrast_capture_specs[@]} -gt 0 ]]; then
-    run_capture_group "increase-contrast" "light" "enabled" "NO" "${contrast_capture_specs[@]}"
+if [[ ${#standard_dark_capture_specs[@]} -gt 0 ]]; then
+    run_capture_group "standard-dark" "dark" "disabled" "NO" "${standard_dark_capture_specs[@]}"
 fi
-if [[ ${#transparency_capture_specs[@]} -gt 0 ]]; then
-    run_capture_group "reduce-transparency" "light" "disabled" "YES" "${transparency_capture_specs[@]}"
+if [[ ${#contrast_light_capture_specs[@]} -gt 0 ]]; then
+    run_capture_group "increase-contrast-light" "light" "enabled" "NO" "${contrast_light_capture_specs[@]}"
 fi
-if [[ ${#combined_capture_specs[@]} -gt 0 ]]; then
-    run_capture_group "increase-contrast-reduce-transparency" "light" "enabled" "YES" "${combined_capture_specs[@]}"
+if [[ ${#contrast_dark_capture_specs[@]} -gt 0 ]]; then
+    run_capture_group "increase-contrast-dark" "dark" "enabled" "NO" "${contrast_dark_capture_specs[@]}"
+fi
+if [[ ${#transparency_light_capture_specs[@]} -gt 0 ]]; then
+    run_capture_group "reduce-transparency-light" "light" "disabled" "YES" "${transparency_light_capture_specs[@]}"
+fi
+if [[ ${#transparency_dark_capture_specs[@]} -gt 0 ]]; then
+    run_capture_group "reduce-transparency-dark" "dark" "disabled" "YES" "${transparency_dark_capture_specs[@]}"
+fi
+if [[ ${#combined_light_capture_specs[@]} -gt 0 ]]; then
+    run_capture_group "increase-contrast-reduce-transparency-light" "light" "enabled" "YES" "${combined_light_capture_specs[@]}"
+fi
+if [[ ${#combined_dark_capture_specs[@]} -gt 0 ]]; then
+    run_capture_group "increase-contrast-reduce-transparency-dark" "dark" "enabled" "YES" "${combined_dark_capture_specs[@]}"
 fi
 
 printf '%s\n' "$ARTIFACT_ROOT"

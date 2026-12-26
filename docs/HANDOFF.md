@@ -1,8 +1,30 @@
 # HOMEos handoff
 
-Last updated: 2026-12-21
+Last updated: 2026-12-25
 
 This repository is the complete handoff source for the next session. Do not rely on local files outside the repo. The user's product constraints remain authoritative: native Swift only, iPad mini 4/A8/2 GB RAM, iPadOS 15 deployment target, no server or bridge, no web-view UI.
+
+## Second ship-ready pass (2026-12-25)
+
+Same branch. Ring live view now waits for decoded frames before calling the picture Live, rebinds renderers if frames stall, fails after eight seconds with no picture, tears the peer down before releasing the audio session, treats ICE disconnect as a failed call, and adopts a Ring `session_id` even if SDP arrives first. Two-way talk still waits for `camera_connected` before unmuting the camera speaker. End-to-end encrypted cameras do not offer live view. Camera detail shows Ring disconnected and empty-battery copy.
+
+Tapo light sheets show named colour swatches and Tapo effect names. Refresh reloads light-effect rules. Integration detail lists discovered Tapo addresses with manual ones. Hive tiles show remaining boost, and boost duration is capped at 360 minutes. Successful phone QR sign-in closes the iPad sheet.
+
+Activity, sign-in and phone QR scrolls use immediate touches. Wallpaper footnotes sit on surface panels. Ambient wake returns to the dashboard. Sample and encryption live-view copy no longer says the feature is still being assessed.
+
+## Ship-ready audit (2026-12-25)
+
+Branch `cursor/ship-ready-audit-e83a` starts from `main` at `6bd78e0`. Main CI failed in `Run HomeCore tests` because `makeSeededController` waited only one second for fake-adapter devices while Hive SRP tests ran in parallel.
+
+- Seed waits now allow eight seconds. Adapter registration no longer bumps listener generation twice.
+- Tapo poll failures update health instead of being discarded. Hive polling does not report ready while cached heating state is stale.
+- Ring offline cameras keep Ring's `alerts.connection` reason. Ring error text redacts the account username.
+- Dark screenshot passes set simulator appearance to dark and fail if the capture is still light. Tile bodies open details on long-press without restoring the delayed context-menu recognizer. Phone QR sign-in stays in a waiting state until credentials are submitted.
+- Light tiles still open their sheet on tap; power-only plugs stay tap-to-toggle.
+
+Verification on this pass: `swift test` passed 360 tests. The HOMEos scheme passed 457 app tests and 23 UI tests on the iPad mini 5-size simulator. `./scripts/capture-visual-screenshots.sh landscape-light landscape-dark portrait-light` exported 23 images. Dark captures measured corner luminance around 0.07–0.13, so dark mode actually rendered dark. Landscape and portrait layouts showed no clipped labels or overlapping menus. `./scripts/build-unsigned-ipa.sh` produced `build/unsigned-ipa/HOMEos-unsigned.ipa` with TrollStore entitlements and embedded `WebRTC.framework`.
+
+Physical iPadOS 15.8, live device writes and live Ring streaming remain unverified.
 
 ## iPadOS 15.8 hardware follow-up (2026-12-21)
 

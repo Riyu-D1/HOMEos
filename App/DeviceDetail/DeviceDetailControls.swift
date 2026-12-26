@@ -334,6 +334,23 @@ struct ColorHSVControl: View {
         _pickerColor = State(initialValue: initial.swiftUIColor)
     }
 
+    private struct Swatch: Identifiable {
+        var id: String { name }
+        let name: String
+        let hue: Double
+        let saturation: Double
+        let color: Color
+    }
+
+    private static let swatches: [Swatch] = [
+        Swatch(name: "red", hue: 0, saturation: 1, color: Color(red: 0.90, green: 0.18, blue: 0.18)),
+        Swatch(name: "orange", hue: 30, saturation: 1, color: Color(red: 0.96, green: 0.55, blue: 0.14)),
+        Swatch(name: "yellow", hue: 55, saturation: 1, color: Color(red: 0.96, green: 0.84, blue: 0.18)),
+        Swatch(name: "green", hue: 120, saturation: 0.85, color: Color(red: 0.22, green: 0.72, blue: 0.32)),
+        Swatch(name: "blue", hue: 220, saturation: 0.85, color: Color(red: 0.20, green: 0.42, blue: 0.90)),
+        Swatch(name: "purple", hue: 280, saturation: 0.75, color: Color(red: 0.58, green: 0.28, blue: 0.82))
+    ]
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
             if DeviceDetailPresentation.reportedHSVState(device: device) == nil {
@@ -341,6 +358,33 @@ struct ColorHSVControl: View {
                     .font(.footnote)
                     .foregroundColor(Theme.Colors.textSecondary.color)
             }
+            HStack(spacing: Theme.Spacing.controlRow) {
+                ForEach(Self.swatches) { swatch in
+                    Button {
+                        hsv = HSVColorValue(
+                            hueDegrees: swatch.hue,
+                            saturation: swatch.saturation,
+                            brightness: hsv.brightness
+                        )
+                        pickerColor = hsv.swiftUIColor
+                        onPropose(DeviceCommandProposalFactory.make(
+                            device: device,
+                            command: DeviceDetailCommandMapper.colorHSV(hsv: hsv, capability: capability),
+                            formatters: formatters
+                        ))
+                    } label: {
+                        Circle()
+                            .fill(swatch.color)
+                            .frame(width: 32, height: 32)
+                            .overlay(Circle().stroke(Theme.Colors.textSecondary.color.opacity(0.35), lineWidth: 1))
+                            .frame(minWidth: Theme.HitTarget.minimum, minHeight: Theme.HitTarget.minimum)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(executionState.isExecuting)
+                    .accessibilityLabel("Set \(device.name) to \(swatch.name)")
+                }
+            }
+
             ColorPicker("Colour", selection: $pickerColor, supportsOpacity: false)
                 .font(.body)
                 .disabled(executionState.isExecuting)
@@ -401,6 +445,10 @@ struct LightEffectControl: View {
         DeviceStateReader.string(device, .lightEffectID)
     }
 
+    private func effectName(for effectID: String) -> String {
+        device.metadata["tapo.effect.\(effectID)"] ?? effectID
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
             if capability.effectIDs.isEmpty {
@@ -408,13 +456,13 @@ struct LightEffectControl: View {
                     .font(.body)
                     .foregroundColor(Theme.Colors.textSecondary.color)
             } else {
-                Text(activeEffectID.map { "Active effect: \($0)" } ?? "No effect is currently reported.")
+                Text(activeEffectID.map { "Active effect: \(effectName(for: $0))" } ?? "No effect is currently reported.")
                     .font(.callout)
                     .foregroundColor(Theme.Colors.textPrimary.color)
 
                 Menu {
                     ForEach(capability.effectIDs, id: \.self) { effectID in
-                        Button(effectID) {
+                        Button(effectName(for: effectID)) {
                             onPropose(DeviceCommandProposalFactory.make(
                                 device: device,
                                 command: .setLightEffect(effectID: effectID)
