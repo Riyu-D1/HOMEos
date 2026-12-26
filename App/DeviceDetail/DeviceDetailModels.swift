@@ -507,7 +507,7 @@ enum DeviceDetailPresentation {
                 id: "battery.level",
                 title: "Battery level",
                 value: percent.map(formatters.percent) ?? "Unavailable",
-                detail: nil,
+                detail: device.metadata["ring.batteryAlert"] == "lowest" ? "Battery empty · charge camera" : nil,
                 symbolName: percent.map { SymbolCatalog.batterySymbolName(percent: $0) }
             )
         ]
@@ -545,11 +545,17 @@ enum DeviceDetailPresentation {
             statusSymbol = SymbolCatalog.status.unknownFallback.activeName
         }
 
+        let connectionDetail: String?
+        if device.metadata["ring.connection"] == "offline" {
+            connectionDetail = "Ring reports disconnected"
+        } else {
+            connectionDetail = nil
+        }
         var rows = [ReadOnlyValueRow(
             id: "connectivity.status",
             title: "Connection",
             value: statusValue,
-            detail: nil,
+            detail: connectionDetail,
             symbolName: statusSymbol
         )]
 
@@ -639,15 +645,17 @@ enum DeviceDetailPresentation {
         let isRing = resolvedIntegrationKind(device: device, explicit: integrationKind) == .ring
         let isSampleDevice = device.metadata["homeos.sample"] == "true"
         let liveDetail: String
-        let ringLiveViewOffered = isRing && !isSampleDevice && ringLiveViewEnabled && device.metadata["ring.liveViewDisabled"] != "true"
+        let ringLiveViewOffered = isRing && !isSampleDevice && ringLiveViewEnabled && device.metadata["ring.liveViewDisabled"] != "true" && device.metadata["ring.videoEndToEndEncryption"] != "true"
         if ringLiveViewOffered {
             liveDetail = "Start live view above. It uses Ring’s own connection, one camera at a time, only while HOMEos is open."
         } else if capability.supportsLiveStream {
             liveDetail = "The integration reports live-stream capability, but no live-view surface is attached here."
         } else if device.metadata["ring.liveViewDisabled"] == "true" {
             liveDetail = "Ring reports live view is disabled for this camera. Live view isn’t available in HOMEos."
+        } else if device.metadata["ring.videoEndToEndEncryption"] == "true" {
+            liveDetail = "Ring reports video end-to-end encryption. Live view isn’t available in HOMEos for this camera."
         } else if isRing {
-            liveDetail = "Live view isn’t available in HOMEos. It is being assessed separately."
+            liveDetail = "Live view isn’t available for this camera."
         } else {
             liveDetail = "Live view isn’t available for this camera."
         }

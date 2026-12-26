@@ -21,7 +21,7 @@ struct RingEventHistoryRowPresentation: Identifiable, Equatable {
 }
 
 enum RingMediaPresentation {
-    static let liveViewUnavailableCopy = "Live view isn’t available in HOMEos. It is being assessed separately."
+    static let liveViewUnavailableCopy = "Live view isn’t available for this camera."
     static let snapshotStillImageCopy = "A snapshot is a still image fetched from Ring. It is not live view."
     static let cloudHistoryDelayCopy = "Ring history can be delayed. It isn’t realtime."
     static let recordingUncertaintyCopy = "Recording availability can depend on connection, subscription and encryption. A reported recording can still fail if the clip expired or access is revoked."

@@ -56,6 +56,7 @@ struct PhoneSignInView: View {
                 .accessibilityIdentifier("phoneSignIn.close")
             }
             .padding(Theme.Spacing.horizontalScreenMargin)
+            .background(ImmediateScrollTouches())
         }
         .background(WallpaperBackground())
         .accessibilityIdentifier("phoneSignIn")

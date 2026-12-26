@@ -41,13 +41,15 @@ final class RingLiveViewCoordinator: ObservableObject {
     @Published private(set) var state: RingLiveViewState?
     @Published private(set) var isTalking = false
     @Published private(set) var microphoneDenied = false
+    @Published private(set) var hasPicture = false
+    @Published private(set) var peer: WebRTCRingPeer?
 
     private let tickets: any RingLiveTicketSource
     private var session: RingLiveViewSession?
-    private(set) var peer: WebRTCRingPeer?
     private var generation = 0
     private var backgroundObserver: NSObjectProtocol?
     private var statsTask: Task<Void, Never>?
+    private var liveStartedAt: Date?
 
     init(tickets: any RingLiveTicketSource) {
         self.tickets = tickets
@@ -61,16 +63,30 @@ final class RingLiveViewCoordinator: ObservableObject {
     }
 
     func start(deviceID: DeviceID) {
-        stop()
+        let previous = session
         generation += 1
         let token = generation
         self.deviceID = deviceID
         state = .connecting
+        hasPicture = false
+        liveStartedAt = nil
+        isTalking = false
+        peer = nil
+        session = nil
+        statsTask?.cancel()
+        statsTask = nil
         Task { @MainActor in
+            if let previous { await previous.stop() }
+            configureAudioSession(active: false)
+            guard token == generation else { return }
             await requestMicrophoneAccessIfNeeded()
             do {
                 let ticket = try await tickets.liveViewTicket(deviceID: deviceID)
-                guard token == generation, let request = RingLiveSignalling.webSocketRequest(ticket: ticket.ticket) else { return }
+                guard token == generation else { return }
+                guard let request = RingLiveSignalling.webSocketRequest(ticket: ticket.ticket) else {
+                    state = .failed("Couldn’t reach Ring to start the live view.")
+                    return
+                }
                 configureAudioSession(active: true)
                 let peer = WebRTCRingPeer()
                 let session = RingLiveViewSession(
@@ -81,8 +97,13 @@ final class RingLiveViewCoordinator: ObservableObject {
                     Task { @MainActor in
                         guard let self, token == self.generation else { return }
                         self.state = newState
-                        if newState == .live { self.startStatsLogging() }
-                        if newState != .connecting && newState != .live { self.release() }
+                        if newState == .live {
+                            self.liveStartedAt = Date()
+                            self.startStatsLogging()
+                        }
+                        if newState != .connecting && newState != .live {
+                            await self.tearDown(session: self.session, token: token)
+                        }
                     }
                 }
                 peer.setHandlers(
@@ -102,9 +123,12 @@ final class RingLiveViewCoordinator: ObservableObject {
 
     func stop() {
         generation += 1
-        if let session { Task { await session.stop() } }
+        let token = generation
+        let stopping = session
         if state == .connecting || state == .live { state = .ended }
-        release()
+        Task { @MainActor in
+            await tearDown(session: stopping, token: token)
+        }
     }
 
     func setTalking(_ talking: Bool) {
@@ -116,19 +140,44 @@ final class RingLiveViewCoordinator: ObservableObject {
     private func startStatsLogging() {
         statsTask?.cancel()
         statsTask = Task { @MainActor [weak self] in
+            var ticks = 0
             while !Task.isCancelled {
-                self?.peer?.logInboundVideoStats()
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let self else { return }
+                let delivered = self.peer?.deliveredFrameCount() ?? 0
+                if delivered > 0 {
+                    if !self.hasPicture {
+                        self.peer?.rebindRenderers()
+                    }
+                    self.hasPicture = true
+                } else if self.state == .live, let started = self.liveStartedAt, Date().timeIntervalSince(started) >= 8 {
+                    self.peer?.rebindRenderers()
+                    if (self.peer?.deliveredFrameCount() ?? 0) == 0 {
+                        let stopping = self.session
+                        let token = self.generation
+                        self.state = .failed("The camera connected but no picture arrived.")
+                        await self.tearDown(session: stopping, token: token)
+                        return
+                    }
+                }
+                if ticks % 10 == 0 {
+                    self.peer?.logInboundVideoStats()
+                }
+                ticks += 1
+                try? await Task.sleep(nanoseconds: 500_000_000)
             }
         }
     }
 
-    private func release() {
+    private func tearDown(session: RingLiveViewSession?, token: Int) async {
+        if let session { await session.stop() }
+        guard token == generation else { return }
         statsTask?.cancel()
         statsTask = nil
-        session = nil
+        self.session = nil
         peer = nil
         isTalking = false
+        hasPicture = false
+        liveStartedAt = nil
         configureAudioSession(active: false)
     }
 

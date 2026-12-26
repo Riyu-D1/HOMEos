@@ -93,6 +93,12 @@ struct DashboardView: View {
                                 .font(.footnote)
                                 .foregroundColor(Theme.Colors.textSecondary.color)
                                 .fixedSize(horizontal: false, vertical: true)
+                                .padding(Theme.Spacing.tileInternalPadding)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
+                                        .fill(Theme.Colors.surface.color)
+                                )
                                 .accessibilityIdentifier("shell.dashboard.sampleNotice")
                         }
                     }
@@ -199,6 +205,12 @@ struct FavouritesView: View {
                         .font(.callout)
                         .foregroundColor(Theme.Colors.textSecondary.color)
                         .fixedSize(horizontal: false, vertical: true)
+                        .padding(Theme.Spacing.tileInternalPadding)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
+                                .fill(Theme.Colors.surface.color)
+                        )
 
                     DeviceSectionView(
                         section: presentation,

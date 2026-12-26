@@ -19,7 +19,9 @@ struct RingCameraMediaDetailView: View {
     @Environment(\.ringLiveViewCoordinator) private var liveViewCoordinator
 
     private var showsLiveView: Bool {
-        liveViewCoordinator != nil && device.metadata["ring.liveViewDisabled"] != "true"
+        liveViewCoordinator != nil
+            && device.metadata["ring.liveViewDisabled"] != "true"
+            && device.metadata["ring.videoEndToEndEncryption"] != "true"
     }
 
     var body: some View {
@@ -87,6 +89,12 @@ struct RingCameraMediaDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if device.metadata["ring.liveViewDisabled"] == "true" {
                     Text("Ring reports live view is disabled for this camera.")
+                        .font(.footnote)
+                        .foregroundColor(Theme.Colors.textSecondary.color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if device.metadata["ring.videoEndToEndEncryption"] == "true" {
+                    Text("Ring reports video end-to-end encryption. Live view isn’t available in HOMEos for this camera.")
                         .font(.footnote)
                         .foregroundColor(Theme.Colors.textSecondary.color)
                         .fixedSize(horizontal: false, vertical: true)

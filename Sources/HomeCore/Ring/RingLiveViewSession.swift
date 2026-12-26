@@ -214,7 +214,14 @@ public actor RingLiveViewSession {
                 if isActive { await fail("Ring closed the live view connection.") }
                 return
             }
-            guard let message = try? JSONValue.decode(string: text) else { continue }
+            guard !text.isEmpty, let message = try? JSONValue.decode(string: text) else {
+                if text.isEmpty {
+                    RingDiagnostics.log.info("live socket delivered an empty frame")
+                    await fail("Ring closed the live view connection.")
+                    return
+                }
+                continue
+            }
             RingDiagnostics.log.info("live recv method=\(message["method"]?.stringValue ?? "nil", privacy: .public) text=\(message["body"]?["text"]?.stringValue ?? "", privacy: .public)")
             await handle(message)
         }
@@ -224,7 +231,7 @@ public actor RingLiveViewSession {
         let body = message["body"]
         if let id = body?["doorbot_id"]?.intValue, id != doorbotID { return }
         let method = message["method"]?.stringValue ?? ""
-        if ["session_created", "session_started"].contains(method), sessionID == nil, let id = body?["session_id"]?.stringValue {
+        if sessionID == nil, let id = body?["session_id"]?.stringValue {
             sessionID = id
         }
         if let id = body?["session_id"]?.stringValue, id != sessionID { return }
@@ -238,8 +245,14 @@ public actor RingLiveViewSession {
                 await fail("The camera’s stream format isn’t supported.")
                 return
             }
-            await sendSession("activate_session")
-            await sendSession("stream_options", ["audio_enabled": .bool(true), "video_enabled": .bool(true)])
+            guard await sendSession("activate_session") else {
+                await fail("The camera didn’t start the live stream.")
+                return
+            }
+            guard await sendSession("stream_options", ["audio_enabled": .bool(true), "video_enabled": .bool(true)]) else {
+                await fail("The camera didn’t start the live stream.")
+                return
+            }
         case "ice":
             guard let candidate = body?["ice"]?.stringValue, let index = body?["mlineindex"]?.intValue else { return }
             try? await peer.addRemoteCandidate(candidate, mLineIndex: index)
@@ -264,7 +277,9 @@ public actor RingLiveViewSession {
     private func activateSpeakerIfReady() async {
         guard cameraConnected, !speakerActivated else { return }
         speakerActivated = true
-        await sendSession("camera_options", ["stealth_mode": .bool(false)])
+        if await sendSession("camera_options", ["stealth_mode": .bool(false)]) == false {
+            speakerActivated = false
+        }
     }
 
     private func pingLoop() async {
@@ -293,12 +308,19 @@ public actor RingLiveViewSession {
         ])
     }
 
-    private func sendSession(_ method: String, _ extra: [String: JSONValue] = [:]) async {
-        guard let sessionID else { return }
+    @discardableResult
+    private func sendSession(_ method: String, _ extra: [String: JSONValue] = [:]) async -> Bool {
+        guard let sessionID else { return false }
         var body = extra
         body["doorbot_id"] = .number(Double(doorbotID))
         body["session_id"] = .string(sessionID)
-        try? await send(["method": .string(method), "dialog_id": .string(dialogID), "body": .object(body)])
+        do {
+            try await send(["method": .string(method), "dialog_id": .string(dialogID), "body": .object(body)])
+            return true
+        } catch {
+            RingDiagnostics.log.info("live send \(method, privacy: .public) failed: \(RingDiagnostics.describe(error), privacy: .public)")
+            return false
+        }
     }
 
     private func send(_ message: [String: JSONValue]) async throws {

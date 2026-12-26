@@ -72,6 +72,7 @@ struct IntegrationDetailView: View {
                             .accessibilityIdentifier("integrations.tapo.manualIP")
                         if !state.manualHosts.isEmpty {
                             Text("Saved addresses: \(state.manualHosts.replacingOccurrences(of: ",", with: ", "))")
+                                .accessibilityIdentifier("integrations.tapo.savedHosts")
                                 .font(.footnote)
                                 .fixedSize(horizontal: false, vertical: true)
                         }

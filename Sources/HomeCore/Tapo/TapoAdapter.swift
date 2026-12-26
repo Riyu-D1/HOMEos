@@ -442,12 +442,16 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         let energyUsage = optionalValue(responses["get_energy_usage"]) ?? context.energyUsage
         let currentPower = optionalValue(responses["get_current_power"]) ?? context.currentPower
         let emeterData = optionalValue(responses["get_emeter_data"]) ?? context.emeterData
+        var lightEffectRules = context.lightEffectRules
+        if context.components["light_effect"] != nil {
+            lightEffectRules = try? await context.smartProtocol.query(method: "get_dynamic_light_effect_rules", params: .object(["start_index": .number(0)])) ?? lightEffectRules
+        }
         let snapshot = TapoDeviceSnapshot(
             integrationID: integrationID,
             endpoint: context.endpoint,
             info: info,
             components: context.components,
-            lightEffectRules: context.lightEffectRules,
+            lightEffectRules: lightEffectRules,
             energyUsage: energyUsage,
             currentPower: currentPower,
             emeterData: emeterData
@@ -455,6 +459,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         var device = try TapoDeviceMapper.device(from: snapshot)
         device.roomID = context.device.roomID
         context.device = device
+        context.lightEffectRules = lightEffectRules
         context.energyUsage = energyUsage
         context.currentPower = currentPower
         context.emeterData = emeterData
@@ -1301,7 +1306,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         } && host != "0.0.0.0" && host != "255.255.255.255"
     }
 
-    static func parseHosts(_ value: String?) -> [String] {
+    public static func parseHosts(_ value: String?) -> [String] {
         (value ?? "")
             .split { $0 == "," || $0 == ";" || $0 == " " || $0 == "\n" }
             .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }

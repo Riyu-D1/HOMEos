@@ -111,18 +111,8 @@ struct DeviceDetailView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Spacing.horizontalScreenMargin) {
-                    if sizeCategory <= .extraLarge,
-                       DeviceDetailPresentation.availability(device: device, now: now).level == .online {
-                        HStack(alignment: .top, spacing: Theme.Spacing.controlRow) {
-                            header
-                                .layoutPriority(1)
-                            availabilityBanner
-                                .layoutPriority(1)
-                        }
-                    } else {
-                        header
-                        availabilityBanner
-                    }
+                    header
+                    availabilityBanner
                     if let failureCopy = executionState.failureCopy {
                         CommandFailureCopy(
                             copy: failureCopy,
