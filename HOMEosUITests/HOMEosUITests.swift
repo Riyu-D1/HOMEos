@@ -534,8 +534,8 @@ final class HOMEosUITests: XCTestCase {
         XCTAssertTrue(sampleNotice.waitForExistence(timeout: 5))
         let sampleCopyExists = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "no fake media is shown")).firstMatch.exists
         XCTAssertTrue(sampleNotice.label.contains("no fake media is shown") || sampleCopyExists)
-        let liveCopyExists = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Live view isn’t available in HOMEos.")).firstMatch.exists
-        XCTAssertTrue(sampleNotice.label.contains("Live view isn’t available in HOMEos.") || liveCopyExists)
+        let liveCopyExists = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Live view isn’t available for this camera.")).firstMatch.exists
+        XCTAssertTrue(sampleNotice.label.contains("Live view isn’t available for this camera.") || liveCopyExists)
         XCTAssertFalse(element(in: app, identifier: "ringMedia.snapshotImage").exists)
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "ringMedia.playRecording")).firstMatch.exists)
 

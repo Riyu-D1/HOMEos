@@ -204,7 +204,9 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
         let event: RingPeerConnectionEvent?
         switch newState {
         case .connected, .completed: event = .connected
-        case .disconnected, .failed: event = .failed
+        // `.disconnected` is often a brief Wi-Fi blip that recovers to
+        // `.connected`. Only a terminal ICE failure ends the call.
+        case .failed: event = .failed
         case .closed: event = .closed
         default: event = nil
         }

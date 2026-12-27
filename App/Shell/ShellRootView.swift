@@ -100,7 +100,6 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                             AmbientBrightness.restore()
                             selectedDevice = nil
                             selection = .dashboard
-                            integrationSettingsCoordinator?.dismissAuthentication()
                         }
                     }
                     .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in

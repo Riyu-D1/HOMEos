@@ -222,7 +222,7 @@ public actor RingLiveViewSession {
                 }
                 continue
             }
-            RingDiagnostics.log.info("live recv method=\(message["method"]?.stringValue ?? "nil", privacy: .public) text=\(message["body"]?["text"]?.stringValue ?? "", privacy: .public)")
+            RingDiagnostics.log.info("live recv method=\(message["method"]?.stringValue ?? "nil", privacy: .public)")
             await handle(message)
         }
     }

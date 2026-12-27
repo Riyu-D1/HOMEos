@@ -77,9 +77,10 @@ final class RingLiveViewCoordinator: ObservableObject {
         statsTask = nil
         Task { @MainActor in
             if let previous { await previous.stop() }
-            configureAudioSession(active: false)
             guard token == generation else { return }
+            configureAudioSession(active: false)
             await requestMicrophoneAccessIfNeeded()
+            guard token == generation else { return }
             do {
                 let ticket = try await tickets.liveViewTicket(deviceID: deviceID)
                 guard token == generation else { return }
@@ -153,6 +154,7 @@ final class RingLiveViewCoordinator: ObservableObject {
                     self.peer?.rebindRenderers()
                     if (self.peer?.deliveredFrameCount() ?? 0) == 0 {
                         let stopping = self.session
+                        self.generation += 1
                         let token = self.generation
                         self.state = .failed("The camera connected but no picture arrived.")
                         await self.tearDown(session: stopping, token: token)

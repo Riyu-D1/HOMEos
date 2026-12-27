@@ -19,15 +19,8 @@ struct RingLiveViewPanel: View {
                 .foregroundColor(Theme.Colors.textPrimary.color)
                 .accessibilityAddTraits(.isHeader)
 
-            videoStage(state: state)
-                .accessibilityIdentifier("ringLive.video")
-
-            Text(statusText(state))
-                .font(.footnote)
-                .foregroundColor(statusIsFailure(state) ? Theme.StateColors.offlineStale.color : Theme.Colors.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("ringLive.status")
-
+            // Keep Start / Stop / Talk above the 16:9 stage so the primary
+            // action stays on screen in the 1024×768 landscape sheet.
             HStack(spacing: Theme.Spacing.controlRow) {
                 if state == .connecting || state == .live {
                     Button("Stop") { coordinator.stop() }
@@ -43,6 +36,15 @@ struct RingLiveViewPanel: View {
                     talkButton
                 }
             }
+
+            Text(statusText(state))
+                .font(.footnote)
+                .foregroundColor(statusIsFailure(state) ? Theme.StateColors.offlineStale.color : Theme.Colors.textSecondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("ringLive.status")
+
+            videoStage(state: state)
+                .accessibilityIdentifier("ringLive.video")
         }
         .accessibilityElement(children: .contain)
         .onDisappear { if coordinator.deviceID == device.id { coordinator.stop() } }
@@ -98,6 +100,7 @@ struct RingLiveViewPanel: View {
             }
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .frame(maxWidth: .infinity)
+            .frame(maxHeight: 220)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(stageAccessibilityLabel(state))
         } else {
@@ -111,6 +114,7 @@ struct RingLiveViewPanel: View {
             }
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .frame(maxWidth: .infinity)
+            .frame(maxHeight: 220)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .accessibilityElement(children: .combine)
             .accessibilityLabel(stageAccessibilityLabel(state))
@@ -138,7 +142,9 @@ struct RingLiveViewPanel: View {
     private func stageAccessibilityLabel(_ state: RingLiveViewState?) -> String {
         switch state {
         case .live:
-            return "Live video from \(device.name)"
+            return coordinator.hasPicture
+                ? "Live video from \(device.name)"
+                : "Connected to \(device.name), waiting for picture"
         case .connecting:
             return "Connecting to \(device.name)"
         case .ended:
