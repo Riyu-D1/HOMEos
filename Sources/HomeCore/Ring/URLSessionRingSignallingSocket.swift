@@ -21,7 +21,7 @@ public final class URLSessionRingSignallingSocket: RingSignallingSocket, @unchec
         case .data(let data):
             return String(decoding: data, as: UTF8.self)
         @unknown default:
-            return ""
+            throw URLError(.cannotDecodeContentData)
         }
     }
 

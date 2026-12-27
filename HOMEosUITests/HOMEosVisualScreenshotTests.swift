@@ -30,9 +30,7 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
         extraArguments: [String] = []
     ) -> XCUIApplication {
         XCUIDevice.shared.orientation = orientation
-        if darkAppearance {
-            XCUIDevice.shared.appearance = .dark
-        }
+        XCUIDevice.shared.appearance = darkAppearance ? .dark : .light
 
         let app = XCUIApplication()
         // Override only the launch domain so previous Settings choices
@@ -48,6 +46,7 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
         app.launchArguments = launchArguments
         app.launch()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        requireInterfaceAppearance(dark: darkAppearance)
         return app
     }
 
@@ -174,6 +173,87 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
             file: file,
             line: line
         )
+    }
+
+    /// Dark-labelled passes previously captured light chrome because the
+    /// simulator appearance override did not stick. Fail closed instead of
+    /// exporting a misleading PNG.
+    private func requireInterfaceAppearance(
+        dark: Bool,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let expected: UIUserInterfaceStyle = dark ? .dark : .light
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            if UITraitCollection.current.userInterfaceStyle == expected {
+                return
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertEqual(
+            UITraitCollection.current.userInterfaceStyle,
+            expected,
+            dark ? "Dark capture pass rendered in light appearance" : "Light capture pass rendered in dark appearance",
+            file: file,
+            line: line
+        )
+    }
+
+    private func requireScreenshotAppearance(
+        dark: Bool,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let image = XCUIScreen.main.screenshot().image
+        guard let luminance = averageCornerLuminance(of: image) else {
+            XCTFail("Could not sample screenshot luminance", file: file, line: line)
+            return
+        }
+        if dark {
+            XCTAssertLessThan(
+                luminance,
+                0.45,
+                "Dark capture screenshot is too bright (\(luminance)); appearance likely stayed light",
+                file: file,
+                line: line
+            )
+        } else {
+            XCTAssertGreaterThan(
+                luminance,
+                0.45,
+                "Light capture screenshot is too dark (\(luminance)); appearance likely stayed dark",
+                file: file,
+                line: line
+            )
+        }
+    }
+
+    private func averageCornerLuminance(of image: UIImage) -> CGFloat? {
+        guard let cgImage = image.cgImage else { return nil }
+        let width = cgImage.width
+        let height = cgImage.height
+        guard width > 8, height > 8 else { return nil }
+        let sample = 12
+        let rect = CGRect(x: width - sample - 4, y: 4, width: sample, height: sample)
+        guard let cropped = cgImage.cropping(to: rect) else { return nil }
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        var pixel = [UInt8](repeating: 0, count: 4)
+        guard let context = CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.interpolationQuality = .medium
+        context.draw(cropped, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let red = CGFloat(pixel[0]) / 255
+        let green = CGFloat(pixel[1]) / 255
+        let blue = CGFloat(pixel[2]) / 255
+        return (0.2126 * red) + (0.7152 * green) + (0.0722 * blue)
     }
 
     /// Start safely inside the detail column in either orientation. Coordinates
@@ -348,6 +428,7 @@ final class HOMEosVisualScreenshotTests: XCTestCase {
             file: file,
             line: line
         )
+        requireScreenshotAppearance(dark: darkAppearance, file: file, line: line)
         openKitchenDetailAndCapture(
             in: app,
             screenshotName: "02-\(passName)-device-detail-sheet",

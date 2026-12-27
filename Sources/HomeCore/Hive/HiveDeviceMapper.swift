@@ -54,7 +54,7 @@ enum HiveDeviceMapper {
             let maximum = props["maxHeat"]?.doubleValue.map { temperatureToCelsius($0, unit: temperatureUnit) } ?? 32
             capabilities.append(.thermostat(ThermostatCapability(minimumCelsius: minimum, maximumCelsius: maximum)))
             if hasCapability(props, "BOOST") {
-                capabilities.append(.heatingBoost(HeatingBoostCapability(minimumCelsius: minimum, maximumCelsius: maximum)))
+                capabilities.append(.heatingBoost(HeatingBoostCapability(maximumMinutes: 360, minimumCelsius: minimum, maximumCelsius: maximum)))
             }
             if type == "heating", let autoBoost = props["autoBoost"]?.objectValue {
                 capabilities.append(.heatOnDemand(HeatOnDemandCapability()))

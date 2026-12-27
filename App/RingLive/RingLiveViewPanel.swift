@@ -19,15 +19,8 @@ struct RingLiveViewPanel: View {
                 .foregroundColor(Theme.Colors.textPrimary.color)
                 .accessibilityAddTraits(.isHeader)
 
-            videoStage(state: state)
-                .accessibilityIdentifier("ringLive.video")
-
-            Text(statusText(state))
-                .font(.footnote)
-                .foregroundColor(statusIsFailure(state) ? Theme.StateColors.offlineStale.color : Theme.Colors.textSecondary.color)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("ringLive.status")
-
+            // Keep Start / Stop / Talk above the 16:9 stage so the primary
+            // action stays on screen in the 1024×768 landscape sheet.
             HStack(spacing: Theme.Spacing.controlRow) {
                 if state == .connecting || state == .live {
                     Button("Stop") { coordinator.stop() }
@@ -43,11 +36,23 @@ struct RingLiveViewPanel: View {
                     talkButton
                 }
             }
+
+            Text(statusText(state))
+                .font(.footnote)
+                .foregroundColor(statusIsFailure(state) ? Theme.StateColors.offlineStale.color : Theme.Colors.textSecondary.color)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("ringLive.status")
+
+            videoStage(state: state)
+                .accessibilityIdentifier("ringLive.video")
         }
         .accessibilityElement(children: .contain)
         .onDisappear { if coordinator.deviceID == device.id { coordinator.stop() } }
         .onChange(of: scenePhase) { phase in
             if phase == .background, coordinator.deviceID == device.id { coordinator.stop() }
+        }
+        .onChange(of: device.connectivity) { connectivity in
+            if connectivity != .online, coordinator.deviceID == device.id { coordinator.stop() }
         }
     }
 
@@ -66,7 +71,11 @@ struct RingLiveViewPanel: View {
             )
             .accessibilityLabel(coordinator.microphoneDenied ? "Talk unavailable, microphone access is off" : "Hold to talk")
             .accessibilityAddTraits(.isButton)
+            .accessibilityHint("Press and hold to speak through the camera")
             .accessibilityIdentifier("ringLive.talk")
+            .accessibilityAction {
+                coordinator.setTalking(!coordinator.isTalking)
+            }
     }
 
     /// The picture area is always present so the sheet has a stable stage.
@@ -83,10 +92,15 @@ struct RingLiveViewPanel: View {
                     ProgressView("Connecting…")
                         .progressViewStyle(.circular)
                         .foregroundColor(.white)
+                } else if state == .live, !coordinator.hasPicture {
+                    Text("Waiting for picture…")
+                        .font(.callout)
+                        .foregroundColor(.white)
                 }
             }
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .frame(maxWidth: .infinity)
+            .frame(maxHeight: 220)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(stageAccessibilityLabel(state))
         } else {
@@ -100,6 +114,7 @@ struct RingLiveViewPanel: View {
             }
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .frame(maxWidth: .infinity)
+            .frame(maxHeight: 220)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .accessibilityElement(children: .combine)
             .accessibilityLabel(stageAccessibilityLabel(state))
@@ -112,9 +127,14 @@ struct RingLiveViewPanel: View {
             return "Live view ended"
         case .failed:
             return "Live view didn’t start"
-        case .connecting, .live:
-            return ""
+        case .connecting:
+            return "Connecting…"
+        case .live:
+            return "Waiting for picture…"
         case nil:
+            if let active = coordinator.deviceID, active != device.id, coordinator.state == .connecting || coordinator.state == .live {
+                return "Another camera is live"
+            }
             return device.connectivity == .online ? "Not started" : "Camera offline"
         }
     }
@@ -122,7 +142,9 @@ struct RingLiveViewPanel: View {
     private func stageAccessibilityLabel(_ state: RingLiveViewState?) -> String {
         switch state {
         case .live:
-            return "Live video from \(device.name)"
+            return coordinator.hasPicture
+                ? "Live video from \(device.name)"
+                : "Connected to \(device.name), waiting for picture"
         case .connecting:
             return "Connecting to \(device.name)"
         case .ended:
@@ -141,6 +163,9 @@ struct RingLiveViewPanel: View {
         case .connecting:
             return "Connecting to the camera through Ring…"
         case .live:
+            if !coordinator.hasPicture {
+                return "Connected. Waiting for the camera picture…"
+            }
             return coordinator.microphoneDenied
                 ? "Live. Talk is off because microphone access is turned off in Settings."
                 : "Live. Hold Talk to speak through the camera. Live view stops when you leave this screen."
@@ -149,6 +174,9 @@ struct RingLiveViewPanel: View {
         case .ended:
             return "Live view ended."
         case nil:
+            if let active = coordinator.deviceID, active != device.id, coordinator.state == .connecting || coordinator.state == .live {
+                return "Another camera is using live view. Stop that call before starting this one."
+            }
             return device.connectivity == .online
                 ? "Starts a live view through Ring. One camera at a time, only while HOMEos is open."
                 : "The camera is offline, so live view isn’t available."

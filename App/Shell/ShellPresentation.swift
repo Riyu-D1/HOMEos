@@ -664,6 +664,9 @@ enum ShellPresentationFactory {
             if let lastKnown = powerPresentation.lastKnownPower {
                 return "Offline · last known \(lastKnown ? "On" : "Off")"
             }
+            if device.supports(.camera), device.metadata["ring.connection"] == "offline" {
+                return "Offline · Ring reports disconnected"
+            }
             return "Offline"
         case .stale:
             if let lastKnown = powerPresentation.lastKnownPower {
@@ -701,20 +704,28 @@ enum ShellPresentationFactory {
             let temperature = device.state[.temperatureCelsius]?.doubleValue
             let action = device.state[.heatingAction]?.stringValue
             let temperatureText = temperature.map { formatCelsius($0) }
+            let boostMinutes = device.state[.boostRemainingMinutes]?.intValue ?? 0
+            let heatingText: String
             switch action {
             case HeatingAction.heating.rawValue:
-                return temperatureText.map { "Heating · \($0)" } ?? "Heating"
+                heatingText = temperatureText.map { "Heating · \($0)" } ?? "Heating"
             case HeatingAction.idle.rawValue:
-                return temperatureText.map { "Idle · \($0)" } ?? "Idle"
+                heatingText = temperatureText.map { "Idle · \($0)" } ?? "Idle"
             case HeatingAction.off.rawValue:
-                return temperatureText.map { "Off · \($0)" } ?? "Off"
+                heatingText = temperatureText.map { "Off · \($0)" } ?? "Off"
             default:
-                if let temperatureText { return temperatureText }
-                if let target = device.state[.targetTemperatureCelsius]?.doubleValue {
-                    return "Target \(formatCelsius(target))"
+                if let temperatureText {
+                    heatingText = temperatureText
+                } else if let target = device.state[.targetTemperatureCelsius]?.doubleValue {
+                    heatingText = "Target \(formatCelsius(target))"
+                } else {
+                    heatingText = "State unknown"
                 }
-                return "State unknown"
             }
+            if boostMinutes > 0 {
+                return "Boost · \(boostMinutes) min · \(heatingText)"
+            }
+            return heatingText
         }
 
         if let mode = device.state[.hotWaterMode]?.stringValue {

@@ -129,7 +129,9 @@ public actor HomeController {
     }
 
     private func observeAdapter(_ adapter: any IntegrationAdapter) {
-        invalidateAdapterGeneration(adapter.integrationID)
+        // `registerAdapter` already bumped the generation and cancelled the
+        // previous listener tasks. A second bump here dropped in-flight events
+        // that belonged to this registration.
         let generation = adapterGenerations[adapter.integrationID, default: 0]
         // Subscribe before returning: creating the streams inside the tasks let
         // an adapter publish (e.g. a refresh right after registration) before

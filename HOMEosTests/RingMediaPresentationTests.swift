@@ -119,7 +119,7 @@ struct RingMediaPresentationTests {
     }
 
     @Test func liveViewAndSampleCopyNeverOfferLiveOrFakeMedia() {
-        #expect(RingMediaPresentation.liveViewUnavailableCopy == "Live view isn’t available in HOMEos. It is being assessed separately.")
+        #expect(RingMediaPresentation.liveViewUnavailableCopy == "Live view isn’t available for this camera.")
         #expect(RingMediaPresentation.cloudHistoryDelayCopy.contains("delayed"))
         #expect(RingMediaPresentation.cloudHistoryDelayCopy.contains("isn’t realtime"))
         #expect(RingMediaPresentation.recordingUncertaintyCopy.contains("subscription and encryption"))

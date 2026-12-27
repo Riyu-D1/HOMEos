@@ -224,4 +224,18 @@ struct RingLiveViewSessionTests {
         _ = session3
         _ = session
     }
+
+    @Test func sdpBeforeSessionCreatedStillAppliesTheAnswer() async throws {
+        let socket = FixtureRingSignallingSocket()
+        let peer = FixtureRingPeer()
+        let recorder = StateRecorder()
+        let session = makeSession(socket: socket, peer: peer, recorder: recorder)
+        await session.start()
+        try await socket.deliver(message("sdp", ["session_id": .string("S9"), "sdp": .string("v=0\r\nm=audio 9 X 111\r\na=sendrecv\r\nm=video 9 X 96\r\na=sendrecv\r\n"), "type": .string("answer")]))
+        await waitUntil { await peer.remoteAnswer != nil }
+        #expect(await peer.remoteAnswer?.contains("a=sendonly") == true)
+        await session.peerEvent(.connected)
+        #expect(recorder.states == [.connecting, .live])
+        await session.stop()
+    }
 }

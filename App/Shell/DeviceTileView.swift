@@ -22,6 +22,7 @@ struct DeviceTileView: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.layoutDirection) private var layoutDirection
+    @State private var suppressBodyTapAfterLongPress = false
 
     init(
         tile: DeviceTilePresentation,
@@ -115,6 +116,13 @@ struct DeviceTileView: View {
         }
         .buttonStyle(.homeosTile(state: tile.visualState))
         .contentShape(TileBodyHitRegionShape(layoutDirection: layoutDirection))
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.45)
+                .onEnded { _ in
+                    suppressBodyTapAfterLongPress = true
+                    opensDetail()
+                }
+        )
         .accessibilityLabel(tile.accessibilityLabel)
         .accessibilityValue(mediaAccessibilityValue ?? tile.accessibilityValue)
         .accessibilityHint(tile.accessibilityHint)
@@ -211,6 +219,10 @@ struct DeviceTileView: View {
     }
 
     private func performBodyAction() {
+        if suppressBodyTapAfterLongPress {
+            suppressBodyTapAfterLongPress = false
+            return
+        }
         switch tile.bodyAction {
         case .power(let command):
             if let outcome = actions.submitCommand(command, on: tile.id) {

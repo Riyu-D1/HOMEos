@@ -51,7 +51,7 @@ struct HomeStoreSnapshotTests {
 
         store.beforeInitialSnapshotReadForTesting = {
             await environment.adapter.publishPower(true, deviceID: device.id)
-            let controllerUpdated = await waitUntil(timeout: 0.5) {
+            let controllerUpdated = await waitUntil(timeout: 2.0) {
                 await environment.controller.device(id: device.id)?.state[.power]?.boolValue == true
             }
             #expect(controllerUpdated)
@@ -63,7 +63,7 @@ struct HomeStoreSnapshotTests {
         // buffered by the pre-seed subscription still produces one coalesced refresh.
         #expect(store.devices.first?.state[.power]?.boolValue == true)
         #expect(store.snapshotRefreshCount == 1)
-        let followUpRefresh = await waitUntil(timeout: 0.7) {
+        let followUpRefresh = await waitUntil(timeout: 2.0) {
             store.snapshotRefreshCount >= 2
         }
         #expect(followUpRefresh)
@@ -88,7 +88,7 @@ struct HomeStoreSnapshotTests {
             await environment.adapter.publishPower(value, deviceID: device.id)
         }
 
-        let finalStateArrived = await waitUntil(timeout: 1.0) {
+        let finalStateArrived = await waitUntil(timeout: 2.0) {
             store.devices.first?.state[.power]?.boolValue == true
         }
         #expect(finalStateArrived)

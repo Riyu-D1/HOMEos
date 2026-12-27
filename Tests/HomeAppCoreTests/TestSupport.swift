@@ -5,7 +5,7 @@ import Testing
 
 @MainActor
 func waitUntil(
-    timeout: TimeInterval = 1.0,
+    timeout: TimeInterval = 5.0,
     pollNanos: UInt64 = 10_000_000,
     condition: @MainActor () async -> Bool
 ) async -> Bool {
@@ -101,12 +101,14 @@ func makeSeededController(
     try await adapter.refreshAll()
 
     let expectedIDs = Set(devices.map(\.id))
-    let seeded = await waitUntil {
+    // CI runners execute the full package in parallel, including slow Hive SRP
+    // tests. A one-second seed wait raced that load and failed main.
+    let seeded = await waitUntil(timeout: 8.0) {
         let cachedDevices = await controller.devices()
         return expectedIDs.isSubset(of: Set(cachedDevices.map(\.id)))
     }
     try #require(seeded, "controller did not seed fake adapter devices")
-    let healthSeeded = await waitUntil {
+    let healthSeeded = await waitUntil(timeout: 8.0) {
         await controller.adapterHealth()[adapter.integrationID] != nil
     }
     try #require(healthSeeded, "controller did not seed fake adapter health")

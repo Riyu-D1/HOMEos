@@ -72,6 +72,7 @@ struct IntegrationDetailView: View {
                             .accessibilityIdentifier("integrations.tapo.manualIP")
                         if !state.manualHosts.isEmpty {
                             Text("Saved addresses: \(state.manualHosts.replacingOccurrences(of: ",", with: ", "))")
+                                .accessibilityIdentifier("integrations.tapo.savedHosts")
                                 .font(.footnote)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -80,7 +81,7 @@ struct IntegrationDetailView: View {
                             manualIP = ""
                         }
                         .buttonStyle(.integrationAction(.secondary))
-                        .disabled(onAddTapoHost == nil || !state.actionAvailability.canRemove || !TapoAdapter.isValidIPv4(manualIP.trimmingCharacters(in: .whitespacesAndNewlines)))
+                        .disabled(onAddTapoHost == nil || !TapoAdapter.isValidIPv4(manualIP.trimmingCharacters(in: .whitespacesAndNewlines)))
                     }
                 }
                 advancedSection

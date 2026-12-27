@@ -876,6 +876,14 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         guard started else { return false }
         do {
             try await refreshAll()
+            if contexts.values.contains(where: { $0.device.state.isStale }) {
+                publishHealth(AdapterHealth(
+                    state: .degraded,
+                    message: "Hive heating state may be stale",
+                    retryAt: dateProvider().addingTimeInterval(30)
+                ))
+                return false
+            }
             publishHealth(AdapterHealth(state: .ready))
             return true
         } catch {

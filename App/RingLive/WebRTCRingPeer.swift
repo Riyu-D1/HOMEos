@@ -115,6 +115,14 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
     /// Logs inbound video counters (no media content) so a black picture can
     /// be told apart: nothing received, received but not decoded, or decoded
     /// frames that never reach the screen.
+    func deliveredFrameCount() -> Int {
+        frameCounter.snapshot().count
+    }
+
+    func rebindRenderers() {
+        bindRenderersToCurrentTrack()
+    }
+
     func logInboundVideoStats() {
         let delivered = frameCounter.snapshot()
         peerConnection?.statistics { report in
@@ -196,6 +204,8 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
         let event: RingPeerConnectionEvent?
         switch newState {
         case .connected, .completed: event = .connected
+        // `.disconnected` is often a brief Wi-Fi blip that recovers to
+        // `.connected`. Only a terminal ICE failure ends the call.
         case .failed: event = .failed
         case .closed: event = .closed
         default: event = nil

@@ -341,8 +341,7 @@ final class IntegrationSettingsCoordinator: ObservableObject {
 
     func addTapoManualHost(id: IntegrationID, host: String) async {
         guard TapoAdapter.isValidIPv4(host),
-              let state = detailViewState(for: id), state.kind == .tapo,
-              state.actionAvailability.canRemove else { return }
+              let state = detailViewState(for: id), state.kind == .tapo else { return }
         operationStates[id, default: IntegrationOperationState()].isRefreshing = true
         defer { operationStates[id]?.isRefreshing = false }
         do {

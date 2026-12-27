@@ -288,7 +288,7 @@ struct DeviceDetailPresentationTests {
         let rows = DeviceDetailPresentation.cameraRows(device: device, capability: capability)
         #expect(rows[0].title == "Live view")
         #expect(rows[0].value == "Unavailable")
-        #expect(rows[0].detail == "Live view isn’t available in HOMEos. It is being assessed separately.")
+        #expect(rows[0].detail == "Live view isn’t available for this camera.")
         #expect(rows[1].value == "Available on demand")
         #expect(rows[2].value == "Depends on event/access")
     }
@@ -319,7 +319,7 @@ struct DeviceDetailPresentationTests {
         let capability = CameraCapability(supportsSnapshot: false, supportsLiveStream: false, supportsRecordingHistory: false)
         let device = makeDeviceDetailFixture(capabilities: [.camera(capability)], integrationID: "opaque.instance")
         let rows = DeviceDetailPresentation.cameraRows(device: device, capability: capability, integrationKind: .ring)
-        #expect(rows[0].detail == "Live view isn’t available in HOMEos. It is being assessed separately.")
+        #expect(rows[0].detail == "Live view isn’t available for this camera.")
     }
 
     @Test func unsupportedSnapshotAndRecordingAreExplicit() {

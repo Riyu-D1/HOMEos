@@ -56,6 +56,7 @@ struct PhoneSignInView: View {
                 .accessibilityIdentifier("phoneSignIn.close")
             }
             .padding(Theme.Spacing.horizontalScreenMargin)
+            .background(ImmediateScrollTouches())
         }
         .background(WallpaperBackground())
         .accessibilityIdentifier("phoneSignIn")
@@ -74,6 +75,8 @@ struct PhoneSignInView: View {
             return "Starting…"
         case .waiting:
             return "Waiting for your phone…"
+        case .phoneOpened(let from):
+            return "Phone at \(from) opened the sign-in page."
         case .signingIn(let from):
             return "Phone at \(from) connected. Signing in…"
         case .needsCode(let from):
