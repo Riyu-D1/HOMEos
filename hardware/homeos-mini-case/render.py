@@ -1,4 +1,4 @@
-"""Render assembly, exploded and section PNGs.
+"""Render assembly, exploded, section and collar-front PNGs.
 
     python render.py
 
@@ -41,6 +41,13 @@ def mesh_views(destination):
     add("driver_body", cq.Solid.makeCone(
         c.DRIVER_FRAME / 2, c.MAGNET_DIA / 2, c.DRIVER_REAR - drum_end,
         (0, drum_end, 53), (0, 1, 0)), "#464847")
+    tab_solids = []
+    for angle in c.TAB_MEASURED:
+        tab_solids.append(c.radial_slot(
+            angle, c.DRIVER_FRAME / 2 - 1.0, c.DRIVER_FRAME / 2 + c.TAB_STICKOUT,
+            c.TAB_WIDTH, c.DRIVER_Y, c.DRIVER_Y + 1.2))
+    tabs = tab_solids[0].fuse(*tab_solids[1:]).clean()
+    add("driver_tabs", c.rotate_about_driver(tabs, -c.TAB_CLOCK), "#c4b49a")
 
     x, y, z = c.ESP_ORIGIN
     pcb_len = c.ESP32[1] - c.USB_CONNECTOR[1]
@@ -62,7 +69,7 @@ def mesh_views(destination):
     explode = {
         "front_baffle": (0, -126, 0), "gasket": (0, -105, 0),
         "driver_frame": (0, -84, 0), "surround": (0, -84, 0), "cone": (0, -84, 0),
-        "dustcap": (0, -84, 0), "driver_body": (0, -84, 0),
+        "dustcap": (0, -84, 0), "driver_body": (0, -84, 0), "driver_tabs": (0, -84, 0),
         "clamp_ring": (0, -47, 0), "stopper_pad": (0, -37, 0), "stopper_bridge": (0, -28, 0),
         "roof": (0, 0, 39), "top_disc": (0, 0, 61),
         "mic": (0, 0, 20), "mic_pocket": (0, 0, 20), "divider": (0, 7, 19),
@@ -88,7 +95,8 @@ def mesh_views(destination):
             indices.extend(tuple(index + v for v in tri) for tri in triangles)
         return vertices, indices, cut_faces, smooth_faces
 
-    scenes = {name: [] for name in ("assembly", "exploded", "section")}
+    scenes = {name: [] for name in ("assembly", "exploded", "section", "collar_front")}
+    front_names = {"clamp_ring", "driver_frame", "driver_tabs", "surround", "cone", "dustcap"}
     for name, (part, colour) in parts.items():
         mesh = geometry(part)
         scenes["assembly"].append((name, colour, (0, 0, 0), mesh))
@@ -96,6 +104,8 @@ def mesh_views(destination):
         sectioned = part.cut(removal)
         if sectioned.Solids():
             scenes["section"].append((name, colour, (0, 0, 0), geometry(sectioned, True)))
+        if name in front_names:
+            scenes["collar_front"].append((name, colour, (0, 0, 0), mesh))
     destination.write_text(json.dumps(scenes))
 
 
@@ -134,8 +144,8 @@ def blender_render(meshfile, output):
         scene.render.engine = "CYCLES"
         scene.cycles.samples = 24
         scene.cycles.use_denoising = True
-        scene.render.resolution_x = 1250 if view != "exploded" else 1450
-        scene.render.resolution_y = 1090 if view != "exploded" else 1060
+        scene.render.resolution_x = 1450 if view == "exploded" else 1250
+        scene.render.resolution_y = 1060 if view == "exploded" else 1090
         scene.render.resolution_percentage = 100
         scene.world = bpy.data.worlds.new("Studio")
         scene.world.use_nodes = True
@@ -175,6 +185,7 @@ def blender_render(meshfile, output):
             "assembly": ((3.1, -4, 2.7), (0, 0, 0.48)),
             "exploded": ((5.3, -3.4, 3.6), (-0.12, -0.42, 0.62)),
             "section": ((-4.2, -2.3, 2.3), (0.19, 0, 0.48)),
+            "collar_front": ((0.0, -4.2, 0.53), (0.0, -0.45, 0.53)),
         }
         position, target = poses[view]
         camera = bpy.data.cameras.new("Orthographic")

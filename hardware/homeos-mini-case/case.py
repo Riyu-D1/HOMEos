@@ -40,13 +40,13 @@ COMPRESSED_W = GASKET_W * GASKET_H / COMPRESSED_H
 CLAMP_ID, CLAMP_HEIGHT, CLAMP_WALL = 87.2, 7.0, 2.5
 CLAMP_FRONT = DRIVER_Y
 CLAMP_BACK = CLAMP_FRONT + CLAMP_HEIGHT
-# 2.5 mm TPU, 30% compression at the nominal 25.0 mm driver depth.
-# Installed gap 1.75 mm. That still touches if the driver is 0.5 mm shallow
-# and the legs print 0.2 mm long, and stays above 1.0 mm if the driver is
-# 0.5 mm deep and the legs print 0.2 mm short.
-PAD_THICKNESS, PAD_INSTALLED = 2.5, 1.75
+# 2.80 mm printed TPU. Installed gap 1.85 mm, 33.9% compression at the
+# nominal 25.0 mm driver depth. Across ±0.5 mm driver depth and ±0.2 mm
+# leg print error the gap stays 1.15–2.55 mm: 8.9% compression at the
+# loose end and 58.9% at the tight end.
+PAD_THICKNESS, PAD_INSTALLED = 2.80, 1.85
 # Bridge inner face behind the collar back. Derived from the 25 mm driver depth:
-# 25.0 - 7.0 + 1.75 = 19.75. The earlier 14.4 mm figure matched a collar set
+# 25.0 - 7.0 + 1.85 = 19.85. The earlier 14.4 mm figure matched a collar set
 # back onto the taper, which this mount does not do.
 STOPPER_DEPTH = DRIVER_DEPTH - CLAMP_HEIGHT + PAD_INSTALLED
 BRIDGE_FACE = CLAMP_BACK + STOPPER_DEPTH
@@ -56,13 +56,22 @@ BRIDGE_HALF = 54.6  # covers the leg inserts at radius 50.6 mm and clears the ro
 MAGNET_VENT = 8.0
 LEG_WIDTH = 9.0
 STOPPER_ANGLE = 55.0
-# Front screw tabs, measured on the driver photo and clocked so the notches
-# clear the collar ears and the stopper legs. Relative spacing is what matters:
-# the driver is rotated until the tabs enter the notches.
-TAB_ANGLES = (111.6, 194.5, 288.8, 338.5)
+# Front screw tabs measured on reference/driver-front.jpg.
+# Hole centres were perspective-corrected with the drum ellipse (axis ratio
+# 1.006) and scaled by the 86.6 mm drum. Hole-circle radius 39.3 mm.
+# Photo angles, +X toward +Z, before clocking: 72.54, 182.55, 242.37, 344.16.
+# Gaps around the circle: 110.01, 59.83, 101.79, 88.38 deg.
+# Clocked 102.5 deg so the notches clear the collar ears and the stopper legs.
+TAB_MEASURED = (72.54, 182.55, 242.37, 344.16)
+TAB_CLOCK = 102.5
+TAB_ANGLES = tuple(round((angle + TAB_CLOCK) % 360.0, 2) for angle in TAB_MEASURED)
+HOLE_CIRCLE_R = 39.3
 TAB_STICKOUT = 1.5
+# 7.0 mm gauge. The clear right-hand tab on the photo measures about 6.0 mm.
 TAB_WIDTH = 7.0
-NOTCH_WIDTH = 12.0
+# 13.5 mm at the 43.6 mm bore radius is 8.80 deg half-width. A 7.0 mm tab is
+# 4.59 deg half-width, so each side has 4.21 deg of slack, above the 3 deg ask.
+NOTCH_WIDTH = 13.5
 NOTCH_DEPTH = 2.4
 NOTCH_OUTER = CLAMP_ID / 2 + NOTCH_DEPTH
 NOTCH_WALL = 1.8
@@ -425,16 +434,20 @@ def build_parts():
     }
 
 
-def driver_gauge():
+def driver_gauge(rotation=-TAB_CLOCK):
     taper = cq.Solid.makeCone(
         DRIVER_FRAME / 2, MAGNET_DIA / 2, DRIVER_DEPTH - DRUM_DEPTH,
         (0, DRUM_END, CENTRE), (0, 1, 0))
     drum = cy(0, CENTRE, DRIVER_FRAME / 2, DRIVER_Y, DRUM_END).fuse(taper)
-    # Front tabs stand past the drum. The notches, not the plain bore, clear them.
+    # Tabs are built at the measured photo angles, then rotated into the notches.
+    # CadQuery's +Y turn carries +X toward -Z, so the installed pose is -TAB_CLOCK.
     tabs = [radial_slot(angle, DRIVER_FRAME / 2 - 1.0, DRIVER_FRAME / 2 + TAB_STICKOUT,
                         TAB_WIDTH, DRIVER_Y, DRIVER_Y + 1.2)
-            for angle in TAB_ANGLES]
-    return drum.fuse(*tabs).clean()
+            for angle in TAB_MEASURED]
+    gauge = drum.fuse(*tabs).clean()
+    if rotation:
+        gauge = rotate_about_driver(gauge, rotation)
+    return gauge
 
 
 def bridge_screw_axes():

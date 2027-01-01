@@ -213,8 +213,9 @@ def verify(specs, offsets):
             gap = c.PAD_INSTALLED + print_error - depth_error
             compression = 100 * (1 - gap / c.PAD_THICKNESS)
             touches = gap <= c.PAD_THICKNESS + EPS
-            open_gap = gap >= 0.8
-            sweep_ok = sweep_ok and touches and open_gap
+            loose_enough = compression >= 8.0 - 0.05
+            tight_enough = compression <= 60.0 + 0.05
+            sweep_ok = sweep_ok and touches and loose_enough and tight_enough
             sweep.append({
                 "depth_error_mm": depth_error,
                 "print_error_mm": print_error,
@@ -223,8 +224,9 @@ def verify(specs, offsets):
                 "touches": touches,
             })
     check("stopper preload tolerance sweep",
-          sweep_ok and c.PAD_THICKNESS >= 2.4,
+          sweep_ok and c.PAD_THICKNESS >= 2.7,
           cases=len(sweep),
+          pad_mm=c.PAD_THICKNESS,
           min_gap_mm=min(item["gap_mm"] for item in sweep),
           max_gap_mm=max(item["gap_mm"] for item in sweep),
           max_compression_pct=max(item["compression_pct"] for item in sweep),
@@ -394,9 +396,16 @@ def verify(specs, offsets):
         hit = sum(clash(tool, solid) for solid in rear_stage)
         drivers.append(round(hit, 4))
         driver_ok = driver_ok and hit < EPS
+    # With the bridge already fitted, a 6 mm shaft clips the bridge at collar screws.
+    bridge_clips = []
+    for x, z in c.CLAMP_SCREWS:
+        tool = pin(x, z, 3.0, c.EAR_BACK, c.EAR_BACK + 45)
+        bridge_clips.append(round(clash(tool, bridge), 4))
     check("screwdriver reaches every screw in assembly order",
           driver_ok, shaft_diameter_mm=6.0, blocked_mm3=drivers,
-          screws={"collar": "4 x M3x10", "bridge": "2 x M3x10", "rear": "4 x M3x6"})
+          screws={"collar": "4 x M3x10", "bridge": "2 x M3x10", "rear": "4 x M3x6"},
+          collar_screws_before_bridge=True,
+          bridge_clips_collar_shaft_mm3=bridge_clips)
 
     notch_ok = c.NOTCH_WIDTH >= 8.0 and c.NOTCH_DEPTH >= 2.0
     notch_metrics = []
@@ -411,15 +420,83 @@ def verify(specs, offsets):
         seat_clear = clash(seat_probe, baffle) < EPS
         notch_ok = notch_ok and clear and seat_clear
         notch_metrics.append({"angle_deg": angle, "collar_clear": clear, "seat_clear": seat_clear})
-    # Between notches the bore wall is still present.
-    mid = math.radians(c.TAB_ANGLES[0] + 28.0)
+    # Between notches the bore wall is still present. Use the midpoint of the
+    # smallest measured gap so the probe cannot land in a widened notch.
+    ordered = sorted(c.TAB_ANGLES)
+    gaps = [((ordered[(i + 1) % 4] - ordered[i]) % 360.0, ordered[i]) for i in range(4)]
+    smallest_gap, gap_start = min(gaps)
+    mid = math.radians(gap_start + smallest_gap / 2.0)
     wall_probe = pin((c.CLAMP_ID / 2 + 0.7) * math.cos(mid),
                      c.CENTRE + (c.CLAMP_ID / 2 + 0.7) * math.sin(mid),
                      0.25, c.CLAMP_FRONT + 1.0, c.CLAMP_FRONT + 2.0)
     wall_present = clash(wall_probe, collar) > 0.02
+    bore_r = c.CLAMP_ID / 2
+    tab_half = math.degrees(math.atan((c.TAB_WIDTH / 2) / bore_r))
+    notch_half = math.degrees(math.atan((c.NOTCH_WIDTH / 2) / bore_r))
+    slack = notch_half - tab_half
+    # Tabs are built at the measured photo angles, not at the notch angles.
+    # CadQuery's +Y turn carries +X toward -Z, so a positive rotation lowers
+    # the slot angle. Clearance is the remaining angle between each tab edge
+    # and its notch edge, converted to millimetres at the bore.
+    def angle_gap(a, b):
+        return abs((a - b + 180.0) % 360.0 - 180.0)
+
+    def tab_clearance(rotation):
+        worst = None
+        for measured_angle in c.TAB_MEASURED:
+            placed = (measured_angle - rotation) % 360.0
+            nearest = min(angle_gap(placed, notch) for notch in c.TAB_ANGLES)
+            remaining = notch_half - tab_half - nearest
+            worst = remaining if worst is None else min(worst, remaining)
+        return worst
+
+    measured = c.driver_gauge(rotation=0.0)
+    best = None
+    worst_fit_clearance = None
+    worst_any_clearance = None
+    clear_rotations = 0
+    for step in range(0, 360):
+        rotation = float(step)
+        turned = c.rotate_about_driver(measured, rotation)
+        overlap = clash(turned, collar) + clash(turned, baffle)
+        clearance_deg = tab_clearance(rotation)
+        clearance_mm = bore_r * math.radians(clearance_deg)
+        if overlap > EPS:
+            clearance_mm = min(clearance_mm, 0.0)
+        else:
+            clear_rotations += 1
+            if worst_fit_clearance is None or clearance_mm < worst_fit_clearance:
+                worst_fit_clearance = clearance_mm
+            if best is None or clearance_deg > best[0]:
+                best = (clearance_deg, rotation, clearance_mm)
+        if worst_any_clearance is None or clearance_mm < worst_any_clearance:
+            worst_any_clearance = clearance_mm
+    if best is not None:
+        for step in range(-4, 5):
+            rotation = (best[1] + step * 0.25) % 360.0
+            turned = c.rotate_about_driver(measured, rotation)
+            overlap = clash(turned, collar) + clash(turned, baffle)
+            clearance_deg = tab_clearance(rotation)
+            if overlap > EPS or clearance_deg <= best[0]:
+                continue
+            best = (clearance_deg, rotation, bore_r * math.radians(clearance_deg))
+    aligned = best is not None and best[0] >= 3.0
     check("driver tab notches",
-          notch_ok and wall_present and clash(driver, collar) < EPS and clash(driver, baffle) < EPS,
+          notch_ok and wall_present and slack >= 3.0 and aligned
+          and clash(driver, collar) < EPS and clash(driver, baffle) < EPS,
           notch_width_mm=c.NOTCH_WIDTH, notch_depth_mm=c.NOTCH_DEPTH,
+          notch_angles_deg=list(c.TAB_ANGLES),
+          measured_angles_deg=list(c.TAB_MEASURED),
+          hole_circle_radius_mm=c.HOLE_CIRCLE_R,
+          tab_width_mm=c.TAB_WIDTH,
+          angular_slack_deg=round(slack, 2),
+          best_rotation_deg=None if best is None else round(best[1], 2),
+          best_clearance_deg=None if best is None else round(best[0], 2),
+          best_clearance_mm=None if best is None else round(best[2], 3),
+          worst_fit_clearance_mm=None if worst_fit_clearance is None else round(worst_fit_clearance, 3),
+          worst_clearance_across_rotations_mm=None if worst_any_clearance is None else round(worst_any_clearance, 3),
+          radial_tab_clearance_mm=round(c.NOTCH_DEPTH - c.TAB_STICKOUT, 2),
+          clear_rotations=clear_rotations,
           notches=notch_metrics, bore_wall_between_notches=wall_present)
 
     # Full assembly order as insertion sweeps. Each part moves in from outside
