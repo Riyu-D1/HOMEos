@@ -16,7 +16,7 @@
   },
   "front_baffle: export integrity": {
     "pass": true,
-    "triangles": 8562,
+    "triangles": 8564,
     "watertight": true
   },
   "front_baffle: overhangs in print pose": {
@@ -61,7 +61,7 @@
   },
   "clamp_ring: export integrity": {
     "pass": true,
-    "triangles": 7254,
+    "triangles": 7268,
     "watertight": true
   },
   "clamp_ring: overhangs in print pose": {
@@ -76,7 +76,7 @@
   },
   "clamp_test: export integrity": {
     "pass": true,
-    "triangles": 1348,
+    "triangles": 1360,
     "watertight": true
   },
   "clamp_test: overhangs in print pose": {
@@ -256,7 +256,7 @@
   },
   "driver_fit_test_ring: export integrity": {
     "pass": true,
-    "triangles": 3516,
+    "triangles": 3524,
     "watertight": true
   },
   "driver_fit_test_ring: overhangs in print pose": {
@@ -383,9 +383,9 @@
   },
   "sealed chamber volume": {
     "pass": true,
-    "sealed_ml": 428.48,
-    "unsealed_ml": 1200.66,
-    "full_cylinder_bound_ml": 410.03,
+    "sealed_ml": 428.54,
+    "unsealed_ml": 1200.72,
+    "full_cylinder_bound_ml": 410.1,
     "leaks_outside": false,
     "leaks_to_bay": false,
     "unsealed_connects_outside_or_bay": true,
@@ -442,50 +442,130 @@
       0
     ]
   },
+  "tab holes remeasured from the driver photo": {
+    "pass": true,
+    "drum_centre_px": [
+      991.44,
+      751.45
+    ],
+    "drum_radius_px": 487.11,
+    "hole_pixels": {
+      "upper": {
+        "x_px": 1123.09,
+        "y_px": 334.16,
+        "disc_radius_px": 12.02,
+        "radius_px": 437.56,
+        "angle_deg": 72.49
+      },
+      "left": {
+        "x_px": 573.79,
+        "y_px": 624.8,
+        "disc_radius_px": 13.53,
+        "radius_px": 436.44,
+        "angle_deg": 163.13
+      },
+      "lower": {
+        "x_px": 734.22,
+        "y_px": 1104.01,
+        "disc_radius_px": 14.36,
+        "radius_px": 436.42,
+        "angle_deg": 233.89
+      },
+      "right": {
+        "x_px": 1417.07,
+        "y_px": 879.08,
+        "disc_radius_px": 7.03,
+        "radius_px": 444.35,
+        "angle_deg": 343.31
+      }
+    },
+    "angles_deg": [
+      72.49,
+      163.13,
+      233.89,
+      343.31
+    ],
+    "gaps_deg": [
+      90.64,
+      70.76,
+      109.42,
+      89.18
+    ],
+    "neighbour_chords_mm": [
+      55.24,
+      44.92,
+      63.91,
+      55.04
+    ],
+    "diagonals_mm": [
+      76.67,
+      78.29
+    ],
+    "hole_circle_radius_mm": 39.0
+  },
   "driver tab notches": {
     "pass": true,
-    "notch_width_mm": 13.5,
+    "notch_width_mm": 16.4,
     "notch_depth_mm": 2.4,
     "notch_angles_deg": [
-      175.04,
-      285.05,
-      344.87,
-      86.66
+      187.49,
+      278.13,
+      348.89,
+      98.31
     ],
     "measured_angles_deg": [
-      72.54,
-      182.55,
-      242.37,
-      344.16
+      72.49,
+      163.13,
+      233.89,
+      343.31
     ],
-    "hole_circle_radius_mm": 39.3,
+    "hole_pixels": {
+      "upper": [
+        1123.09,
+        334.16
+      ],
+      "left": [
+        573.79,
+        624.8
+      ],
+      "lower": [
+        734.22,
+        1104.01
+      ],
+      "right": [
+        1417.07,
+        879.08
+      ]
+    },
+    "hole_circle_radius_mm": 39.0,
     "tab_width_mm": 7.0,
-    "angular_slack_deg": 4.21,
-    "best_rotation_deg": 257.5,
-    "best_clearance_deg": 4.21,
-    "best_clearance_mm": 3.204,
-    "worst_fit_clearance_mm": 0.541,
-    "worst_clearance_across_rotations_mm": -38.565,
+    "angular_slack_deg": 6.06,
+    "pad_clearance_mm": 6.548,
+    "best_rotation_deg": 245.0,
+    "best_clearance_deg": 6.06,
+    "best_clearance_mm": 4.613,
+    "worst_fit_clearance_mm": 0.047,
+    "worst_clearance_across_rotations_mm": -36.936,
     "radial_tab_clearance_mm": 0.9,
-    "clear_rotations": 8,
+    "clear_rotations": 13,
     "notches": [
       {
-        "angle_deg": 175.04,
+        "angle_deg": 187.49,
         "collar_clear": true,
         "seat_clear": true
       },
       {
-        "angle_deg": 285.05,
+        "angle_deg": 278.13,
         "collar_clear": true,
         "seat_clear": true
       },
       {
-        "angle_deg": 344.87,
+        "angle_deg": 348.89,
         "collar_clear": true,
         "seat_clear": true
       },
       {
-        "angle_deg": 86.66,
+        "angle_deg": 98.31,
         "collar_clear": true,
         "seat_clear": true
       }

@@ -56,22 +56,31 @@ BRIDGE_HALF = 54.6  # covers the leg inserts at radius 50.6 mm and clears the ro
 MAGNET_VENT = 8.0
 LEG_WIDTH = 9.0
 STOPPER_ANGLE = 55.0
-# Front screw tabs measured on reference/driver-front.jpg.
-# Hole centres were perspective-corrected with the drum ellipse (axis ratio
-# 1.006) and scaled by the 86.6 mm drum. Hole-circle radius 39.3 mm.
-# Photo angles, +X toward +Z, before clocking: 72.54, 182.55, 242.37, 344.16.
-# Gaps around the circle: 110.01, 59.83, 101.79, 88.38 deg.
-# Clocked 102.5 deg so the notches clear the collar ears and the stopper legs.
-TAB_MEASURED = (72.54, 182.55, 242.37, 344.16)
-TAB_CLOCK = 102.5
+# Front screw tabs measured on reference/driver-front.jpg by measure_tabs.py.
+# Hole centres, full-resolution pixels: upper (1123.09, 334.16), left
+# (573.79, 624.80), lower (734.22, 1104.01), right (1417.07, 879.08).
+# Drum edge circle centre (991.44, 751.45) px, radius 487.11 px.
+# Hole-circle radius 39.0 mm. Perspective is small: hole radii are 436–444 px.
+# Photo angles, +X toward +Z, before clocking: 72.49, 163.13, 233.89, 343.31.
+# Gaps around the circle: 90.64, 70.76, 109.42, 89.18 deg.
+# Clocked 115 deg so the widened notch pads clear the collar ears, gussets
+# and stopper legs. collar_front, viewed from the front, keeps the photo's CCW order.
+TAB_MEASURED = (72.49, 163.13, 233.89, 343.31)
+TAB_CLOCK = 115.0
 TAB_ANGLES = tuple(round((angle + TAB_CLOCK) % 360.0, 2) for angle in TAB_MEASURED)
-HOLE_CIRCLE_R = 39.3
+HOLE_PIXELS = {
+    "upper": (1123.09, 334.16),
+    "left": (573.79, 624.80),
+    "lower": (734.22, 1104.01),
+    "right": (1417.07, 879.08),
+}
+HOLE_CIRCLE_R = 39.0
 TAB_STICKOUT = 1.5
 # 7.0 mm gauge. The clear right-hand tab on the photo measures about 6.0 mm.
 TAB_WIDTH = 7.0
-# 13.5 mm at the 43.6 mm bore radius is 8.80 deg half-width. A 7.0 mm tab is
-# 4.59 deg half-width, so each side has 4.21 deg of slack, above the 3 deg ask.
-NOTCH_WIDTH = 13.5
+# 16.4 mm at the 43.6 mm bore radius is 10.65 deg half-width. A 7.0 mm tab is
+# 4.59 deg half-width, so each side has 6.06 deg of slack.
+NOTCH_WIDTH = 16.4
 NOTCH_DEPTH = 2.4
 NOTCH_OUTER = CLAMP_ID / 2 + NOTCH_DEPTH
 NOTCH_WALL = 1.8

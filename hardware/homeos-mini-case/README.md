@@ -39,8 +39,8 @@ Print `clamp_test.stl` and `stopper_bridge.stl` first. The clamp test is a 0.60 
 | Interface | Geometry |
 |---|---|
 | Driver | Ø86.6 mm straight drum for the first 7.5 mm, then a taper to about Ø70 mm. Total depth 25.0 mm. Four front screw tabs stand up to 1.5 mm past the drum. |
-| Collar | Ø87.2 mm bore, 7.0 mm tall, 2.5 mm wall. It covers the drum from the front face to 0.5 mm before the taper starts. Four notches, 13.5 mm wide and 2.4 mm deep, clear the tabs. Local pads keep 1.8 mm of wall at each notch. Four ears take M3 screws forward into the baffle. |
-| Tab clocking | Hole centres on `reference/driver-front.jpg` were perspective-corrected with the drum ellipse and scaled by the 86.6 mm drum. The hole-circle radius is 39.3 mm. Photo angles, before clocking, are 72.54°, 182.55°, 242.37° and 344.16°. Gaps around the circle are 110.01°, 59.83°, 101.79° and 88.38°. Notches sit at 175.04°, 285.05°, 344.87° and 86.66° from +X toward +Z, clocked 102.5° so they clear the ears and legs. A 7.0 mm tab gauge has 4.21° of slack on each side of a notch. |
+| Collar | Ø87.2 mm bore, 7.0 mm tall, 2.5 mm wall. It covers the drum from the front face to 0.5 mm before the taper starts. Four notches, 16.4 mm wide and 2.4 mm deep, clear the tabs. Local pads keep 1.8 mm of wall at each notch. Four ears take M3 screws forward into the baffle. |
+| Tab clocking | `measure_tabs.py` fits the drum edge and the four bright hole discs on `reference/driver-front.jpg`. Hole centres are upper (1123.09, 334.16), left (573.79, 624.80), lower (734.22, 1104.01) and right (1417.07, 879.08) px. The hole-circle radius is 39.0 mm. Photo angles, before clocking, are 72.49°, 163.13°, 233.89° and 343.31°. Gaps around the circle are 90.64°, 70.76°, 109.42° and 89.18°. Neighbour chords are 55.24, 44.92, 63.91 and 55.04 mm, and the diagonals are 76.67 and 78.29 mm. Notches sit at 187.49°, 278.13°, 348.89° and 98.31° from +X toward +Z, clocked 115° so the pads clear the ears, gussets and legs. A 7.0 mm tab gauge has 6.06° of slack on each side of a notch. |
 | Gasket | 1.5 mm TPU, Ø81.0 / Ø77.6 mm, between the driver face and the baffle around the Ø70 mm opening. Installed height 1.35 mm. |
 | Stopper | Two legs from the collar back, bridge across the magnet, 2.80 mm TPU pad. Bridge inner face is 19.85 mm behind the collar back. Rigid gap to the driver is 1.85 mm. The bridge reaches radius 54.6 mm and the screw holes line up with the leg inserts at radius 50.6 mm. |
 | ESP32 | 56 × 29 × 14 mm, USB-C facing the back plate. Mouth at the recess floor. Antenna end is 19.5 mm from the driver. 40 mm was not possible while keeping the USB-C port reachable with a straight cable, so USB access was kept. |
@@ -102,10 +102,10 @@ Driver service means opening the front RTV seam. Check the physical USB plug, th
 
 ## Check results
 
-`python case.py` completed and all 76 checks in `fit_report.json` passed.
+`python case.py` completed and all 77 checks in `fit_report.json` passed.
 
-- Collar bore 87.2 mm, height 7.0 mm, radial clearance to the driver 0.30 mm. Collar back is 0.5 mm before the drum ends. Tab notches are 13.5 mm wide and 2.4 mm deep, and the bore stays 87.2 mm between them.
-- Tab check builds the tabs at the measured photo angles and rotates the driver. Best rotation 257.5°. Worst tab clearance at that rotation: 4.21°, 3.20 mm at the bore. Radial clearance past the 1.5 mm tab stick-out: 0.90 mm. Among rotations that still fit, the tightest clearance is 0.54 mm.
+- Collar bore 87.2 mm, height 7.0 mm, radial clearance to the driver 0.30 mm. Collar back is 0.5 mm before the drum ends. Tab notches are 16.4 mm wide and 2.4 mm deep, and the bore stays 87.2 mm between them.
+- Tab check builds the tabs at the measured photo angles and rotates the driver. Best rotation 245.0°. Worst tab clearance at that rotation: 6.06°, 4.61 mm at the bore. Radial clearance past the 1.5 mm tab stick-out: 0.90 mm. Among rotations that still fit, the tightest clearance is 0.05 mm. Notch pads clear the ears, gussets and legs by 6.55 mm.
 - Stopper depth 19.85 mm. Driver to rigid bridge 1.85 mm. Pad compression 33.9%. Tolerance sweep: gap 1.15–2.55 mm, compression 8.9–58.9%.
 - Bridge screw holes line up with the leg inserts. Pin overlap 0 mm³ on all 10 fasteners.
 - A 6 mm screwdriver shaft reaches all 10 screws in the assembly order, with 0 mm³ overlap. With the bridge already fitted, the shaft clips the bridge at two collar screws, 0.129 mm³ each.
@@ -114,6 +114,6 @@ Driver service means opening the front RTV seam. Check the physical USB plug, th
 - Antenna end to driver frame: 19.5 mm. The 40 mm target was not reached.
 - Insertion sweeps for the gasket, driver, collar, bridge, front module, divider, amplifier, ESP32, rear rails, back plate, microphone, roof and plinth: 0 mm³.
 - Wire path from the driver to the amplifier, 2.4 mm diameter: 0 mm³ overlap. A second clash against the reimported STEP parts was also clear.
-- Sealed chamber: 428.48 ml with the drum-and-taper driver, 410.03 ml with a full Ø86.6 × 25 mm cylinder. Both stay closed. Without the seals the cavity opens to 1200.66 ml. A tessellated mesh of the same sealed solid measured 428.59 ml.
+- Sealed chamber: 428.54 ml with the drum-and-taper driver, 410.10 ml with a full Ø86.6 × 25 mm cylinder. Both stay closed. Without the seals the cavity opens to 1200.72 ml. A tessellated mesh of the same sealed solid measured 428.65 ml.
 - Minimum sampled rigid wall: 1.6 mm. Collar wall at the notches: 1.799 mm. TPU gasket 1.5 mm, pad 2.80 mm, clamp test 0.6 mm.
 - Collar print pose: 410.85 mm² of outer ear ledge needs support. Every other part has 0 mm² of unsupported overhang in its exported pose.

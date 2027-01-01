@@ -7,6 +7,7 @@ import numpy as np
 import trimesh
 
 import case as c
+import measure_tabs
 
 EPS = 0.0001
 
@@ -407,6 +408,30 @@ def verify(specs, offsets):
           collar_screws_before_bridge=True,
           bridge_clips_collar_shaft_mm3=bridge_clips)
 
+    photo = measure_tabs.measure()
+    print("tab hole pixels on", photo["photo"], photo["size_px"])
+    print("drum centre", photo["drum_centre_px"], "px, radius", photo["drum_radius_px"], "px")
+    pixel_ok = True
+    for name, expected in c.HOLE_PIXELS.items():
+        hole = photo["holes"][name]
+        print(f"  {name} hole ({hole['x_px']}, {hole['y_px']}) px, "
+              f"radius {hole['radius_px']} px, angle {hole['angle_deg']} deg")
+        pixel_ok = pixel_ok and abs(hole["x_px"] - expected[0]) <= 0.05 and abs(hole["y_px"] - expected[1]) <= 0.05
+    angle_ok = photo["angles_deg"] == list(c.TAB_MEASURED)
+    print("  gaps", photo["gaps_deg"], "deg")
+    print("  neighbour chords", photo["neighbour_chords_mm"], "mm")
+    print("  diagonals", photo["diagonals_mm"], "mm")
+    check("tab holes remeasured from the driver photo",
+          pixel_ok and angle_ok,
+          drum_centre_px=photo["drum_centre_px"],
+          drum_radius_px=photo["drum_radius_px"],
+          hole_pixels=photo["holes"],
+          angles_deg=photo["angles_deg"],
+          gaps_deg=photo["gaps_deg"],
+          neighbour_chords_mm=photo["neighbour_chords_mm"],
+          diagonals_mm=photo["diagonals_mm"],
+          hole_circle_radius_mm=photo["hole_circle_radius_mm"])
+
     notch_ok = c.NOTCH_WIDTH >= 8.0 and c.NOTCH_DEPTH >= 2.0
     notch_metrics = []
     for angle in c.TAB_ANGLES:
@@ -480,16 +505,44 @@ def verify(specs, offsets):
             if overlap > EPS or clearance_deg <= best[0]:
                 continue
             best = (clearance_deg, rotation, bore_r * math.radians(clearance_deg))
-    aligned = best is not None and best[0] >= 3.0
+    aligned = best is not None and best[0] >= 6.0
+    # Pads are wider than the notches. Measure the gap to the ears, gussets and legs.
+    def mesh_of(shape):
+        verts, tris = shape.tessellate(0.15)
+        return trimesh.Trimesh(
+            vertices=np.array([(vertex.x, vertex.y, vertex.z) for vertex in verts]),
+            faces=np.array(tris), process=False)
+
+    features = []
+    for x, z in c.CLAMP_SCREWS:
+        features.append(mesh_of(c.cy(x, z, 4.6, c.EAR_FRONT, c.EAR_BACK)))
+        features.append(mesh_of(c._ear_web(x, z)))
+        features.append(mesh_of(c._ear_gusset(x, z)))
+    for sign in (-1, 1):
+        features.append(mesh_of(c.rotate_stopper(c.stopper_leg(sign))))
+    pad_clearance = None
+    for angle in c.TAB_ANGLES:
+        pad = mesh_of(c.radial_pad(
+            angle, c.COLLAR_OUTER - 1.2, c.NOTCH_OUTER + c.NOTCH_WALL,
+            c.NOTCH_WIDTH + 3.2, c.CLAMP_FRONT, c.CLAMP_BACK))
+        for feature in features:
+            distance = float(trimesh.proximity.closest_point(feature, pad.vertices)[1].min())
+            distance = min(distance, float(trimesh.proximity.closest_point(pad, feature.vertices)[1].min()))
+            if feature.contains(pad.vertices).any() or pad.contains(feature.vertices).any():
+                distance = -max(distance, 0.05)
+            pad_clearance = distance if pad_clearance is None else min(pad_clearance, distance)
     check("driver tab notches",
-          notch_ok and wall_present and slack >= 3.0 and aligned
+          notch_ok and wall_present and slack >= 6.0 and aligned
+          and pad_clearance is not None and pad_clearance > 0.0
           and clash(driver, collar) < EPS and clash(driver, baffle) < EPS,
           notch_width_mm=c.NOTCH_WIDTH, notch_depth_mm=c.NOTCH_DEPTH,
           notch_angles_deg=list(c.TAB_ANGLES),
           measured_angles_deg=list(c.TAB_MEASURED),
+          hole_pixels={name: list(pixel) for name, pixel in c.HOLE_PIXELS.items()},
           hole_circle_radius_mm=c.HOLE_CIRCLE_R,
           tab_width_mm=c.TAB_WIDTH,
           angular_slack_deg=round(slack, 2),
+          pad_clearance_mm=round(pad_clearance, 3),
           best_rotation_deg=None if best is None else round(best[1], 2),
           best_clearance_deg=None if best is None else round(best[0], 2),
           best_clearance_mm=None if best is None else round(best[2], 3),
