@@ -218,6 +218,10 @@ public actor HomeController {
         var right = rhs
         left.state.updatedAt = .distantPast
         right.state.updatedAt = .distantPast
+        // Observation time is freshness metadata, not a value change: it must
+        // not trigger persistence writes or activity events.
+        left.state.observedAt = nil
+        right.state.observedAt = nil
         return left == right
     }
 
@@ -374,12 +378,29 @@ public actor HomeController {
         } catch {
             signOutError = error
         }
+        // Never report a clean sign-out when the adapter could not remove its
+        // stored session. The integration keeps its health so the user sees
+        // the failure truthfully and can retry.
+        if let signOutError {
+            integration.health = AdapterHealth(state: .degraded, message: "Sign-out didn’t finish. The stored session may still be present.")
+            integration.updatedAt = Date()
+            integrationCache[id] = integration
+            try await persistence.saveIntegration(integration)
+            await publish(HomeEvent(kind: .integrationUpdated, integrationID: id, summary: "Sign-out failed: \(integration.displayName)"))
+            throw signOutError
+        }
         integration.health = .notConfigured
         integration.updatedAt = Date()
         integrationCache[id] = integration
         try await persistence.saveIntegration(integration)
+        // Purge cached Ring snapshots/recordings/history when their account is
+        // gone so no stale media survives sign-out.
+        if adapter.kind == .ring {
+            for (deviceID, cachedDevice) in deviceCache where cachedDevice.integrationID == id {
+                deviceCache.removeValue(forKey: deviceID)
+            }
+        }
         await publish(HomeEvent(kind: .integrationUpdated, integrationID: id, summary: "Integration signed out: \(integration.displayName)"))
-        if let signOutError { throw signOutError }
     }
 
     public func removeIntegration(id: IntegrationID, signOutFirst: Bool = true) async throws {
@@ -627,7 +648,7 @@ public actor HomeController {
     }
 
     public func addTapoManualHost(id: IntegrationID, host: String) async throws {
-        guard TapoAdapter.isValidIPv4(host),
+        guard TapoAdapter.isValidManualIPv4(host),
               var integration = integrationCache[id],
               let adapter = adapters[id] as? TapoAdapter else {
             throw HomeCoreError.notConfigured("Enter a valid Tapo IPv4 address")
@@ -641,6 +662,26 @@ public actor HomeController {
         let health = await adapter.healthSnapshot
         if [.ready, .degraded, .offline].contains(health.state) {
             try await refreshIntegration(id: id)
+        }
+    }
+
+    /// Removes one saved Tapo address (manual or discovered) from the persisted
+    /// integration configuration and from the adapter's probe set.
+    public func removeTapoHost(id: IntegrationID, host: String) async throws {
+        guard let host = host.trimmingCharacters(in: .whitespacesAndNewlines), TapoAdapter.isValidIPv4(host),
+              var integration = integrationCache[id] else {
+            throw HomeCoreError.notConfigured("Unknown Tapo address")
+        }
+        let manual = Set(TapoAdapter.parseHosts(integration.config["manualHosts"]))
+        manual.remove(host)
+        integration.config["manualHosts"] = manual.sorted().joined(separator: ",")
+        let discovered = Set(TapoAdapter.parseHosts(integration.config["tapoDiscoveryHosts"]))
+        discovered.remove(host)
+        integration.config["tapoDiscoveryHosts"] = discovered.sorted().joined(separator: ",")
+        integrationCache[id] = integration
+        try await persistence.saveIntegration(integration)
+        if let adapter = adapters[id] as? TapoAdapter {
+            await adapter.forgetHost(host)
         }
     }
 

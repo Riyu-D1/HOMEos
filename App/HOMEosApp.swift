@@ -28,27 +28,21 @@ struct HOMEosApp: App {
                             startupError: model.startupError,
                             integrationSettingsCoordinator: nil,
                             hiveScheduleCoordinator: model.sampleHiveScheduleCoordinator,
-                            askHomeCoordinator: model.sampleAskHomeCoordinator,
                             ringMediaCoordinator: model.sampleRingMediaCoordinator,
-                            aiProviderSettingsContent: nil,
                             diagnosticsContent: diagnostics,
                             kioskAmbientEnabled: CommandLine.arguments.contains("--kiosk-ambient")
                         )
                         .environment(\.ringLiveViewCoordinator, model.sampleRingLiveViewCoordinator)
                     } else if let integrationSettingsCoordinator = model.integrationSettingsCoordinator,
                               let hiveScheduleCoordinator = model.hiveScheduleCoordinator,
-                              let askHomeCoordinator = model.askHomeCoordinator,
-                              let ringMediaCoordinator = model.ringMediaCoordinator,
-                              let aiProviderSettingsCoordinator = model.aiProviderSettingsCoordinator {
+                              let ringMediaCoordinator = model.ringMediaCoordinator {
                         LiveShellRootContainer(
                             shellModel: shellModel,
                             startupMessage: model.startupMessage,
                             startupError: model.startupError,
                             integrationSettingsCoordinator: integrationSettingsCoordinator,
                             hiveScheduleCoordinator: hiveScheduleCoordinator,
-                            askHomeCoordinator: askHomeCoordinator,
                             ringMediaCoordinator: ringMediaCoordinator,
-                            aiProviderSettingsCoordinator: aiProviderSettingsCoordinator,
                             diagnosticsContent: diagnostics
                         )
                         .environment(\.ringLiveViewCoordinator, model.ringLiveViewCoordinator)
@@ -92,17 +86,14 @@ final class HOMEosAppModel: ObservableObject {
     @Published private(set) var shellModel: HomeStoreShellModel?
     @Published private(set) var integrationSettingsCoordinator: IntegrationSettingsCoordinator?
     @Published private(set) var hiveScheduleCoordinator: HiveScheduleCoordinator?
-    @Published private(set) var askHomeCoordinator: AskHomeCoordinator?
     @Published private(set) var ringMediaCoordinator: RingMediaCoordinator?
     /// Nil when the Ring live-view feature flag is off.
     private(set) var ringLiveViewCoordinator: RingLiveViewCoordinator?
-    @Published private(set) var aiProviderSettingsCoordinator: AIProviderSettingsCoordinator?
     @Published private(set) var startupMessage: String?
     @Published private(set) var startupError: String?
 
     let usesSampleUI = CommandLine.arguments.contains("--sample-ui")
     lazy var sampleShellModel = SampleShellModel()
-    lazy var sampleAskHomeCoordinator = AskHomeCoordinator(operations: .readOnlySample())
     /// Deterministic sample schedules are explicitly read-only. The sample
     /// backend never imitates or records a destructive replacement write.
     lazy var sampleHiveScheduleCoordinator = HiveScheduleCoordinator(
@@ -145,8 +136,10 @@ final class HOMEosAppModel: ObservableObject {
             guard let self, let store = self.store else { return }
             if foreground {
                 await store.applicationDidEnterForeground()
+                ringMediaCoordinator?.setSceneActive(true)
                 ringMediaCoordinator?.resumeVisibleMedia()
             } else {
+                ringMediaCoordinator?.setSceneActive(false)
                 ringLiveViewCoordinator?.stop()
                 await ringMediaCoordinator?.clearInMemoryMedia()
                 await store.applicationDidEnterBackground()
@@ -167,12 +160,11 @@ final class HOMEosAppModel: ObservableObject {
             await store.start()
             let shellModel = HomeStoreShellModel(store: store)
 
-            // Exactly one live integrations coordinator, one Hive-schedule
-            // coordinator, one Ask coordinator and one AI-provider settings
+            // Exactly one live integrations coordinator and one Hive-schedule
             // coordinator are owned beside the app-wide store. Each adapts the
             // same live controller through its narrow interface; views never
             // receive adapters, persistence, credentials or a provider object
-            // directly.
+            // directly. HOMEos has no external AI cloud or provider settings.
             var integrationBackend: any IntegrationSettingsBackend = HomeControllerIntegrationSettingsBackend(controller: controller)
             #if DEBUG
             if CommandLine.arguments.contains("--ui-test-scripted-auth") {
@@ -183,15 +175,6 @@ final class HOMEosAppModel: ObservableObject {
             let hiveScheduleCoordinator = HiveScheduleCoordinator(
                 backend: HomeControllerHiveScheduleBackend(controller: controller)
             )
-            let askHomeCoordinator = AskHomeCoordinator(
-                operations: .live(
-                    controller: controller,
-                    commandExecutor: store.makeExternallyApprovedCommandExecutor()
-                )
-            )
-            let aiProviderSettingsCoordinator = AIProviderSettingsCoordinator(
-                backend: HomeControllerAIProviderSettingsBackend(controller: controller)
-            )
             // One app-wide narrow Ring media boundary. It uses only the three
             // documented adapter-specific helpers through HomeController lookup;
             // views receive this coordinator/value state, never the adapter.
@@ -200,29 +183,41 @@ final class HOMEosAppModel: ObservableObject {
                     backend: HomeControllerRingMediaBackend(controller: controller)
                 )
             )
+            // Signing out of Ring purges its snapshots, recordings and history:
+            // no media from a closed account may outlive the account.
+            integrationSettingsCoordinator.onIntegrationSignedOut = { _, kind in
+                guard kind == .ring else { return }
+                await ringMediaCoordinator.clearInMemoryMedia()
+                self.ringLiveViewCoordinator?.stop()
+            }
 
             self.controller = controller
             self.store = store
             self.shellModel = shellModel
             self.integrationSettingsCoordinator = integrationSettingsCoordinator
             self.hiveScheduleCoordinator = hiveScheduleCoordinator
-            self.askHomeCoordinator = askHomeCoordinator
             self.ringMediaCoordinator = ringMediaCoordinator
             self.ringLiveViewCoordinator = RingLiveViewFeature.isEnabled
                 ? RingLiveViewCoordinator(tickets: HomeControllerRingMediaBackend(controller: controller))
                 : nil
-            self.aiProviderSettingsCoordinator = aiProviderSettingsCoordinator
+            self.ringLiveViewCoordinator?.mediaCoordinator = ringMediaCoordinator
+            sampleRingLiveViewCoordinator.mediaCoordinator = sampleRingMediaCoordinator
 
             enqueueLifecycleTransition(foreground: isInForeground)
             let initialLifecycleTask = lifecycleTask
             await initialLifecycleTask?.value
-            let smokeMessage = try await runSecuritySmokeChecks(controller: controller)
-            startupMessage = "startup \(smokeMessage)"
             if CommandLine.arguments.contains("--self-test-and-exit") {
+                // Keychain write/delete and RSA generation are test side
+                // effects. Normal launch must never perform them.
+                let smokeMessage = try await runSecuritySmokeChecks(controller: controller)
+                startupMessage = "startup \(smokeMessage)"
                 writeSelfTestResult("HOMEOS_SIMULATOR_TEST: PASS")
                 print("HOMEOS_SIMULATOR_TEST: PASS")
                 fflush(stdout)
                 exit(0)
+            } else {
+                let homeCount = await controller.homes().count
+                startupMessage = "HomeCore started with \(homeCount) home"
             }
         } catch {
             startupError = error.localizedDescription

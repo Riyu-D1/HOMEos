@@ -171,14 +171,24 @@ struct DeviceDetailExecutionState: Equatable, Sendable {
     /// Concise, already-redacted user-facing failure copy supplied by the
     /// shell. Raw adapter errors must not be passed through here.
     var failureCopy: String?
+    /// Capability whose command failed, so only that control rolls back while
+    /// unrelated controls keep their confirmed values.
+    var failureCapability: CapabilityKind?
 
     static let idle = DeviceDetailExecutionState(isExecuting: false)
 
-    init(isExecuting: Bool, pendingCommand: DeviceCommand? = nil, pendingCopy: String? = nil, failureCopy: String? = nil) {
+    init(
+        isExecuting: Bool,
+        pendingCommand: DeviceCommand? = nil,
+        pendingCopy: String? = nil,
+        failureCopy: String? = nil,
+        failureCapability: CapabilityKind? = nil
+    ) {
         self.isExecuting = isExecuting
         self.pendingCommand = pendingCommand
         self.pendingCopy = pendingCopy
         self.failureCopy = failureCopy
+        self.failureCapability = failureCapability
     }
 
     /// Progressive copy for one capability section, or nil when this execution

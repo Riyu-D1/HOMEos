@@ -207,7 +207,10 @@ struct IntegrationDetailViewState: Equatable, Identifiable, Sendable {
     var isRemoving: Bool
     var actionAvailability: IntegrationActionAvailability
     var showsDiagnosticsAction: Bool
-    var manualHosts: String = ""
+    /// Addresses the owner typed in, versus addresses Tapo discovery reported.
+    /// The detail surface lists them separately with individual remove/retry.
+    var manualHosts: [String] = []
+    var discoveredHosts: [String] = []
 }
 
 enum IntegrationPresentationFactory {
@@ -258,7 +261,8 @@ enum IntegrationPresentationFactory {
             isRemoving: operationState.isRemoving,
             actionAvailability: availability,
             showsDiagnosticsAction: showsDiagnosticsAction,
-            manualHosts: Self.savedTapoHosts(from: integration.config)
+            manualHosts: Self.hosts(from: integration.config["manualHosts"]),
+            discoveredHosts: Self.hosts(from: integration.config["tapoDiscoveryHosts"])
         )
     }
 
@@ -304,8 +308,7 @@ enum IntegrationPresentationFactory {
         return state.statusCopy
     }
 
-    private static func savedTapoHosts(from config: [String: String]) -> String {
-        let hosts = Set(TapoAdapter.parseHosts(config["manualHosts"]) + TapoAdapter.parseHosts(config["tapoDiscoveryHosts"]))
-        return hosts.sorted().joined(separator: ",")
+    private static func hosts(from value: String?) -> [String] {
+        Set(TapoAdapter.parseHosts(value)).sorted()
     }
 }

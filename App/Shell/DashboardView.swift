@@ -30,6 +30,46 @@ extension DeviceSectionPresentation {
 }
 
 extension DashboardPresentation {
+    /// Room-section rows for the focused room view. When a room is selected in
+    /// the sidebar, that room's section is expanded to its full inventory
+    /// (including its favourite devices) and is never hidden as
+    /// "only favourites remain".
+    func rowsForDisplay(columns: Int, focusRoom: RoomGroupKey?) -> [[DeviceSectionPresentation]] {
+        guard let focusRoom else { return sectionRows(columns: columns) }
+        let matchingRoom = rooms.first { $0.key == focusRoom }
+        let favouriteTilesInRoom = favourites.tiles.filter { tile in
+            switch focusRoom {
+            case .room(let roomID): return tile.device.roomID == roomID
+            case .unassigned: return tile.device.roomID == nil
+            }
+        }
+        var fullTiles: [DeviceTilePresentation] = []
+        var seen = Set<DeviceID>()
+        for tile in (matchingRoom?.tiles ?? []) + favouriteTilesInRoom where seen.insert(tile.id).inserted {
+            fullTiles.append(tile)
+        }
+        let expanded = DeviceSectionPresentation(
+            key: focusRoom,
+            title: matchingRoom?.title ?? "Room",
+            countText: fullTiles.count == 1 ? "1 device" : "\(fullTiles.count) devices",
+            emptyText: fullTiles.isEmpty ? (matchingRoom?.emptyText ?? "No devices in this room yet.") : nil,
+            footnoteText: matchingRoom?.footnoteText,
+            tiles: fullTiles,
+            onlyFavouritesRemain: false,
+            explicitID: matchingRoom?.explicitID ?? ShellPresentationFactory.sectionID(for: focusRoom)
+        )
+        let updatedRooms = rooms.map { $0.key == focusRoom ? expanded : $0 }
+        let rebuilt = DashboardPresentation(
+            capsules: capsules,
+            cameraTiles: cameraTiles,
+            favourites: favourites,
+            rooms: updatedRooms,
+            emptyText: emptyText,
+            sampleNotice: sampleNotice
+        )
+        return rebuilt.sectionRows(columns: columns)
+    }
+
     func sectionRows(columns: Int) -> [[DeviceSectionPresentation]] {
         var rows: [[DeviceSectionPresentation]] = []
         var remaining = 0
@@ -56,6 +96,7 @@ struct DashboardView: View {
     let actions: ShellActions
     let opensDetail: (DeviceID) -> Void
     let ringMediaCoordinator: RingMediaCoordinator?
+    var openIntegrations: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.sizeCategory) private var sizeCategory
@@ -66,26 +107,47 @@ struct DashboardView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: gridOrientation == .portrait ? 3 * Theme.Spacing.baseGrid : Theme.Spacing.sectionSpacing) {
-                        SummaryCapsulesView(
-                            capsules: presentation.capsules,
-                            availableWidth: geometry.size.width
-                        )
-                        .id("shell.dashboard.top")
+                        if presentation.emptyText != nil {
+                            // One clear setup state instead of empty summaries,
+                            // empty Favourites and empty rooms stacked together.
+                            VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
+                                Text(presentation.emptyText ?? "")
+                                    .font(.body)
+                                    .foregroundColor(Theme.Colors.textSecondary.color)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if let openIntegrations {
+                                    Button("Set up integrations", action: openIntegrations)
+                                        .buttonStyle(.shellPrimary)
+                                        .accessibilityIdentifier("shell.dashboard.empty.setup")
+                                }
+                            }
+                            .padding(Theme.Detail.outerPadding)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(
+                                RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
+                                    .fill(Theme.Colors.surface.color)
+                            )
+                            .accessibilityIdentifier("shell.dashboard.empty")
+                            .id("shell.dashboard.top")
+                        } else {
+                            SummaryCapsulesView(
+                                capsules: presentation.capsules,
+                                availableWidth: geometry.size.width
+                            )
+                            .id("shell.dashboard.top")
 
-                        sections(width: geometry.size.width)
-
-                        if let emptyText = presentation.emptyText {
-                            Text(emptyText)
-                                .font(.body)
-                                .foregroundColor(Theme.Colors.textSecondary.color)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(Theme.Detail.outerPadding)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(
-                                    RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
-                                        .fill(Theme.Colors.surface.color)
+                            if !presentation.cameraTiles.isEmpty {
+                                RingCameraRowView(
+                                    tiles: presentation.cameraTiles,
+                                    availableWidth: geometry.size.width,
+                                    orientation: gridOrientation,
+                                    actions: actions,
+                                    opensDetail: opensDetail,
+                                    ringMediaCoordinator: ringMediaCoordinator
                                 )
-                                .accessibilityIdentifier("shell.dashboard.empty")
+                            }
+
+                            sections(width: geometry.size.width)
                         }
 
                         if let sampleNotice = presentation.sampleNotice {
@@ -132,7 +194,8 @@ struct DashboardView: View {
             isAccessibilityTextSize: TileGridLayout.isAccessibilityTextSize(sizeCategory)
         )
         let track = TileGridLayout.tileWidth(availableWidth: width, columns: columns)
-        let rows = presentation.sectionRows(columns: columns)
+        let rows = presentation.rowsForDisplay(columns: columns, focusRoom: focusRoom)
+        let cameraIDs = Set(presentation.cameraTiles.map(\.id))
         return ForEach(rows, id: \.first?.id) { row in
             HStack(alignment: .top, spacing: Theme.Spacing.tileSpacing) {
                 ForEach(row) { section in
@@ -144,7 +207,8 @@ struct DashboardView: View {
                         orientation: gridOrientation,
                         actions: actions,
                         opensDetail: opensDetail,
-                        ringMediaCoordinator: ringMediaCoordinator
+                        ringMediaCoordinator: ringMediaCoordinator,
+                        excludingDeviceIDs: cameraIDs
                     )
                     .frame(width: sectionWidth)
                     .id(section.id)
@@ -157,9 +221,7 @@ struct DashboardView: View {
         // Let the destination layout materialize first. The scroll is a direct
         // navigation jump, not decorative scroll-jacking or continuous motion.
         let room = presentation.rooms.first { $0.key == focusRoom }
-        let targetID = room?.onlyFavouritesRemain == true
-            ? presentation.favourites.id
-            : (room?.id ?? "shell.dashboard.top")
+        let targetID = room?.id ?? "shell.dashboard.top"
         DispatchQueue.main.async {
             if DashboardAccessibility.disablesScrollAnimation(reduceMotion: reduceMotion) {
                 var transaction = Transaction()

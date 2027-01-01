@@ -13,6 +13,33 @@ enum DeviceDetailEndpointSymbols {
     static let increase = "plus"
 }
 
+extension DeviceDetailExecutionState {
+    func sliderRequestPhase(for capabilityKind: CapabilityKind) -> PillSliderRequestPhase {
+        if isExecuting, let pendingCommand, pendingCommand.capabilityKind == capabilityKind {
+            return .pending
+        }
+        if !isExecuting, failureCapability == capabilityKind {
+            return .failed
+        }
+        return .idle
+    }
+}
+
+/// Shown instead of a slider when a vendor reported equal, reversed or
+/// non-finite bounds. The control is unavailable rather than trapping or
+/// guessing a range.
+struct UnavailableCapabilityControl: View {
+    let explanation: String
+
+    var body: some View {
+        Label(explanation, systemImage: SymbolCatalog.status.warningDegraded.activeName)
+            .font(.callout)
+            .foregroundColor(Theme.Colors.textSecondary.color)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .combine)
+    }
+}
+
 struct PendingCommandLabel: View {
     let copy: String
     @Environment(\.colorScheme) private var colorScheme
@@ -210,39 +237,56 @@ struct BrightnessControl: View {
     let capability: BrightnessCapability
     let executionState: DeviceDetailExecutionState
     let formatters: DeviceDetailFormatters
+    var rollbackToken: Int = 0
     let onPropose: (DeviceCommandProposal) -> Void
 
     private var currentPercent: Int {
         DeviceStateReader.int(device, .brightnessPercent) ?? capability.minimumPercent
     }
 
+    private var hasValidRange: Bool {
+        DeviceCapabilityBounds.isValidInclusiveRange(
+            Double(capability.minimumPercent),
+            Double(capability.maximumPercent),
+            step: 1
+        )
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
-            if DeviceStateReader.int(device, .brightnessPercent) == nil {
-                Text("State unknown. The indicator starts at the capability minimum until the device reports brightness.")
-                    .font(.footnote)
-                    .foregroundColor(Theme.Colors.textSecondary.color)
-            }
-            PillSlider(
-                minimumValue: Double(capability.minimumPercent),
-                maximumValue: Double(capability.maximumPercent),
-                step: 1,
-                value: Double(currentPercent),
-                accessibilityLabel: "\(device.name) brightness",
-                formatValue: { formatters.percent(Int($0.rounded())) },
-                leadingSymbolName: SymbolCatalog.brightnessLowEndpoint,
-                trailingSymbolName: SymbolCatalog.brightnessHighEndpoint,
-                leadingAccessibilityLabel: "Decrease brightness",
-                trailingAccessibilityLabel: "Increase brightness",
-                accent: Theme.Accents.lights,
-                usesAccentFill: DeviceStateReader.int(device, .brightnessPercent) != nil,
-                isDisabled: executionState.isExecuting
-            ) { committed in
-                onPropose(DeviceCommandProposalFactory.make(
-                    device: device,
-                    command: DeviceDetailCommandMapper.brightness(percent: Int(committed.rounded())),
-                    formatters: formatters
-                ))
+            if !hasValidRange {
+                UnavailableCapabilityControl(
+                    explanation: "Brightness control is unavailable because this device reported an invalid brightness range."
+                )
+            } else {
+                if DeviceStateReader.int(device, .brightnessPercent) == nil {
+                    Text("State unknown. The indicator starts at the capability minimum until the device reports brightness.")
+                        .font(.footnote)
+                        .foregroundColor(Theme.Colors.textSecondary.color)
+                }
+                PillSlider(
+                    minimumValue: Double(capability.minimumPercent),
+                    maximumValue: Double(capability.maximumPercent),
+                    step: 1,
+                    value: Double(currentPercent),
+                    accessibilityLabel: "\(device.name) brightness",
+                    formatValue: { formatters.percent(Int($0.rounded())) },
+                    leadingSymbolName: SymbolCatalog.brightnessLowEndpoint,
+                    trailingSymbolName: SymbolCatalog.brightnessHighEndpoint,
+                    leadingAccessibilityLabel: "Decrease brightness",
+                    trailingAccessibilityLabel: "Increase brightness",
+                    accent: Theme.Accents.lights,
+                    usesAccentFill: DeviceStateReader.int(device, .brightnessPercent) != nil,
+                    isDisabled: executionState.isExecuting,
+                    requestPhase: executionState.sliderRequestPhase(for: .brightness),
+                    rollbackToken: rollbackToken
+                ) { committed in
+                    onPropose(DeviceCommandProposalFactory.make(
+                        device: device,
+                        command: DeviceDetailCommandMapper.brightness(percent: Int(committed.rounded())),
+                        formatters: formatters
+                    ))
+                }
             }
         }
     }
@@ -255,6 +299,7 @@ struct ColorTemperatureControl: View {
     let capability: ColorTemperatureCapability
     let executionState: DeviceDetailExecutionState
     let formatters: DeviceDetailFormatters
+    var rollbackToken: Int = 0
     let onPropose: (DeviceCommandProposal) -> Void
 
     private var currentKelvin: Int {
@@ -262,37 +307,53 @@ struct ColorTemperatureControl: View {
             ?? (capability.minimumKelvin + capability.maximumKelvin) / 2
     }
 
+    private var hasValidRange: Bool {
+        DeviceCapabilityBounds.isValidInclusiveRange(
+            Double(capability.minimumKelvin),
+            Double(capability.maximumKelvin),
+            step: 100
+        )
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
-            if DeviceStateReader.int(device, .colorTemperatureKelvin) == nil {
-                Text("State unknown. The indicator starts in the middle of the supported range until the device reports colour temperature.")
-                    .font(.footnote)
-                    .foregroundColor(Theme.Colors.textSecondary.color)
-            }
-            PillSlider(
-                minimumValue: Double(capability.minimumKelvin),
-                maximumValue: Double(capability.maximumKelvin),
-                step: 100,
-                value: Double(currentKelvin),
-                accessibilityLabel: "\(device.name) colour temperature",
-                formatValue: { formatters.kelvin(Int($0.rounded())) },
-                leadingSymbolName: DeviceDetailEndpointSymbols.warm,
-                trailingSymbolName: DeviceDetailEndpointSymbols.cool,
-                leadingAccessibilityLabel: "Warmer",
-                trailingAccessibilityLabel: "Cooler",
-                accent: Theme.Accents.lights,
-                usesAccentFill: DeviceStateReader.int(device, .colorTemperatureKelvin) != nil,
-                isDisabled: executionState.isExecuting
-            ) { committed in
-                // The backend contract requires brightness to remain separate.
-                // In particular, Hive rejects atomic colour-temperature-plus-
-                // brightness writes, so this proposal never fills the optional
-                // brightness field.
-                onPropose(DeviceCommandProposalFactory.make(
-                    device: device,
-                    command: DeviceDetailCommandMapper.colorTemperature(kelvin: Int(committed.rounded())),
-                    formatters: formatters
-                ))
+            if !hasValidRange {
+                UnavailableCapabilityControl(
+                    explanation: "Colour temperature control is unavailable because this device reported an invalid colour-temperature range."
+                )
+            } else {
+                if DeviceStateReader.int(device, .colorTemperatureKelvin) == nil {
+                    Text("State unknown. The indicator starts in the middle of the supported range until the device reports colour temperature.")
+                        .font(.footnote)
+                        .foregroundColor(Theme.Colors.textSecondary.color)
+                }
+                PillSlider(
+                    minimumValue: Double(capability.minimumKelvin),
+                    maximumValue: Double(capability.maximumKelvin),
+                    step: 100,
+                    value: Double(currentKelvin),
+                    accessibilityLabel: "\(device.name) colour temperature",
+                    formatValue: { formatters.kelvin(Int($0.rounded())) },
+                    leadingSymbolName: DeviceDetailEndpointSymbols.warm,
+                    trailingSymbolName: DeviceDetailEndpointSymbols.cool,
+                    leadingAccessibilityLabel: "Warmer",
+                    trailingAccessibilityLabel: "Cooler",
+                    accent: Theme.Accents.lights,
+                    usesAccentFill: DeviceStateReader.int(device, .colorTemperatureKelvin) != nil,
+                    isDisabled: executionState.isExecuting,
+                    requestPhase: executionState.sliderRequestPhase(for: .colorTemperature),
+                    rollbackToken: rollbackToken
+                ) { committed in
+                    // The backend contract requires brightness to remain separate.
+                    // In particular, Hive rejects atomic colour-temperature-plus-
+                    // brightness writes, so this proposal never fills the optional
+                    // brightness field.
+                    onPropose(DeviceCommandProposalFactory.make(
+                        device: device,
+                        command: DeviceDetailCommandMapper.colorTemperature(kelvin: Int(committed.rounded())),
+                        formatters: formatters
+                    ))
+                }
             }
         }
     }
@@ -351,6 +412,15 @@ struct ColorHSVControl: View {
         Swatch(name: "purple", hue: 280, saturation: 0.75, color: Color(red: 0.58, green: 0.28, blue: 0.82))
     ]
 
+    /// A swatch counts as selected when the reported colour is within a few
+    /// degrees of hue and a few percent of saturation. Comparing the rounded
+    /// displayed values avoids claiming a match the light is not showing.
+    private static func matchesCurrent(hsv: HSVColorValue, swatch: Swatch) -> Bool {
+        let hueDifference = abs(hsv.hueDegrees - swatch.hue)
+        let hueMatch = min(hueDifference, 360 - hueDifference) <= 8
+        return hueMatch && abs(hsv.saturation - swatch.saturation) <= 0.12
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
             if DeviceDetailPresentation.reportedHSVState(device: device) == nil {
@@ -358,8 +428,21 @@ struct ColorHSVControl: View {
                     .font(.footnote)
                     .foregroundColor(Theme.Colors.textSecondary.color)
             }
-            HStack(spacing: Theme.Spacing.controlRow) {
+            // Adaptive swatch row: six across a wide detail sheet, wrapping to
+            // two rows on a narrow one or at accessibility text sizes. The
+            // currently reported colour is ringed so the row is not just six
+            // anonymous dots.
+            LazyVGrid(
+                columns: [GridItem(
+                    .adaptive(minimum: 44, maximum: 72),
+                    spacing: Theme.Spacing.controlRow,
+                    alignment: .leading
+                )],
+                alignment: .leading,
+                spacing: Theme.Spacing.controlRow
+            ) {
                 ForEach(Self.swatches) { swatch in
+                    let isSelected = Self.matchesCurrent(hsv: hsv, swatch: swatch)
                     Button {
                         hsv = HSVColorValue(
                             hueDegrees: swatch.hue,
@@ -375,15 +458,30 @@ struct ColorHSVControl: View {
                     } label: {
                         Circle()
                             .fill(swatch.color)
-                            .frame(width: 32, height: 32)
-                            .overlay(Circle().stroke(Theme.Colors.textSecondary.color.opacity(0.35), lineWidth: 1))
+                            .frame(width: 34, height: 34)
+                            .overlay(
+                                Circle()
+                                    .stroke(
+                                        isSelected ? Theme.Colors.textPrimary.color : Theme.Colors.textSecondary.color.opacity(0.35),
+                                        lineWidth: isSelected ? 3 : 1
+                                    )
+                            )
+                            .overlay {
+                                if isSelected {
+                                    Image(systemName: "checkmark")
+                                        .font(.caption2.weight(.bold))
+                                        .foregroundColor(.white)
+                                }
+                            }
                             .frame(minWidth: Theme.HitTarget.minimum, minHeight: Theme.HitTarget.minimum)
                     }
                     .buttonStyle(.plain)
                     .disabled(executionState.isExecuting)
                     .accessibilityLabel("Set \(device.name) to \(swatch.name)")
+                    .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                 }
             }
+            .accessibilityIdentifier("deviceDetail.color.swatches")
 
             ColorPicker("Colour", selection: $pickerColor, supportsOpacity: false)
                 .font(.body)

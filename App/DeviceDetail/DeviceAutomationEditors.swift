@@ -214,6 +214,7 @@ struct AutomationEditorChrome<Content: View>: View {
                 .padding(Theme.Detail.outerPadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .background(ImmediateScrollTouches())
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.Colors.surface.color.ignoresSafeArea())

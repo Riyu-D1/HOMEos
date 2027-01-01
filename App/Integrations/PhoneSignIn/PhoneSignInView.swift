@@ -6,6 +6,9 @@ struct PhoneSignInView: View {
     @ObservedObject var controller: PhoneSignInController
     let integrationName: String
     let onClose: () -> Void
+    /// The raw link (which contains the single-use token) stays collapsed
+    /// behind an explicit disclosure; the QR code is the primary path.
+    @State private var showsLink = false
 
     var body: some View {
         ScrollView {
@@ -14,7 +17,7 @@ struct PhoneSignInView: View {
                     .font(.title2.weight(.semibold))
                     .foregroundColor(Theme.Colors.textPrimary.color)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("Scan the code with a phone on the same Wi-Fi network. The link works once and expires in 5 minutes.")
+                Text("Scan the code with a phone on the same Wi-Fi network. The link works once and expires in \(Int(PhoneSignInSession.lifetime / 60)) minutes.")
                     .font(.callout)
                     .foregroundColor(Theme.Colors.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
@@ -31,11 +34,24 @@ struct PhoneSignInView: View {
                         .accessibilityIdentifier("phoneSignIn.qr")
                 }
                 if let url = controller.url {
-                    Text(url.absoluteString)
-                        .font(.footnote.monospaced())
+                    Button(showsLink ? "Hide sign-in link" : "Show sign-in link") {
+                        showsLink.toggle()
+                    }
+                    .font(.footnote.weight(.semibold))
+                    .accessibilityIdentifier("phoneSignIn.showLink")
+                    if showsLink {
+                        Text(url.absoluteString)
+                            .font(.footnote.monospaced())
+                            .foregroundColor(Theme.Colors.textSecondary.color)
+                            .textSelection(.enabled)
+                            .accessibilityIdentifier("phoneSignIn.url")
+                    }
+                }
+                if controller.isListening, controller.expiresAt != nil {
+                    Text("Link expires in \(countdownText)")
+                        .font(.callout.monospacedDigit())
                         .foregroundColor(Theme.Colors.textSecondary.color)
-                        .textSelection(.enabled)
-                        .accessibilityIdentifier("phoneSignIn.url")
+                        .accessibilityIdentifier("phoneSignIn.countdown")
                 }
 
                 HStack(spacing: Theme.Spacing.controlRow) {
@@ -60,6 +76,11 @@ struct PhoneSignInView: View {
         }
         .background(WallpaperBackground())
         .accessibilityIdentifier("phoneSignIn")
+    }
+
+    private var countdownText: String {
+        let remaining = max(0, controller.secondsRemaining)
+        return String(format: "%d:%02d", remaining / 60, remaining % 60)
     }
 
     private var showsProgress: Bool {

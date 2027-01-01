@@ -22,7 +22,11 @@ struct DeviceTileView: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.layoutDirection) private var layoutDirection
-    @State private var suppressBodyTapAfterLongPress = false
+    /// Timestamp of the long press that already opened the detail sheet. It
+    /// suppresses only the button action produced by that same touch when the
+    /// finger lifts; a later, separate tap is never swallowed.
+    @State private var longPressDetailAt: Date?
+    private static let longPressTapSuppressionWindow: TimeInterval = 0.75
 
     init(
         tile: DeviceTilePresentation,
@@ -100,13 +104,37 @@ struct DeviceTileView: View {
             }
         }
         .accessibilityElement(children: .contain)
+        .onChange(of: tile.id) { _ in
+            longPressDetailAt = nil
+        }
+        .onDisappear {
+            longPressDetailAt = nil
+        }
+    }
+
+    /// Offline/unavailable cards must not read as merely "off": they get a
+    /// dashed edge and reduced body opacity on top of the status badge.
+    private var isUnavailableCard: Bool {
+        switch tile.availability {
+        case .offline, .stale, .unsupported, .unknown: return true
+        case .current: return false
+        }
     }
 
     private var tileSurface: some View {
         ZStack(alignment: .topLeading) {
             bodyButton
+                .opacity(isUnavailableCard ? 0.68 : 1)
             detailAffordance
         }
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
+                .strokeBorder(
+                    isUnavailableCard ? Theme.StateColors.offlineStale.color : Color.clear,
+                    style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])
+                )
+                .allowsHitTesting(false)
+        )
         .accessibilityElement(children: .contain)
     }
 
@@ -119,7 +147,7 @@ struct DeviceTileView: View {
         .simultaneousGesture(
             LongPressGesture(minimumDuration: 0.45)
                 .onEnded { _ in
-                    suppressBodyTapAfterLongPress = true
+                    longPressDetailAt = Date()
                     opensDetail()
                 }
         )
@@ -211,17 +239,17 @@ struct DeviceTileView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.shellDetailAffordance)
-        .contextMenu {
-            Button("Show Controls", action: opensDetail)
-        }
         .accessibilityLabel(tile.detailAccessibilityLabel)
         .accessibilityIdentifier("shell.tile.detail.\(tile.id.rawValue)")
     }
 
     private func performBodyAction() {
-        if suppressBodyTapAfterLongPress {
-            suppressBodyTapAfterLongPress = false
-            return
+        if let longPressDetailAt {
+            self.longPressDetailAt = nil
+            if Date().timeIntervalSince(longPressDetailAt) < Self.longPressTapSuppressionWindow {
+                // The same touch that triggered the long press is now lifting.
+                return
+            }
         }
         switch tile.bodyAction {
         case .power(let command):
@@ -253,9 +281,10 @@ struct CommandErrorNotice: View {
     let dismiss: () -> Void
 
     @Environment(\.sizeCategory) private var sizeCategory
+    @State private var measuredWidth: CGFloat = 0
 
     private var usesStackedButtons: Bool {
-        TileGridLayout.isAccessibilityTextSize(sizeCategory)
+        TileGridLayout.isAccessibilityTextSize(sizeCategory) || measuredWidth < 280
     }
 
     var body: some View {
@@ -295,6 +324,13 @@ struct CommandErrorNotice: View {
         .overlay(
             RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
                 .strokeBorder(Theme.Colors.separator.color, lineWidth: Theme.Border.hairlineWidth)
+        )
+        .background(
+            GeometryReader { geometry in
+                Color.clear
+                    .onAppear { measuredWidth = geometry.size.width }
+                    .onChange(of: geometry.size.width) { newWidth in measuredWidth = newWidth }
+            }
         )
         .accessibilityElement(children: .contain)
     }

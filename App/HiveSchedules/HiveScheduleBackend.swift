@@ -18,6 +18,15 @@ protocol HiveScheduleBackend: Sendable {
     /// Successful replacement must refresh mode/range context rather than
     /// presenting the pre-edit snapshot with a new verification timestamp.
     func replaceSchedule(device: Device, with schedule: HiveWeeklySchedule) async throws -> Device
+    /// Guarded replacement that carries the normalized week the edit began
+    /// from so the backend can reject the write if Hive changed meanwhile.
+    func replaceSchedule(device: Device, with schedule: HiveWeeklySchedule, original: HiveWeeklySchedule) async throws -> Device
+}
+
+extension HiveScheduleBackend {
+    func replaceSchedule(device: Device, with schedule: HiveWeeklySchedule, original: HiveWeeklySchedule) async throws -> Device {
+        try await replaceSchedule(device: device, with: schedule)
+    }
 }
 
 /// Production bridge that confines the frontend-contract-approved
@@ -53,6 +62,16 @@ struct HomeControllerHiveScheduleBackend: HiveScheduleBackend {
             return try await hive.replaceHeatingSchedule(deviceID: device.id, with: schedule)
         case .hotWater:
             return try await hive.replaceHotWaterSchedule(deviceID: device.id, with: schedule)
+        }
+    }
+
+    func replaceSchedule(device: Device, with schedule: HiveWeeklySchedule, original: HiveWeeklySchedule) async throws -> Device {
+        let hive = try await schedulingAdapter(device: device, kind: schedule.kind)
+        switch schedule.kind {
+        case .heating:
+            return try await hive.replaceHeatingSchedule(deviceID: device.id, with: schedule, expectedOriginal: original)
+        case .hotWater:
+            return try await hive.replaceHotWaterSchedule(deviceID: device.id, with: schedule, expectedOriginal: original)
         }
     }
 

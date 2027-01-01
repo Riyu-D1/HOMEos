@@ -24,6 +24,11 @@ final class PhoneSignInController: ObservableObject {
     @Published private(set) var url: URL?
     @Published private(set) var qrImage: UIImage?
     @Published private(set) var lastClient: String?
+    /// Absolute end of the current attempt, set from the session creation
+    /// time so it can never be extended by a later start.
+    @Published private(set) var expiresAt: Date?
+    /// Whole seconds remaining, refreshed once per second for the countdown.
+    @Published private(set) var secondsRemaining: Int = 0
 
     private let makeListener: () -> PhoneSignInListening
     private let localAddress: () -> String?
@@ -32,8 +37,12 @@ final class PhoneSignInController: ObservableObject {
     private var listener: PhoneSignInListening?
     private var session: PhoneSignInSession?
     private var timeoutTask: Task<Void, Never>?
+    private var countdownTask: Task<Void, Never>?
     private var backgroundObserver: NSObjectProtocol?
     private weak var coordinator: IntegrationSettingsCoordinator?
+    /// Guards late auth results: a request that began in one attempt must not
+    /// mutate the status of a later attempt.
+    private var generation = 0
 
     init(
         makeListener: @escaping () -> PhoneSignInListening = { NWPhoneSignInListener() },
@@ -58,6 +67,8 @@ final class PhoneSignInController: ObservableObject {
 
     func start(coordinator: IntegrationSettingsCoordinator) async {
         guard listener == nil else { return }
+        generation &+= 1
+        let attempt = generation
         self.coordinator = coordinator
         status = .starting
         guard let address = localAddress() else {
@@ -68,11 +79,12 @@ final class PhoneSignInController: ObservableObject {
         let listener = makeListener()
         self.session = session
         self.listener = listener
+        self.expiresAt = session.expiresAt
         do {
             let port = try await listener.start { [weak self] request, remote in
-                await self?.handle(request, remote: remote) ?? PhoneSignInPage.message(status: 404, title: "Not found", text: "Not found.")
+                await self?.handle(request, remote: remote, attempt: attempt) ?? PhoneSignInPage.message(status: 404, title: "Not found", text: "Not found.")
             }
-            guard self.listener === listener else { return }
+            guard self.listener === listener, attempt == generation else { return }
             let url = URL(string: "http://\(address):\(port)/\(session.token)")
             self.url = url
             qrImage = url.flatMap { Self.qrCode(for: $0.absoluteString) }
@@ -84,27 +96,52 @@ final class PhoneSignInController: ObservableObject {
         backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.stop(reason: "Phone sign-in stopped because HOMEos left the screen.") }
         }
-        let lifetime = self.lifetime
+        // Absolute deadline measured from the session creation, never from now.
+        let deadline = session.expiresAt
         timeoutTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(lifetime * 1_000_000_000))
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(max(0, remaining) * 1_000_000_000))
+            }
             guard !Task.isCancelled else { return }
             self?.stop(reason: "The phone sign-in link expired. Start again to get a new code.")
         }
+        startCountdown(deadline: deadline)
     }
 
-    /// Stops listening; the token can never be used again.
+    /// Stops listening; the token can never be used again. Concurrent stop
+    /// and completion callers see one consistent terminal status.
     func stop(reason: String) {
+        generation &+= 1
         session?.close()
         listener?.stop()
         listener = nil
         timeoutTask?.cancel()
         timeoutTask = nil
+        countdownTask?.cancel()
+        countdownTask = nil
         if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
         backgroundObserver = nil
         url = nil
         qrImage = nil
+        expiresAt = nil
+        secondsRemaining = 0
         if case .finished = status { return }
         status = .stopped(reason)
+    }
+
+    private func startCountdown(deadline: Date) {
+        countdownTask?.cancel()
+        secondsRemaining = max(0, Int(deadline.timeIntervalSinceNow.rounded(.down)))
+        countdownTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self, let expiresAt = self.expiresAt else { return }
+                let remaining = max(0, Int(expiresAt.timeIntervalSinceNow.rounded(.up)))
+                if remaining != self.secondsRemaining { self.secondsRemaining = remaining }
+                if remaining == 0 { return }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+        }
     }
 
     func cancel() {
@@ -118,6 +155,7 @@ final class PhoneSignInController: ObservableObject {
     }
 
     func handle(_ request: PhoneSignInHTTPRequest, remote: String) async -> Data {
+        let attempt = generation
         guard var session = self.session else {
             return PhoneSignInPage.message(status: 404, title: "Not found", text: "Not found.")
         }
@@ -133,12 +171,12 @@ final class PhoneSignInController: ObservableObject {
             return PhoneSignInPage.message(status: 410, title: "Link already used", text: "Check the iPad, or scan a new code there.")
         case .allowed(let route):
             lastClient = remote
-            return await perform(route, request: request, remote: remote)
+            return await perform(route, request: request, remote: remote, attempt: attempt)
         }
     }
 
-    private func perform(_ route: PhoneSignInSession.Route, request: PhoneSignInHTTPRequest, remote: String) async -> Data {
-        guard let coordinator, let flow = coordinator.activeAuthentication, let token = session?.token else {
+    private func perform(_ route: PhoneSignInSession.Route, request: PhoneSignInHTTPRequest, remote: String, attempt: Int) async -> Data {
+        guard attempt == generation, let coordinator, let flow = coordinator.activeAuthentication, let token = session?.token else {
             stop(reason: "The sign-in on the iPad was closed.")
             return PhoneSignInPage.message(title: "Sign-in closed", text: "The sign-in on the iPad was closed.")
         }
@@ -156,11 +194,16 @@ final class PhoneSignInController: ObservableObject {
             coordinator.authenticationSecretBinding(for: .oneTimeCode).wrappedValue = request.form["code"] ?? ""
             await coordinator.submitOneTimeCode()
         }
-        return outcomePage(coordinator: coordinator, token: token, remote: remote)
+        // A late result from an earlier attempt (cancelled, expired or
+        // restarted while signing in) must not touch the current attempt.
+        guard attempt == generation else {
+            return PhoneSignInPage.message(status: 410, title: "Sign-in expired", text: "Scan a new code on the iPad.")
+        }
+        return outcomePage(coordinator: coordinator, token: token, remote: remote, attempt: attempt)
     }
 
-    private func outcomePage(coordinator: IntegrationSettingsCoordinator, token: String, remote: String) -> Data {
-        guard let flow = coordinator.activeAuthentication else {
+    private func outcomePage(coordinator: IntegrationSettingsCoordinator, token: String, remote: String, attempt: Int) -> Data {
+        guard attempt == generation, let flow = coordinator.activeAuthentication else {
             stop(reason: "The sign-in on the iPad was closed.")
             return PhoneSignInPage.message(title: "Sign-in closed", text: "The sign-in on the iPad was closed.")
         }

@@ -10,8 +10,7 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
     private static let stunURLs = [
         "stun:stun.kinesisvideo.us-east-1.amazonaws.com:443",
         "stun:stun.kinesisvideo.us-east-2.amazonaws.com:443",
-        "stun:stun.kinesisvideo.us-west-2.amazonaws.com:443",
-        "stun:stun.l.google.com:19302"
+        "stun:stun.kinesisvideo.us-west-2.amazonaws.com:443"
     ]
 
     /// One factory for the app's lifetime. The encoder factory is required even
@@ -34,6 +33,7 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
     private var renderers: [RTCVideoRenderer] = []
     private var localCandidateHandler: ((String, Int) -> Void)?
     private var connectionHandler: ((RingPeerConnectionEvent) -> Void)?
+    private var isClosed = false
 
     override init() {
         audioTrack = Self.factory.audioTrack(with: Self.factory.audioSource(with: nil), trackId: "ring-return-audio")
@@ -85,23 +85,37 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
     }
 
     func attach(_ renderer: RTCVideoRenderer) {
-        if !renderers.contains(where: { $0 === renderer }) {
+        lock.lock()
+        let closed = isClosed
+        if !closed, !renderers.contains(where: { $0 === renderer }) {
             renderers.append(renderer)
         }
-        bind(renderer, to: videoTransceiver?.receiver.track as? RTCVideoTrack)
+        let track = videoTransceiver?.receiver.track as? RTCVideoTrack
+        lock.unlock()
+        guard !closed else { return }
+        bind(renderer, to: track)
     }
 
     func detach(_ renderer: RTCVideoRenderer) {
+        lock.lock()
         renderers.removeAll { $0 === renderer }
-        (videoTransceiver?.receiver.track as? RTCVideoTrack)?.remove(renderer)
+        let track = videoTransceiver?.receiver.track as? RTCVideoTrack
+        lock.unlock()
+        track?.remove(renderer)
     }
 
     /// The receiver track created with the transceiver can be replaced once
     /// Ring starts sending. Re-bind every renderer, including the frame counter.
+    /// Callers may arrive from WebRTC delegate threads, so both the renderer
+    /// list and the current track are read under the lock and binding happens
+    /// outside it.
     private func bindRenderersToCurrentTrack() {
+        lock.lock()
         let track = videoTransceiver?.receiver.track as? RTCVideoTrack
+        let currentRenderers = renderers
+        lock.unlock()
         bind(frameCounter, to: track)
-        for renderer in renderers {
+        for renderer in currentRenderers {
             bind(renderer, to: track)
         }
     }
@@ -117,6 +131,12 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
     /// frames that never reach the screen.
     func deliveredFrameCount() -> Int {
         frameCounter.snapshot().count
+    }
+
+    /// Wall-clock time of the most recent decoded frame, used to detect a
+    /// frozen picture after the first frame arrived.
+    func lastDeliveredFrameDate() -> Date? {
+        frameCounter.snapshot().lastFrameAt
     }
 
     func rebindRenderers() {
@@ -172,21 +192,34 @@ final class WebRTCRingPeer: NSObject, RingLivePeer, RTCPeerConnectionDelegate, @
     }
 
     func setMicrophoneEnabled(_ enabled: Bool) async {
-        audioTrack.isEnabled = enabled
+        lock.lock()
+        let closed = isClosed
+        lock.unlock()
+        audioTrack.isEnabled = closed ? false : enabled
     }
 
+    /// Idempotent teardown: local audio is silenced first, the peer is closed
+    /// once, and every handler/renderer reference is released.
     func close() async {
         audioTrack.isEnabled = false
-        peerConnection?.close()
-        peerConnection = nil
-        clearHandlers()
-    }
-
-    private func clearHandlers() {
         lock.lock()
+        let alreadyClosed = isClosed
+        let connection = peerConnection
+        peerConnection = nil
         localCandidateHandler = nil
         connectionHandler = nil
+        let track = videoTransceiver?.receiver.track as? RTCVideoTrack
+        let currentRenderers = renderers
+        renderers = []
+        isClosed = true
         lock.unlock()
+        track?.remove(frameCounter)
+        for renderer in currentRenderers {
+            track?.remove(renderer)
+        }
+        if !alreadyClosed {
+            connection?.close()
+        }
     }
 
     // MARK: RTCPeerConnectionDelegate
@@ -240,6 +273,7 @@ private final class FrameCountingRenderer: NSObject, RTCVideoRenderer, @unchecke
     private var count = 0
     private var size = CGSize.zero
     private var buffer = "none"
+    private var lastFrameAt: Date?
 
     func setSize(_ size: CGSize) {
         lock.lock(); self.size = size; lock.unlock()
@@ -251,11 +285,12 @@ private final class FrameCountingRenderer: NSObject, RTCVideoRenderer, @unchecke
         lock.lock()
         count += 1
         buffer = kind
+        lastFrameAt = Date()
         lock.unlock()
     }
 
-    func snapshot() -> (count: Int, size: String, buffer: String) {
+    func snapshot() -> (count: Int, size: String, buffer: String, lastFrameAt: Date?) {
         lock.lock(); defer { lock.unlock() }
-        return (count, "\(Int(size.width))x\(Int(size.height))", buffer)
+        return (count, "\(Int(size.width))x\(Int(size.height))", buffer, lastFrameAt)
     }
 }

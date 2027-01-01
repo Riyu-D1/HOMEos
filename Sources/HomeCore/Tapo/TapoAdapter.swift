@@ -63,8 +63,9 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         self.integrationID = instance.id
         self.credentialStore = credentialStore
         self.httpClient = httpClient
-        self.manualHosts = Set(Self.parseHosts(instance.config["manualHosts"]))
-        self.savedHosts = Set(savedHosts.filter(Self.isValidIPv4) + Self.parseHosts(instance.config["manualHosts"]) + Self.parseHosts(instance.config["tapoDiscoveryHosts"]))
+        let manual = Self.parseHosts(instance.config["manualHosts"]).filter(Self.isValidManualIPv4)
+        self.manualHosts = Set(manual)
+        self.savedHosts = Set(savedHosts.filter(Self.isValidIPv4) + manual + Self.parseHosts(instance.config["tapoDiscoveryHosts"]))
         // Injected discovery must never fall through to sockets during fixture tests.
         self.allowsHTTPProbe = discoveryProvider == nil
         self.unicastDiscovery = unicastDiscovery ?? { host in
@@ -162,10 +163,13 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         let discoveryEpoch = credentialEpoch
         guard !Task.isCancelled else { throw CancellationError() }
         lastDiscoveryAt = Date()
-        let endpoints = try await discoverEndpoints(credentials: credentials)
+        let discoveryResult = try await discoverEndpoints(credentials: credentials)
+        let endpoints = discoveryResult.endpoints
+        let manualProbeErrors = discoveryResult.manualProbeErrors
         guard credentialEpoch == discoveryEpoch else { throw CancellationError() }
         savedHosts.formUnion(endpoints.map(\.host).filter(Self.isValidIPv4))
         var devices: [Device] = []
+        var authenticatedSupportedCount = 0
         var failures: [String] = []
         var unsupported = 0
         var firstAuthenticationError: Error?
@@ -211,6 +215,12 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                     contexts[context.device.id] = context
                     unsupportedDevices.removeValue(forKey: context.device.id)
                     devices.append(context.device)
+                    authenticatedSupportedCount += 1
+                }
+                // Report devices as they are authenticated so a slow scan
+                // never keeps earlier devices hidden from the UI.
+                if authenticatedSupportedCount > 0 {
+                    eventBroadcaster.publish(.devicesChanged(currentInventory()))
                 }
                 if let parent = endpointContexts.first(where: { $0.parentDeviceID == nil }) {
                     let host = parent.endpoint.host
@@ -251,13 +261,17 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         eventBroadcaster.publish(.tapoDiscoveryHosts(savedHosts.sorted()))
         let respondingHosts = Set(endpoints.map(\.host))
         for host in savedHosts.sorted() where !respondingHosts.contains(host) {
-            failures.append("\(host): no discovery response")
+            if let probeError = manualProbeErrors[host] {
+                failures.append(Self.manualProbeFailure(host: host, error: probeError))
+            } else {
+                failures.append("\(host): no discovery response")
+            }
         }
         discoveryFailures = failures
         if unsupported > 0 {
             discoveryFailures.append("Some Tapo devices are unsupported")
         }
-        if !devices.isEmpty {
+        if authenticatedSupportedCount > 0 {
             let discoveredIDs = Set(devices.map(\.id))
             for id in contexts.keys.filter({ !discoveredIDs.contains($0) && contexts[$0]?.parentDeviceID == nil }) {
                 markDeviceUnavailable(id, error: TapoTransportError.transport("Not found during discovery"))
@@ -295,6 +309,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                         recoveredIDs.insert(recovered.device.id)
                         contexts[recovered.device.id] = recovered
                         recoveredDevices.append(recovered.device)
+                        authenticatedSupportedCount += 1
                     }
                     if let parent = recoveredContexts.first(where: { $0.parentDeviceID == nil }) {
                         let staleChildIDs = contexts.keys.filter { contexts[$0]?.parentDeviceID == parent.device.id && !recoveredIDs.contains($0) }
@@ -625,17 +640,68 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     public func addScheduleRule(_ rule: DeviceScheduleRule, deviceID: DeviceID) async throws -> DeviceScheduleRule {
         try rule.validate()
         let context = try automationContext(deviceID: deviceID, component: "schedule")
-        let result = try await automationQuery(
-            context: context,
-            method: "add_schedule_rule",
-            params: TapoAutomationMapper.wireScheduleRule(rule, includeID: false)
-        )
-        guard let id = result?["id"]?.stringValue, !id.isEmpty else {
-            throw TapoTransportError.invalidResponse("add_schedule_rule did not return the device-assigned rule id")
+        let params = TapoAutomationMapper.wireScheduleRule(rule, includeID: false)
+        let id: String
+        do {
+            let result = try await automationQuery(context: context, method: "add_schedule_rule", params: params)
+            guard let returned = result?["id"]?.stringValue, !returned.isEmpty else {
+                throw TapoTransportError.invalidResponse("add_schedule_rule did not return the device-assigned rule id")
+            }
+            id = returned
+        } catch {
+            // The add may have reached the device even though the response was
+            // lost. Never replay it; re-read the rules and adopt the match.
+            guard let existingID = await reconcileAddedRule(
+                context: context,
+                readMethod: "get_schedule_rules",
+                proposedParams: params
+            ) else {
+                throw error
+            }
+            id = existingID
         }
         var added = rule
         added.id = id
         return added
+    }
+
+    /// Re-reads a rule list after an ambiguous add and returns the device id of
+    /// a rule that matches the proposed write payload, or nil when the add did
+    /// not land. Matching only checks the fields HOMEos sent so firmware-added
+    /// fields (id, remaining time, etc.) do not prevent reconciliation.
+    private func reconcileAddedRule(context: TapoDeviceContext, readMethod: String, proposedParams: JSONValue) async -> String? {
+        guard let response = try? await automationQuery(
+            context: context,
+            requests: [readMethod: .object(["start_index": .number(0)])]
+        ), let listResponse = response[readMethod] ?? nil else {
+            return nil
+        }
+        let rules = listResponse["rule_list"]?.arrayValue ?? []
+        let proposed = proposedParams.objectValue ?? [:]
+        for candidate in rules.reversed() {
+            guard let object = candidate.objectValue,
+                  let id = object["id"]?.stringValue, !id.isEmpty else { continue }
+            let matches = proposed.allSatisfy { key, value in
+                guard let candidateValue = object[key] else { return false }
+                return Self.jsonEquivalent(candidateValue, value)
+            }
+            if matches { return id }
+        }
+        return nil
+    }
+
+    private static func jsonEquivalent(_ lhs: JSONValue, _ rhs: JSONValue) -> Bool {
+        switch (lhs, rhs) {
+        case (.number(let a), .number(let b)): return a == b
+        case (.string(let a), .string(let b)): return a == b
+        case (.bool(let a), .bool(let b)): return a == b
+        case (.null, .null): return true
+        case (.array(let a), .array(let b)): return a.count == b.count && zip(a, b).allSatisfy { jsonEquivalent($0, $1) }
+        case (.object(let a), .object(let b)):
+            guard a.count == b.count else { return false }
+            return a.allSatisfy { key, value in b[key].map { jsonEquivalent(value, $0) } ?? false }
+        default: return false
+        }
     }
 
     public func editScheduleRule(_ rule: DeviceScheduleRule, deviceID: DeviceID) async throws {
@@ -685,13 +751,23 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         let proposed = DeviceCountdownRule(delaySeconds: delaySeconds, remainingSeconds: delaySeconds, desiredStates: desiredStates)
         try proposed.validate(maximumDelaySeconds: Self.maximumCountdownDelaySeconds)
         let context = try automationContext(deviceID: deviceID, component: "countdown")
-        let result = try await automationQuery(
-            context: context,
-            method: "add_countdown_rule",
-            params: TapoAutomationMapper.wireCountdownRule(isEnabled: true, delaySeconds: delaySeconds, desiredStates: desiredStates)
-        )
-        guard let id = result?["id"]?.stringValue, !id.isEmpty else {
-            throw TapoTransportError.invalidResponse("add_countdown_rule did not return the device-assigned timer id")
+        let params = TapoAutomationMapper.wireCountdownRule(isEnabled: true, delaySeconds: delaySeconds, desiredStates: desiredStates)
+        let id: String
+        do {
+            let result = try await automationQuery(context: context, method: "add_countdown_rule", params: params)
+            guard let returned = result?["id"]?.stringValue, !returned.isEmpty else {
+                throw TapoTransportError.invalidResponse("add_countdown_rule did not return the device-assigned timer id")
+            }
+            id = returned
+        } catch {
+            guard let existingID = await reconcileAddedRule(
+                context: context,
+                readMethod: "get_countdown_rules",
+                proposedParams: params
+            ) else {
+                throw error
+            }
+            id = existingID
         }
         var added = proposed
         added.id = id
@@ -739,20 +815,49 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     public func replaceCountdownTimer(delaySeconds: Int, desiredStates: [String: JSONValue], deviceID: DeviceID) async throws -> DeviceCountdownRule {
-        try await removeAllCountdownTimers(deviceID: deviceID)
+        // Validate before touching the device, then prefer editing an existing
+        // timer so a failed add can never leave the device without its timer.
+        let proposed = DeviceCountdownRule(delaySeconds: delaySeconds, remainingSeconds: delaySeconds, desiredStates: desiredStates)
+        try proposed.validate(maximumDelaySeconds: Self.maximumCountdownDelaySeconds)
+        let context = try automationContext(deviceID: deviceID, component: "countdown")
+        let response = try await automationQuery(context: context, requests: ["get_countdown_rules": .object(["start_index": .number(0)])])
+        let existing = TapoAutomationMapper.countdownList(from: response["get_countdown_rules"] ?? nil)?.rules ?? []
+        if let first = existing.first, let id = first.id, !id.isEmpty {
+            var updated = first
+            updated.isEnabled = true
+            updated.delaySeconds = delaySeconds
+            updated.remainingSeconds = delaySeconds
+            updated.desiredStates = desiredStates
+            try await editCountdownTimer(updated, deviceID: deviceID)
+            let extraIDs = existing.dropFirst().compactMap(\.id).filter { !$0.isEmpty }
+            if !extraIDs.isEmpty {
+                try await removeCountdownTimers(ids: extraIDs, deviceID: deviceID)
+            }
+            return updated
+        }
         return try await addCountdownTimer(delaySeconds: delaySeconds, desiredStates: desiredStates, deviceID: deviceID)
     }
 
     public func addAwayModeRule(_ rule: DeviceAwayModeRule, deviceID: DeviceID) async throws -> DeviceAwayModeRule {
         try rule.validate()
         let context = try automationContext(deviceID: deviceID, component: "antitheft")
-        let result = try await automationQuery(
-            context: context,
-            method: "add_antitheft_rule",
-            params: TapoAutomationMapper.wireAwayModeRule(rule, includeID: false)
-        )
-        guard let id = result?["id"]?.stringValue, !id.isEmpty else {
-            throw TapoTransportError.invalidResponse("add_antitheft_rule did not return the device-assigned rule id")
+        let params = TapoAutomationMapper.wireAwayModeRule(rule, includeID: false)
+        let id: String
+        do {
+            let result = try await automationQuery(context: context, method: "add_antitheft_rule", params: params)
+            guard let returned = result?["id"]?.stringValue, !returned.isEmpty else {
+                throw TapoTransportError.invalidResponse("add_antitheft_rule did not return the device-assigned rule id")
+            }
+            id = returned
+        } catch {
+            guard let existingID = await reconcileAddedRule(
+                context: context,
+                readMethod: "get_antitheft_rules",
+                proposedParams: params
+            ) else {
+                throw error
+            }
+            id = existingID
         }
         var added = rule
         added.id = id
@@ -995,7 +1100,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         return false
     }
 
-    private func discoverEndpoints(credentials: TapoCredentials) async throws -> [TapoDiscoveredDevice] {
+    private func discoverEndpoints(credentials: TapoCredentials) async throws -> (endpoints: [TapoDiscoveredDevice], manualProbeErrors: [String: Error]) {
         // UDP unicast on every remembered address, even on a successful broadcast.
         // Run probes together so a missing device does not add two seconds per IP.
         async let broadcast = discoveryProvider()
@@ -1018,10 +1123,31 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             endpoints = []
         }
         endpoints += targeted
+        var manualProbeErrors: [String: Error] = [:]
         if allowsHTTPProbe {
-            for host in hosts where !endpoints.contains(where: { $0.host == host }) {
-                if let probed = try? await probeManualHost(host, credentials: credentials) {
-                    endpoints.append(probed)
+            // Bounded manual fallback probing: at most 8 hosts, two at a time,
+            // with preserved typed per-host errors instead of discarding them.
+            let probeHosts = Array(hosts.filter { host in
+                Self.isValidManualIPv4(host) && !endpoints.contains(where: { $0.host == host })
+            }.prefix(8))
+            // Sequential fallback probing keeps concurrency at one and the
+            // whole pass bounded to at most 8 hosts and 24 seconds, so a
+            // silent subnet cannot stall discovery indefinitely.
+            let probeDeadline = Date().addingTimeInterval(24)
+            for host in probeHosts {
+                if Date() >= probeDeadline {
+                    manualProbeErrors[host] = TapoTransportError.timeout("Manual host probe scan timed out")
+                    continue
+                }
+                if Task.isCancelled { throw CancellationError() }
+                do {
+                    if let probed = try await probeManualHost(host, credentials: credentials) {
+                        endpoints.append(probed)
+                    } else {
+                        manualProbeErrors[host] = TapoTransportError.transport("No response")
+                    }
+                } catch {
+                    manualProbeErrors[host] = error
                 }
             }
         }
@@ -1033,7 +1159,7 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 unique[endpoint.host] = endpoint
             }
         }
-        return Array(unique.values).sorted { $0.host < $1.host }
+        return (Array(unique.values).sorted { $0.host < $1.host }, manualProbeErrors)
     }
 
     private func probeManualHost(_ host: String, credentials: TapoCredentials) async throws -> TapoDiscoveredDevice? {
@@ -1293,9 +1419,51 @@ public actor TapoAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         // If a scan is in progress, let it finish before adding an address
         // so the manual refresh cannot join a scan that omitted the new IP.
         if let discoveryTask { _ = try? await discoveryTask.value }
-        guard Self.isValidIPv4(host) else { return }
+        guard Self.isValidManualIPv4(host) else { return }
         manualHosts.insert(host)
         savedHosts.insert(host)
+    }
+
+    /// Forgets one saved address so HOMEos no longer probes it. Devices already
+    /// mapped keep their cached state; this only stops future discovery of that
+    /// host. Persisted configuration is updated by the controller.
+    public func forgetHost(_ host: String) async {
+        if let discoveryTask { _ = try? await discoveryTask.value }
+        manualHosts.remove(host)
+        savedHosts.remove(host)
+        lastKnownHosts = lastKnownHosts.filter { $0.value != host }
+        eventBroadcaster.publish(.tapoDiscoveryHosts(savedHosts.sorted()))
+    }
+
+    /// Manual hosts must be private/local IPv4 addresses. Public internet
+    /// addresses are rejected so HOMEos never probes outside the LAN.
+    public static func isValidManualIPv4(_ host: String) -> Bool {
+        guard isValidIPv4(host), let octets = ipv4Octets(host) else { return false }
+        switch (octets[0], octets[1]) {
+        case (10, _): return true
+        case (172, 16...31): return true
+        case (192, 168): return true
+        case (169, 254): return true
+        case (127, _): return true
+        default: return false
+        }
+    }
+
+    private static func ipv4Octets(_ host: String) -> [Int]? {
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4 else { return nil }
+        let values = parts.compactMap { Int($0) }
+        return values.count == 4 ? values : nil
+    }
+
+    private static func manualProbeFailure(host: String, error: Error) -> String {
+        if case TapoTransportError.authentication = error {
+            return "\(host): authentication failed"
+        }
+        if case TapoTransportError.unsupported = error {
+            return "\(host): unsupported device"
+        }
+        return "\(host): no discovery response"
     }
 
     public static func isValidIPv4(_ host: String) -> Bool {

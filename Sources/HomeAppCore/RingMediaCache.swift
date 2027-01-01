@@ -128,6 +128,20 @@ actor RingMediaCache {
         totalSourceBytes = 0
     }
 
+    /// Memory-warning eviction: all compressed sources go, and decoded
+    /// thumbnails remain only for cameras still visible on screen.
+    func evictForMemoryWarning(keepingThumbnailDeviceIDs: Set<DeviceID>) {
+        sources.removeAll()
+        sourceOrder.removeAll()
+        totalSourceBytes = 0
+        for key in thumbnailOrder where !keepingThumbnailDeviceIDs.contains(key.deviceID) {
+            if let removed = thumbnails.removeValue(forKey: key) {
+                totalDecodedBytes -= removed.decodedByteCost
+            }
+        }
+        thumbnailOrder.removeAll { !keepingThumbnailDeviceIDs.contains($0.deviceID) }
+    }
+
     func statistics() -> Statistics {
         Statistics(
             decodedBytes: totalDecodedBytes,

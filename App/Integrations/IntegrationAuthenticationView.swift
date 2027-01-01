@@ -20,6 +20,17 @@ struct IntegrationAuthenticationView: View {
     let onDone: () -> Void
     let onSignInWithPhone: (() -> Void)?
 
+    /// Keyboard-driven focus so an owner on a hardware keyboard can move
+    /// through the fields, keep the submit action reachable with the keyboard
+    /// open, and never lose a typed value to a dismissed keyboard.
+    private enum Field: Hashable {
+        case username
+        case password
+        case oneTimeCode
+    }
+
+    @FocusState private var focusedField: Field?
+
     init(
         state: IntegrationAuthenticationFlowState,
         username: Binding<String>,
@@ -53,23 +64,69 @@ struct IntegrationAuthenticationView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.tileSpacing) {
-                header
-                statusPanel
-                if showsInputControls {
-                    inputPanel
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: Theme.Spacing.tileSpacing) {
+                    header
+                    statusPanel
+                    if showsInputControls {
+                        inputPanel
+                    }
+                    actionsPanel
                 }
-                actionsPanel
+                .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
+                .padding(.vertical, Theme.Spacing.horizontalScreenMargin)
+                .background(ImmediateScrollTouches())
             }
-            .frame(maxWidth: 560)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, Theme.Spacing.horizontalScreenMargin)
-            .padding(.vertical, Theme.Spacing.horizontalScreenMargin)
-            .background(ImmediateScrollTouches())
+            .onChange(of: focusedField) { field in
+                // Keep the focused field visible above the keyboard rather than
+                // hidden under the keyboard inset or below the fold.
+                guard let field else { return }
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo(field, anchor: .center)
+                }
+            }
         }
         .background(WallpaperBackground())
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer(minLength: 0)
+                if focusedField == .username {
+                    Button("Next") {
+                        if state.phase.acceptsCredentialSubmission && state.method == .usernamePassword {
+                            focusedField = .password
+                        }
+                    }
+                    .accessibilityIdentifier("integrations.authentication.next")
+                }
+                Button(primaryCredentialActionTitle) {
+                    submitFromKeyboard()
+                }
+                .disabled(!keyboardSubmitEnabled)
+                .accessibilityIdentifier("integrations.authentication.keyboardSubmit")
+                Button("Done") {
+                    focusedField = nil
+                }
+                .accessibilityIdentifier("integrations.authentication.keyboardDone")
+            }
+        }
         .accessibilityIdentifier("integrations.authentication.\(state.integrationID.rawValue)")
+    }
+
+    private var keyboardSubmitEnabled: Bool {
+        if state.phase.acceptsCredentialSubmission { return canSubmitCredentials }
+        if state.phase.acceptsOneTimeCodeSubmission { return canSubmitOneTimeCode }
+        return false
+    }
+
+    private func submitFromKeyboard() {
+        if state.phase.acceptsCredentialSubmission {
+            onSubmitCredentials()
+        } else if state.phase.acceptsOneTimeCodeSubmission {
+            onSubmitOneTimeCode()
+        }
     }
 
     private var header: some View {
@@ -143,6 +200,10 @@ struct IntegrationAuthenticationView: View {
                             .autocapitalization(.none)
                             .disableAutocorrection(true)
                             .signInField()
+                            .focused($focusedField, equals: .username)
+                            .submitLabel(.next)
+                            .onSubmit { focusedField = .password }
+                            .id(Field.username)
                             .disabled(isAuthenticating)
                             .accessibilityLabel("\(state.integrationName) username")
                             .accessibilityIdentifier("integrations.authentication.username")
@@ -154,6 +215,12 @@ struct IntegrationAuthenticationView: View {
                         SecureField("Enter password", text: password)
                             .textContentType(.password)
                             .signInField()
+                            .focused($focusedField, equals: .password)
+                            .submitLabel(.done)
+                            .onSubmit {
+                                if canSubmitCredentials { onSubmitCredentials() }
+                            }
+                            .id(Field.password)
                             .disabled(isAuthenticating)
                             .accessibilityLabel("\(state.integrationName) password")
                             .accessibilityIdentifier("integrations.authentication.password")
@@ -185,6 +252,12 @@ struct IntegrationAuthenticationView: View {
                     SecureField("Verification code", text: oneTimeCode)
                         .textContentType(.oneTimeCode)
                         .signInField()
+                        .focused($focusedField, equals: .oneTimeCode)
+                        .submitLabel(.done)
+                        .onSubmit {
+                            if canSubmitOneTimeCode { onSubmitOneTimeCode() }
+                        }
+                        .id(Field.oneTimeCode)
                         .accessibilityLabel("\(state.integrationName) verification code")
                         .accessibilityIdentifier("integrations.authentication.oneTimeCode")
                 }

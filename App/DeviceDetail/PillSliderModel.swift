@@ -19,6 +19,13 @@ struct PillSliderCommit: Equatable, Sendable {
     var source: PillSliderCommitSource
 }
 
+/// The command-pipeline state relevant to one slider's pending proposal.
+enum PillSliderRequestPhase: Equatable, Sendable {
+    case idle
+    case pending
+    case failed
+}
+
 /// Direction lock for a drag that begins on the large horizontal pill inside
 /// a vertically scrolling detail surface. Vertical movement must remain a
 /// scroll gesture rather than being interpreted as a value change merely
@@ -37,9 +44,19 @@ struct PillSliderModel: Equatable, Sendable {
     var minimumValue: Double
     var maximumValue: Double
     var step: Double
+    /// Last locally proposed value. Kept separate from `confirmedValue` so a
+    /// failed, rejected, timed-out or cancelled proposal can visibly roll back.
     private(set) var committedValue: Double
+    /// Last authoritative value reported by the device.
+    private(set) var confirmedValue: Double
+    /// Value sent to the device and still awaiting authoritative confirmation.
+    private(set) var pendingValue: Double?
+    /// Local drag preview, or the pending/confirmed value while not dragging.
     private(set) var displayedValue: Double
     private(set) var isDirectlyManipulating = false
+    private var queuedConfirmedValue: Double?
+
+    var isAwaitingConfirmation: Bool { pendingValue != nil }
 
     init(minimumValue: Double, maximumValue: Double, step: Double, initialValue: Double) {
         precondition(minimumValue.isFinite && maximumValue.isFinite && step.isFinite, "Pill-slider values must be finite")
@@ -50,6 +67,7 @@ struct PillSliderModel: Equatable, Sendable {
         self.step = step
         let initial = Self.quantizedClamped(initialValue, minimum: minimumValue, maximum: maximumValue, step: step)
         self.committedValue = initial
+        self.confirmedValue = initial
         self.displayedValue = initial
     }
 
@@ -79,14 +97,27 @@ struct PillSliderModel: Equatable, Sendable {
     mutating func endDirectManipulation() -> PillSliderCommit? {
         guard isDirectlyManipulating else { return nil }
         isDirectlyManipulating = false
-        return commitDisplayedValueIfNeeded(source: .dragRelease)
+        let commit = commitDisplayedValueIfNeeded(source: .dragRelease)
+        if commit == nil, pendingValue == nil, let queuedConfirmedValue {
+            confirmedValue = queuedConfirmedValue
+            committedValue = queuedConfirmedValue
+            displayedValue = queuedConfirmedValue
+        } else if let queuedConfirmedValue {
+            confirmedValue = queuedConfirmedValue
+        }
+        queuedConfirmedValue = nil
+        return commit
     }
 
     /// Cancels an interrupted manipulation without committing, restoring the
-    /// confirmed/committed value as the local display value.
+    /// last confirmed (or still-pending) value as the local display value.
     mutating func cancelDirectManipulation() {
         isDirectlyManipulating = false
-        displayedValue = committedValue
+        if let queuedConfirmedValue {
+            confirmedValue = queuedConfirmedValue
+            self.queuedConfirmedValue = nil
+        }
+        displayedValue = pendingValue ?? confirmedValue
     }
 
     /// Accessibility increment and keyboard/pointer endpoint-button increment.
@@ -101,13 +132,46 @@ struct PillSliderModel: Equatable, Sendable {
         setAndCommit(committedValue - step, source: .decrement)
     }
 
-    /// Synchronizes externally confirmed state into the control. External
-    /// updates never interrupt an active direct manipulation.
+    /// Synchronizes externally confirmed state into the control. Authoritative
+    /// updates received during a drag are queued and applied when that touch
+    /// ends rather than moving the indicator under the finger.
     mutating func synchronizeExternalValue(_ value: Double) {
-        guard !isDirectlyManipulating else { return }
         let synchronized = Self.quantizedClamped(value, minimum: minimumValue, maximum: maximumValue, step: step)
+        if isDirectlyManipulating {
+            confirmedValue = synchronized
+            queuedConfirmedValue = synchronized
+            return
+        }
+        queuedConfirmedValue = nil
+        confirmedValue = synchronized
+        // Any authoritative update resolves an outstanding proposal, whether it
+        // confirms the proposed value or contradicts it.
+        pendingValue = nil
         committedValue = synchronized
         displayedValue = synchronized
+    }
+
+    /// Resolves a proposal after the command pipeline finishes. The only
+    /// authoritative value is the device's confirmed value; an unconfirmed
+    /// proposal is replaced by it so rejected/timed-out changes roll back.
+    mutating func reconcileAfterRequest(confirmedValue value: Double) {
+        let synchronized = Self.quantizedClamped(value, minimum: minimumValue, maximum: maximumValue, step: step)
+        confirmedValue = synchronized
+        queuedConfirmedValue = nil
+        pendingValue = nil
+        guard !isDirectlyManipulating else { return }
+        committedValue = synchronized
+        displayedValue = synchronized
+    }
+
+    /// Used by local-only drafts (for example the boost target picker, which
+    /// does not submit a command until a later review action).
+    mutating func acceptPendingLocally() {
+        guard let pendingValue else { return }
+        confirmedValue = pendingValue
+        committedValue = pendingValue
+        displayedValue = pendingValue
+        self.pendingValue = nil
     }
 
     /// The normalized displayed position, useful for rendering the fill.
@@ -180,6 +244,7 @@ struct PillSliderModel: Equatable, Sendable {
         guard displayedValue != committedValue else { return nil }
         let previous = committedValue
         committedValue = displayedValue
+        pendingValue = committedValue
         return PillSliderCommit(value: committedValue, previousValue: previous, source: source)
     }
 
@@ -191,8 +256,10 @@ struct PillSliderModel: Equatable, Sendable {
         }
         let previous = committedValue
         committedValue = newValue
+        pendingValue = newValue
         displayedValue = newValue
         isDirectlyManipulating = false
+        queuedConfirmedValue = nil
         return PillSliderCommit(value: newValue, previousValue: previous, source: source)
     }
 }

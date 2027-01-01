@@ -17,6 +17,20 @@ public enum RingDiagnostics {
         return "\(type(of: error)) domain=\(nsError.domain) code=\(nsError.code)"
     }
 
+    /// Allowlist for authentication diagnostics. Only the challenge delivery
+    /// state name is ever logged — never phone numbers, emails, usernames,
+    /// codes or raw response bodies.
+    private static let allowedAuthStates: Set<String> = ["totp", "sms", "email"]
+
+    static func logAuthChallenge(state: String?) {
+        guard let state else {
+            log.info("auth challenge state=unknown")
+            return
+        }
+        let safeState = allowedAuthStates.contains(state) ? state : "other"
+        log.info("auth challenge state=\(safeState, privacy: .public)")
+    }
+
     /// One line per camera describing the fields HOMEos maps status from.
     static func logInventory(_ response: JSONValue) {
         for group in ["doorbots", "authorized_doorbots", "stickup_cams"] {

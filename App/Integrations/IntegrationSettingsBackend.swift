@@ -18,6 +18,9 @@ protocol IntegrationSettingsBackend: Sendable {
 
     func refreshIntegration(id: IntegrationID) async throws
     func addTapoManualHost(id: IntegrationID, host: String) async throws
+    /// Forgets one saved Tapo address; nil-safe default throws so fakes that do
+    /// not model host lists stay source-compatible.
+    func removeTapoHost(id: IntegrationID, host: String) async throws
     func signOutIntegration(id: IntegrationID) async throws
     func removeIntegration(id: IntegrationID) async throws
 
@@ -29,6 +32,20 @@ protocol IntegrationSettingsBackend: Sendable {
     /// required by the frontend contract. This is not part of the reducer state
     /// because authentication success and adapter startup are distinct truths.
     func startIntegration(id: IntegrationID) async throws
+
+    /// Hive-only account surface (Holiday mode). Optional: backends/fakes that
+    /// do not model Hive throw here and the detail view simply omits it.
+    func hiveHolidayBackend(id: IntegrationID) async throws -> any HiveHolidayModeBackend
+}
+
+extension IntegrationSettingsBackend {
+    func hiveHolidayBackend(id: IntegrationID) async throws -> any HiveHolidayModeBackend {
+        throw HomeCoreError.unsupported("Hive Holiday mode is unavailable here")
+    }
+
+    func removeTapoHost(id: IntegrationID, host: String) async throws {
+        throw HomeCoreError.unsupported("Saved Tapo addresses are unavailable here")
+    }
 }
 
 /// Production backend bridge. It is provided for the later shell wiring PR;
@@ -53,8 +70,19 @@ struct HomeControllerIntegrationSettingsBackend: IntegrationSettingsBackend {
         try await controller.refreshIntegration(id: id)
     }
 
+    func hiveHolidayBackend(id: IntegrationID) async throws -> any HiveHolidayModeBackend {
+        guard let integration = await controller.integration(id: id), integration.kind == .hive else {
+            throw HomeCoreError.unsupported("Holiday mode belongs to the Hive integration")
+        }
+        return HomeControllerHiveHolidayModeBackend(controller: controller, integrationID: id)
+    }
+
     func addTapoManualHost(id: IntegrationID, host: String) async throws {
         try await controller.addTapoManualHost(id: id, host: host)
+    }
+
+    func removeTapoHost(id: IntegrationID, host: String) async throws {
+        try await controller.removeTapoHost(id: id, host: host)
     }
 
     func signOutIntegration(id: IntegrationID) async throws {

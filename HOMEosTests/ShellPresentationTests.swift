@@ -367,6 +367,96 @@ struct ShellPresentationTests {
     }
 
 
+    @Test func knownBulbIdentityOpensDetailEvenBeforeLightCapabilitiesReport() {
+        // A Tapo L530/L900 bulb whose first snapshot only carries power must
+        // still be a light (body tap opens detail), never a tap-to-toggle plug.
+        var bulb = SampleHomeData.bedroomLampOff
+        bulb.capabilities = [.power(PowerCapability())]
+        bulb.state[.power] = .bool(false)
+        bulb.metadata = ["tapo.deviceType": "SMART.TAPOBULB", "host": "192.0.2.10"]
+        let bulbTile = ShellPresentationFactory.makeTilePresentation(
+            device: bulb,
+            snapshot: liveSampleSnapshot(),
+            roomNames: [:]
+        )
+        #expect(bulbTile.bodyAction == .detail(.lightControls))
+        #expect(bulbTile.accentCategory == .lights)
+        #expect(ShellPresentationFactory.isLightCapable(bulb))
+
+        // Hive Active Light products use the same identity rule.
+        var hiveLight = SampleHomeData.bedroomLampOff
+        hiveLight.integrationID = SampleHomeData.hiveIntegrationID
+        hiveLight.capabilities = [.power(PowerCapability())]
+        hiveLight.metadata = ["hive.productType": "warmwhitelight"]
+        #expect(ShellPresentationFactory.isLightCapable(hiveLight))
+
+        // A P100 (Tapo plug) stays tap-to-toggle even if a model name hints
+        // at lighting; plugs are never lights.
+        var plug = SampleHomeData.kitchenLampOn
+        plug.capabilities = [.power(PowerCapability())]
+        plug.model = "P100"
+        plug.state[.power] = .bool(true)
+        plug.metadata = ["tapo.deviceType": "SMART.TAPOPLUG"]
+        #expect(!ShellPresentationFactory.isLightCapable(plug))
+        let plugTile = ShellPresentationFactory.makeTilePresentation(
+            device: plug,
+            snapshot: liveSampleSnapshot(),
+            roomNames: [:]
+        )
+        guard case .power(let command) = plugTile.bodyAction else {
+            Issue.record("Expected P100 plug body tap to toggle power")
+            return
+        }
+        #expect(command == .setPower(false))
+
+        // Only the documented supported light models are recognised by model.
+        var unsupportedBulb = plug
+        unsupportedBulb.metadata = [:]
+        unsupportedBulb.model = "L530E"
+        #expect(ShellPresentationFactory.isLightCapable(unsupportedBulb))
+        unsupportedBulb.model = "HS100"
+        #expect(!ShellPresentationFactory.isLightCapable(unsupportedBulb))
+    }
+
+    @Test func detailAndTileShareOneAvailabilityDecisionAndGateControls() throws {
+        var snapshot = liveSampleSnapshot()
+        let tapoID = SampleHomeData.kitchenLampOn.integrationID
+        snapshot.adapterHealth[tapoID] = AdapterHealth(state: .offline, message: "offline")
+        let rendered = presentation(for: snapshot)
+
+        let tile = try #require(tile(named: "Kitchen Lamp", in: rendered))
+        #expect(tile.availability == .offline)
+        #expect(tile.bodyAction == .detail(.powerUnavailable))
+
+        let detail = try #require(rendered.detailsByDeviceID[SampleHomeData.kitchenLampOn.id])
+        #expect(detail.availability == .offline)
+        #expect(!detail.availability.canControl)
+        #expect(DeviceAvailability.resolve(
+            device: SampleHomeData.kitchenLampOn,
+            adapterHealth: snapshot.adapterHealth[tapoID]
+        ) == detail.availability)
+
+        // Unsupported adapter health is distinct from offline and never
+        // permits control.
+        var unsupported = liveSampleSnapshot()
+        unsupported.adapterHealth[tapoID] = AdapterHealth(state: .unsupported)
+        let unsupportedDetail = try #require(presentation(for: unsupported).detailsByDeviceID[SampleHomeData.kitchenLampOn.id])
+        #expect(unsupportedDetail.availability == .unsupported)
+        #expect(!unsupportedDetail.availability.canControl)
+    }
+
+    @Test func invalidVendorBoundsAreRejectedBySharedValidator() {
+        #expect(DeviceCapabilityBounds.isValidIncreasing(5, 30))
+        #expect(!DeviceCapabilityBounds.isValidIncreasing(30, 5))
+        #expect(!DeviceCapabilityBounds.isValidIncreasing(20, 20))
+        #expect(!DeviceCapabilityBounds.isValidIncreasing(Double.nan, 30))
+        #expect(!DeviceCapabilityBounds.isValidIncreasing(5, Double.infinity))
+        #expect(!DeviceCapabilityBounds.isValidIncreasing(2700, 2700))
+        #expect(DeviceCapabilityBounds.isValidIncreasing(2700, 6500))
+        #expect(DeviceCapabilityBounds.isValidInclusiveRange(0, 100, step: 1))
+        #expect(!DeviceCapabilityBounds.isValidInclusiveRange(0, 100, step: 0))
+    }
+
     // MARK: Detail inputs and execution state
 
     @Test func detailPresentationSuppliesCanonicalInputsAndSingularExecutionState() throws {

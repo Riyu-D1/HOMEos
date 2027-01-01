@@ -40,6 +40,7 @@ enum DeviceDetailSheetAlert: Identifiable {
     case sensitive(ShellSensitiveCommandConfirmation)
     case automationDeletion(AutomationDeletionRequest)
     case sampleReadOnly
+    case roomAssignmentFailed
 
     var id: String {
         switch self {
@@ -49,6 +50,8 @@ enum DeviceDetailSheetAlert: Identifiable {
             return "automation-deletion.\(request.id.uuidString)"
         case .sampleReadOnly:
             return "sample-read-only"
+        case .roomAssignmentFailed:
+            return "room-assignment-failed"
         }
     }
 }
@@ -67,6 +70,7 @@ struct DeviceDetailSheet: View {
     @Environment(\.sizeCategory) private var sizeCategory
     @State private var activeAlert: DeviceDetailSheetAlert?
     @State private var activeSchedule: HiveScheduleOpenRequest?
+    @State private var sliderRollbackToken = 0
     @StateObject private var automationModel: DeviceAutomationModel
 
     init(
@@ -129,6 +133,7 @@ struct DeviceDetailSheet: View {
                 integrationKind: detail.integrationKind,
                 events: detail.events,
                 executionState: detail.executionState,
+                availability: detail.availability,
                 now: detail.now,
                 onPropose: { proposal in
                     submitProposal(proposal)
@@ -151,7 +156,8 @@ struct DeviceDetailSheet: View {
                     dismissCommandFailure()
                 },
                 additionalMediaContent: ringMediaContent,
-                footer: Self.favouriteFootnote
+                footer: Self.favouriteFootnote,
+                rollbackToken: sliderRollbackToken
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -256,6 +262,8 @@ struct DeviceDetailSheet: View {
                 }
             }
 
+            roomPicker
+
             if let sampleNotice = detail.sampleNotice {
                 Text(sampleNotice)
                     .font(.footnote)
@@ -277,6 +285,68 @@ struct DeviceDetailSheet: View {
         .accessibilityIdentifier("shell.detail.done")
     }
 
+    /// Native room assignment for the open device. Uses the existing
+    /// HomeController room APIs through `ShellActions`; the room list is the
+    /// complete persisted inventory, including empty rooms.
+    private var roomPicker: some View {
+        Menu {
+            Button {
+                assignRoom(nil)
+            } label: {
+                Label("Unassigned", systemImage: detail.device.roomID == nil ? "checkmark" : "tray")
+            }
+            ForEach(detail.availableRooms) { room in
+                Button {
+                    assignRoom(room.id)
+                } label: {
+                    Label(room.name, systemImage: detail.device.roomID == room.id ? "checkmark" : "square.grid.2x2")
+                }
+            }
+        } label: {
+            HStack(spacing: Theme.Spacing.headerToContent) {
+                Image(systemName: "square.grid.2x2")
+                    .accessibilityHidden(true)
+                Text(detail.roomName ?? "Unassigned")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.footnote)
+                    .accessibilityHidden(true)
+            }
+            .font(.callout)
+            .foregroundColor(Theme.Colors.textPrimary.color)
+            .padding(.horizontal, Theme.Spacing.tileInternalPadding)
+            .frame(maxWidth: .infinity, minHeight: Theme.HitTarget.minimum)
+            .background(
+                RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                    .fill(Theme.Colors.surface.color)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                    .strokeBorder(Theme.Colors.separator.color, lineWidth: Theme.Border.hairlineWidth)
+            )
+        }
+        .accessibilityLabel("Room, \(detail.roomName ?? "Unassigned")")
+        .accessibilityIdentifier("shell.detail.room")
+    }
+
+    private func assignRoom(_ roomID: RoomID?) {
+        guard !actions.isReadOnly else {
+            activeAlert = .sampleReadOnly
+            return
+        }
+        guard roomID != detail.device.roomID else { return }
+        let deviceID = detail.id
+        Task { @MainActor in
+            do {
+                try await actions.assignDevice(deviceID, to: roomID)
+            } catch {
+                activeAlert = .roomAssignmentFailed
+            }
+        }
+    }
+
     private var favouriteButton: some View {
         Button {
             guard !actions.isReadOnly else {
@@ -295,12 +365,14 @@ struct DeviceDetailSheet: View {
 
     private func submitProposal(_ proposal: DeviceCommandProposal) {
         guard !actions.isReadOnly else {
+            sliderRollbackToken &+= 1
             activeAlert = .sampleReadOnly
             return
         }
         guard let outcome = actions.submitCommand(proposal.command, on: proposal.deviceID) else {
             // A nil outcome is the read-only action contract. Live shell actions
             // always return HomeStore's structured outcome.
+            sliderRollbackToken &+= 1
             activeAlert = .sampleReadOnly
             return
         }
@@ -343,6 +415,7 @@ struct DeviceDetailSheet: View {
                 },
                 secondaryButton: .cancel(Text("Cancel")) {
                     activeAlert = nil
+                    sliderRollbackToken &+= 1
                     _ = actions.cancelSensitiveCommand(id: confirmation.requestID)
                 }
             )
@@ -368,6 +441,14 @@ struct DeviceDetailSheet: View {
                 message: Text("\(notice) No device command or favourite change was made."),
                 dismissButton: .default(Text("OK"))
             )
+        case .roomAssignmentFailed:
+            return Alert(
+                title: Text("Room not changed"),
+                message: Text("HOMEos could not save this room assignment. The device keeps its previous room; try again."),
+                dismissButton: .default(Text("OK")) {
+                    activeAlert = nil
+                }
+            )
         }
     }
 
@@ -377,6 +458,7 @@ struct DeviceDetailSheet: View {
     private func cancelUnconfirmedSensitiveRequest() {
         guard case .sensitive(let confirmation) = activeAlert else { return }
         activeAlert = nil
+        sliderRollbackToken &+= 1
         _ = actions.cancelSensitiveCommand(id: confirmation.requestID)
     }
 }

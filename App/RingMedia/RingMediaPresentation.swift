@@ -86,6 +86,16 @@ enum RingMediaPresentation {
         return "motion events"
     }
 
+    /// Short age label so a cached still never reads as live. Updates when the
+    /// staggered media scheduler publishes a tick, not every second.
+    static func snapshotAgeCopy(age: TimeInterval?) -> String {
+        guard let age, age >= 0 else { return "age unknown" }
+        if age < 10 { return "just now" }
+        if age < 60 { return "\(Int(age)) sec ago" }
+        let minutes = Int(age / 60)
+        return minutes == 1 ? "1 min ago" : "\(minutes) min ago"
+    }
+
     static func snapshotFailureCopy(_ failure: RingMediaFailure) -> String {
         mediaFailureCopy(failure, mediaNoun: "snapshot")
     }

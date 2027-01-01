@@ -86,6 +86,16 @@ actor HiveAuthService {
         accessToken = token
     }
 
+    /// Drops all in-memory SRP/Cognito secret material once a flow reaches a
+    /// terminal state (failure, cancellation, sign-out or completion).
+    func clearPendingSecrets() {
+        password = ""
+        srp = nil
+        userID = nil
+        devicePassword = nil
+        accessToken = nil
+    }
+
     // Credentials are immutable for the lifetime of a service so an operational
     // refresh cannot mutate an interactive authentication flow that is awaiting 2FA.
 

@@ -8,11 +8,16 @@ struct ThermostatControl: View {
     let capability: ThermostatCapability
     let executionState: DeviceDetailExecutionState
     let formatters: DeviceDetailFormatters
+    var rollbackToken: Int = 0
     let onPropose: (DeviceCommandProposal) -> Void
     let scheduleEntry: HiveScheduleEntry?
     let onOpenSchedule: ((HiveScheduleEntry) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
+
+    private var hasValidRange: Bool {
+        DeviceCapabilityBounds.isValidIncreasing(capability.minimumCelsius, capability.maximumCelsius)
+    }
 
     private var currentTemperature: Double? {
         DeviceStateReader.double(device, .temperatureCelsius)
@@ -27,39 +32,119 @@ struct ThermostatControl: View {
         DeviceStateReader.thermostatMode(device)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
-            if let currentTemperature {
-                Text(formatters.celsius(currentTemperature))
-                    .font(.largeTitle)
-                    .fontWeight(.semibold)
-                    .foregroundColor(Theme.Colors.textPrimary.color)
-                    .accessibilityLabel("Current temperature")
-                    .accessibilityValue(Text(formatters.celsius(currentTemperature)))
-            } else {
-                Text("Temperature unknown")
-                    .font(.title3)
-                    .foregroundColor(Theme.Colors.textPrimary.color)
+    private var heatingAction: HeatingAction? {
+        DeviceStateReader.heatingAction(device)
+    }
+
+    private var isHeating: Bool {
+        heatingAction == .heating
+    }
+
+    /// One coherent thermostat card: current temperature, the confirmed target,
+    /// the heating activity and the mode are read as a single unit instead of
+    /// four separate rows that each repeat the same device state.
+    private var thermostatCard: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.controlRow) {
+                VStack(alignment: .leading, spacing: 2) {
+                    if let currentTemperature {
+                        Text(formatters.celsius(currentTemperature))
+                            .font(.largeTitle)
+                            .fontWeight(.semibold)
+                            .foregroundColor(Theme.Colors.textPrimary.color)
+                            .accessibilityLabel("Current temperature")
+                            .accessibilityValue(Text(formatters.celsius(currentTemperature)))
+                    } else {
+                        Text("—")
+                            .font(.largeTitle)
+                            .foregroundColor(Theme.Colors.textSecondary.color)
+                            .accessibilityLabel("Current temperature unknown")
+                    }
+                    Text("Current")
+                        .font(.caption)
+                        .foregroundColor(Theme.Colors.textSecondary.color)
+                }
+                Spacer(minLength: Theme.Spacing.controlRow)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(DeviceStateReader.double(device, .targetTemperatureCelsius).map { formatters.celsius($0) } ?? "—")
+                        .font(.title2.weight(.semibold))
+                        .foregroundColor(
+                            DeviceStateReader.double(device, .targetTemperatureCelsius) == nil
+                                ? Theme.Colors.textSecondary.color
+                                : Theme.Colors.textPrimary.color
+                        )
+                        .accessibilityLabel("Target temperature")
+                    Text("Target")
+                        .font(.caption)
+                        .foregroundColor(Theme.Colors.textSecondary.color)
+                }
             }
 
             HStack(spacing: Theme.Spacing.headerToContent) {
-                Image(systemName: SymbolCatalog.spec(for: .heatOnDemand).name(isActive: DeviceStateReader.heatingAction(device) == .heating))
-                    .foregroundColor((ThemeAppearance(colorScheme: colorScheme) == .dark ? Theme.Accents.climateHeating.onDarkSurface : Theme.Accents.climateHeating.onLightSurface).color)
-                Text(DeviceDetailPresentation.heatingActionTitle(DeviceStateReader.heatingAction(device)))
-                    .font(.callout)
-                    .foregroundColor(Theme.Colors.textSecondary.color)
+                Label {
+                    Text(DeviceDetailPresentation.heatingActionTitle(heatingAction))
+                        .font(.callout.weight(.medium))
+                } icon: {
+                    Image(systemName: SymbolCatalog.spec(for: .heatOnDemand).name(isActive: isHeating))
+                }
+                .foregroundColor(
+                    isHeating
+                        ? (ThemeAppearance(colorScheme: colorScheme) == .dark
+                            ? Theme.Accents.climateHeating.onDarkSurface
+                            : Theme.Accents.climateHeating.onLightSurface).color
+                        : Theme.Colors.textSecondary.color
+                )
+                .accessibilityIdentifier("deviceDetail.thermostat.activity")
+
+                if let currentMode {
+                    Text(DeviceCommandProposalFactory.thermostatModeTitle(currentMode))
+                        .font(.callout.weight(.medium))
+                        .foregroundColor(Theme.Colors.textPrimary.color)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule().fill(Theme.Colors.separator.color.opacity(0.5))
+                        )
+                        .accessibilityLabel("Mode, \(DeviceCommandProposalFactory.thermostatModeTitle(currentMode))")
+                } else {
+                    Text("Mode unknown")
+                        .font(.callout)
+                        .foregroundColor(Theme.Colors.textSecondary.color)
+                }
             }
 
             if DeviceStateReader.double(device, .targetTemperatureCelsius) == nil {
                 Text("Target unknown. The indicator starts in the middle of the supported range until the device reports a target.")
                     .font(.footnote)
                     .foregroundColor(Theme.Colors.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+        }
+        .padding(Theme.Spacing.tileInternalPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
+                .fill(Theme.Colors.surface.color)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
+                .strokeBorder(Theme.Colors.separator.color, lineWidth: Theme.Border.hairlineWidth)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("deviceDetail.thermostat.card")
+    }
 
-            // The whole-week surface is a primary management path, not a
-            // footnote below every target/mode action. Keep it directly after
-            // the reported state and before interactive controls so it remains
-            // visible without scrolling on the iPad-mini-sized detail surface.
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
+            if !hasValidRange {
+                UnavailableCapabilityControl(
+                    explanation: "Heating target control is unavailable because this device reported an invalid temperature range."
+                )
+            } else {
+            thermostatCard
+
+            // Secondary actions stay visually subordinate to the card: the
+            // whole-week surface and Boost remain reachable but compact.
             if let scheduleEntry, let onOpenSchedule {
                 HiveScheduleEntryButton(
                     entry: scheduleEntry,
@@ -82,7 +167,9 @@ struct ThermostatControl: View {
                 trailingAccessibilityLabel: "Increase heating target",
                 accent: Theme.Accents.climateHeating,
                 usesAccentFill: DeviceStateReader.double(device, .targetTemperatureCelsius) != nil,
-                isDisabled: executionState.isExecuting
+                isDisabled: executionState.isExecuting,
+                requestPhase: executionState.sliderRequestPhase(for: .thermostat),
+                rollbackToken: rollbackToken
             ) { committed in
                 onPropose(DeviceCommandProposalFactory.make(
                     device: device,
@@ -91,35 +178,35 @@ struct ThermostatControl: View {
                 ))
             }
 
-            if let currentMode {
-                Text("Current mode: \(DeviceCommandProposalFactory.thermostatModeTitle(currentMode))")
-                    .font(.callout)
-                    .foregroundColor(Theme.Colors.textPrimary.color)
-            } else {
-                Text("Mode unknown")
-                    .font(.callout)
-                    .foregroundColor(Theme.Colors.textSecondary.color)
-            }
-
-            ForEach(capability.modes, id: \.self) { mode in
-                if mode != currentMode {
-                    Button {
-                        onPropose(DeviceCommandProposalFactory.make(
-                            device: device,
-                            command: .setThermostatMode(mode),
-                            formatters: formatters
-                        ))
-                    } label: {
-                        DeviceDetailButtonLabel("Use \(DeviceCommandProposalFactory.thermostatModeTitle(mode))", systemName: SymbolCatalog.spec(for: .thermostat).name(isActive: mode == currentMode))
+            if capability.modes.contains(where: { $0 != currentMode }) {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 140), spacing: Theme.Spacing.controlRow)],
+                    alignment: .leading,
+                    spacing: Theme.Spacing.controlRow
+                ) {
+                    ForEach(capability.modes, id: \.self) { mode in
+                        if mode != currentMode {
+                            Button {
+                                onPropose(DeviceCommandProposalFactory.make(
+                                    device: device,
+                                    command: .setThermostatMode(mode),
+                                    formatters: formatters
+                                ))
+                            } label: {
+                                DeviceDetailButtonLabel("Use \(DeviceCommandProposalFactory.thermostatModeTitle(mode))", systemName: SymbolCatalog.spec(for: .thermostat).name(isActive: mode == currentMode))
+                            }
+                            .buttonStyle(.homeosDetail(.normal))
+                            .disabled(executionState.isExecuting)
+                            .accessibilityIdentifier("deviceDetail.thermostat.mode.\(mode)")
+                        }
                     }
-                    .buttonStyle(.homeosDetail(.normal))
-                    .disabled(executionState.isExecuting)
                 }
             }
 
             Text("Heating target and mode changes need confirmation before HOMEos sends them. Schedule consequences are shown before confirmation.")
                 .font(.footnote)
                 .foregroundColor(Theme.Colors.textSecondary.color)
+            }
         }
     }
 }
@@ -140,6 +227,10 @@ struct HeatingBoostControl: View {
         DeviceStateReader.double(device, .targetTemperatureCelsius)
     }
 
+    private var hasValidRange: Bool {
+        DeviceCapabilityBounds.isValidIncreasing(capability.minimumCelsius, capability.maximumCelsius)
+    }
+
     init(
         device: Device,
         capability: HeatingBoostCapability,
@@ -154,12 +245,16 @@ struct HeatingBoostControl: View {
         self.onPropose = onPropose
         let initialTarget = DeviceStateReader.double(device, .targetTemperatureCelsius)
             ?? (capability.minimumCelsius + capability.maximumCelsius) / 2
-        _targetCelsius = State(initialValue: PillSliderModel.quantizedClamped(
-            initialTarget,
-            minimum: capability.minimumCelsius,
-            maximum: capability.maximumCelsius,
-            step: 0.5
-        ))
+        if DeviceCapabilityBounds.isValidIncreasing(capability.minimumCelsius, capability.maximumCelsius) {
+            _targetCelsius = State(initialValue: PillSliderModel.quantizedClamped(
+                initialTarget,
+                minimum: capability.minimumCelsius,
+                maximum: capability.maximumCelsius,
+                step: 0.5
+            ))
+        } else {
+            _targetCelsius = State(initialValue: initialTarget)
+        }
         _durationDraft = State(initialValue: BoostDurationDraft(maximumMinutes: capability.maximumMinutes))
     }
 
@@ -169,6 +264,11 @@ struct HeatingBoostControl: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
+            if !hasValidRange {
+                UnavailableCapabilityControl(
+                    explanation: "Boost target control is unavailable because this device reported an invalid temperature range."
+                )
+            } else {
             if let remainingMinutes, remainingMinutes > 0 {
                 Label("Boost active · \(formatters.compactMinutes(remainingMinutes)) remaining", systemImage: SymbolCatalog.spec(for: .heatingBoost).activeName)
                     .font(.callout)
@@ -198,14 +298,15 @@ struct HeatingBoostControl: View {
                 leadingAccessibilityLabel: "Decrease boost target",
                 trailingAccessibilityLabel: "Increase boost target",
                 accent: Theme.Accents.climateHeating,
-                isDisabled: executionState.isExecuting
+                isDisabled: executionState.isExecuting,
+                tracksPendingRequest: false
             ) { committed in
                 // Local draft only: choosing a boost target does not produce a
                 // command until the explicit review action below.
                 targetCelsius = committed
             }
             .onChange(of: reportedTarget) { newValue in
-                if let newValue {
+                if let newValue, hasValidRange {
                     targetCelsius = PillSliderModel.quantizedClamped(
                         newValue,
                         minimum: capability.minimumCelsius,
@@ -254,6 +355,7 @@ struct HeatingBoostControl: View {
             Text("Boost temporarily overrides the current heating mode. Nothing is sent until the sensitive command is confirmed.")
                 .font(.footnote)
                 .foregroundColor(Theme.Colors.textSecondary.color)
+            }
         }
     }
 

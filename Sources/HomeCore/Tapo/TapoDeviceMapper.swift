@@ -75,6 +75,11 @@ enum TapoDeviceMapper {
         let category = info["category"]?.stringValue
         let temperatureUnit = info["temp_unit"]?.stringValue
         var capabilities: [Capability] = [.connectivity(ConnectivityCapability())]
+        var metadata: [String: String] = [
+            "host": snapshot.endpoint.host,
+            "tapo.deviceType": type,
+            "tapo.components": snapshot.components.keys.sorted().joined(separator: ",")
+        ]
         if info["device_on"]?.boolValue != nil {
             capabilities.insert(.power(PowerCapability()), at: 0)
         }
@@ -86,8 +91,11 @@ enum TapoDeviceMapper {
         }
         if snapshot.components["color_temperature"] != nil {
             let range = colorTemperatureRange(from: info)
-            if range.minimum != range.maximum {
+            if DeviceCapabilityBounds.isValidIncreasing(range.minimum, range.maximum) {
                 capabilities.append(.colorTemperature(ColorTemperatureCapability(minimumKelvin: range.minimum, maximumKelvin: range.maximum)))
+            } else {
+                capabilities.append(.colorTemperature(ColorTemperatureCapability(minimumKelvin: range.minimum, maximumKelvin: range.maximum)))
+                metadata["homeos.capabilityUnavailable.colorTemperature"] = "This light reported an invalid colour-temperature range."
             }
         }
         if snapshot.components["light_effect"] != nil, let effectIDs = effectIDs(from: snapshot.lightEffectRules), !effectIDs.isEmpty {
@@ -116,6 +124,9 @@ enum TapoDeviceMapper {
             let minimum = info["min_control_temp"]?.doubleValue.map { temperatureToCelsius($0, unit: temperatureUnit) } ?? 5
             let maximum = info["max_control_temp"]?.doubleValue.map { temperatureToCelsius($0, unit: temperatureUnit) } ?? 30
             capabilities.append(.thermostat(ThermostatCapability(minimumCelsius: minimum, maximumCelsius: maximum, modes: [.heat, .off])))
+            if !DeviceCapabilityBounds.isValidIncreasing(minimum, maximum) {
+                metadata["homeos.capabilityUnavailable.thermostat"] = "This thermostat reported an invalid temperature range."
+            }
         } else if category == "subg.trigger.temp-hmdt-sensor" || snapshot.components["temperature"] != nil {
             if info["current_temp"]?.doubleValue != nil {
                 capabilities.append(.temperatureSensor(TemperatureSensorCapability()))
@@ -206,11 +217,6 @@ enum TapoDeviceMapper {
             values[.monthEnergyKWh] = .double(monthWattHours / 1000)
         }
 
-        var metadata: [String: String] = [
-            "host": snapshot.endpoint.host,
-            "tapo.deviceType": type,
-            "tapo.components": snapshot.components.keys.sorted().joined(separator: ",")
-        ]
         if let encryption = snapshot.endpoint.encryptionType {
             metadata["tapo.encryption"] = encryption.rawValue
         }

@@ -16,6 +16,10 @@ final class ShellActions {
     private let cancelSensitiveHandler: (UUID) -> Bool
     private let refreshActivityHandler: () -> Void
     private let automationAdapterResolver: (DeviceID) async throws -> any DeviceAutomationControllingAdapter
+    private let createRoomHandler: (String) async throws -> Room
+    private let renameRoomHandler: (RoomID, String) async throws -> Room
+    private let deleteRoomHandler: (RoomID) async throws -> Void
+    private let assignRoomHandler: (DeviceID, RoomID?) async throws -> Void
 
     /// True only for the deterministic sample model. Views use this to answer
     /// a user interaction with explicit read-only copy instead of silently
@@ -32,6 +36,18 @@ final class ShellActions {
         automationAdapterResolver: @escaping (DeviceID) async throws -> any DeviceAutomationControllingAdapter = { _ in
             throw HomeCoreError.unsupported("Device-local automation is unavailable here")
         },
+        createRoom: @escaping (String) async throws -> Room = { _ in
+            throw HomeCoreError.unsupported("Room management is unavailable here")
+        },
+        renameRoom: @escaping (RoomID, String) async throws -> Room = { _, _ in
+            throw HomeCoreError.unsupported("Room management is unavailable here")
+        },
+        deleteRoom: @escaping (RoomID) async throws -> Void = { _ in
+            throw HomeCoreError.unsupported("Room management is unavailable here")
+        },
+        assignRoom: @escaping (DeviceID, RoomID?) async throws -> Void = { _, _ in
+            throw HomeCoreError.unsupported("Room assignment is unavailable here")
+        },
         isReadOnly: Bool = false
     ) {
         self.submitHandler = submit
@@ -41,6 +57,10 @@ final class ShellActions {
         self.cancelSensitiveHandler = cancelSensitive
         self.refreshActivityHandler = refreshActivity
         self.automationAdapterResolver = automationAdapterResolver
+        self.createRoomHandler = createRoom
+        self.renameRoomHandler = renameRoom
+        self.deleteRoomHandler = deleteRoom
+        self.assignRoomHandler = assignRoom
         self.isReadOnly = isReadOnly
     }
 
@@ -68,6 +88,18 @@ final class ShellActions {
             },
             automationAdapterResolver: { deviceID in
                 try await store.automationAdapter(for: deviceID)
+            },
+            createRoom: { name in
+                try await store.createRoom(named: name)
+            },
+            renameRoom: { id, name in
+                try await store.renameRoom(id: id, to: name)
+            },
+            deleteRoom: { id in
+                try await store.deleteRoom(id: id)
+            },
+            assignRoom: { deviceID, roomID in
+                try await store.assignDevice(deviceID, to: roomID)
             }
         )
     }
@@ -133,6 +165,26 @@ final class ShellActions {
     func automationAdapter(for deviceID: DeviceID) async throws -> any DeviceAutomationControllingAdapter {
         try await automationAdapterResolver(deviceID)
     }
+
+    // MARK: - Rooms
+
+    @discardableResult
+    func createRoom(named name: String) async throws -> Room {
+        try await createRoomHandler(name)
+    }
+
+    @discardableResult
+    func renameRoom(id: RoomID, to name: String) async throws -> Room {
+        try await renameRoomHandler(id, name)
+    }
+
+    func deleteRoom(id: RoomID) async throws {
+        try await deleteRoomHandler(id)
+    }
+
+    func assignDevice(_ deviceID: DeviceID, to roomID: RoomID?) async throws {
+        try await assignRoomHandler(deviceID, roomID)
+    }
 }
 
 /// Common observed shell-presentation boundary. The live and sample models are
@@ -143,6 +195,14 @@ protocol ShellPresentationProviding: ObservableObject where ObjectWillChangePubl
     var presentation: ShellPresentation { get }
     var actions: ShellActions { get }
     var isSampleMode: Bool { get }
+    /// Tells the live model which device sheet is open so only that device's
+    /// detail model is built on each store tick. Sample/snapshot models carry
+    /// every detail already and ignore this.
+    func setVisibleDetailDevice(_ deviceID: DeviceID?)
+}
+
+extension ShellPresentationProviding {
+    func setVisibleDetailDevice(_ deviceID: DeviceID?) {}
 }
 
 /// Deterministic app-owned sample model. It deliberately never mutates: sample
@@ -172,6 +232,8 @@ final class HomeStoreShellModel: ObservableObject, ShellPresentationProviding {
 
     private var objectWillChangeCancellable: AnyCancellable?
     private var rebuildTask: Task<Void, Never>?
+    private var presentationCache = ShellPresentationCache()
+    private var visibleDetailDeviceID: DeviceID?
 
     init(store: HomeStore) {
         self.store = store
@@ -203,11 +265,25 @@ final class HomeStoreShellModel: ObservableObject, ShellPresentationProviding {
         }
     }
 
+    func setVisibleDetailDevice(_ deviceID: DeviceID?) {
+        guard visibleDetailDeviceID != deviceID else { return }
+        visibleDetailDeviceID = deviceID
+        presentation = presentationCache.makePresentation(
+            snapshot: snapshot,
+            detailDeviceIDs: deviceID.map { [$0] } ?? []
+        )
+    }
+
     private func rebuildNow() {
         let newSnapshot = Self.makeSnapshot(store: store)
         guard newSnapshot != snapshot else { return }
         snapshot = newSnapshot
-        presentation = ShellPresentationFactory.makePresentation(snapshot: newSnapshot)
+        // Sections are cached when only freshness/observation metadata or
+        // activity changed; details are built only for the visible sheet.
+        presentation = presentationCache.makePresentation(
+            snapshot: newSnapshot,
+            detailDeviceIDs: visibleDetailDeviceID.map { [$0] } ?? []
+        )
     }
 
     private static func makeSnapshot(store: HomeStore) -> ShellSnapshot {

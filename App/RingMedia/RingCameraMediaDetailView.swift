@@ -46,18 +46,45 @@ struct RingCameraMediaDetailView: View {
             guard phase != .active else { return }
             playbackModel.cancelPlayback(deviceID: device.id, coordinator: coordinator)
         }
+        .onReceive(NotificationCenter.default.publisher(for: .homeosRingLiveStarted)) { _ in
+            // Starting live view must stop any recording playback first.
+            playbackModel.cancelPlayback(deviceID: device.id, coordinator: coordinator)
+        }
     }
 
     // MARK: Snapshot
 
+    private var batteryEmpty: Bool {
+        device.metadata["ring.batteryEmpty"] == "true" || device.metadata["ring.batteryAlert"] == "lowest"
+    }
+
+    private var motionSnapshotsBlocked: Bool {
+        device.metadata["ring.snapshotsBlocked"] == "true"
+    }
+
     private var snapshotSection: some View {
         let state = coordinator.snapshotState(for: device.id)
         return VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
-            sectionHeader(title: "Snapshot", systemImage: "photo")
+            sectionHeader(title: "Latest Still", systemImage: "photo")
             Text(RingMediaPresentation.snapshotStillImageCopy)
                 .font(.footnote)
                 .foregroundColor(Theme.Colors.textSecondary.color)
                 .fixedSize(horizontal: false, vertical: true)
+
+            if batteryEmpty {
+                Label("Battery is empty. Charge this camera; Ring won’t capture snapshots or live view until it has power.", systemImage: "battery.0")
+                    .font(.footnote)
+                    .foregroundColor(Theme.StateColors.warning.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("ringMedia.batteryEmpty")
+            }
+            if motionSnapshotsBlocked {
+                Label("Motion detection is off in Ring, so Ring blocks snapshots. Live view is still available.", systemImage: "figure.walk")
+                    .font(.footnote)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("ringMedia.motionSnapshotsBlocked")
+            }
 
             if let snapshot = state.image {
                 snapshotImage(snapshot)
@@ -68,11 +95,11 @@ struct RingCameraMediaDetailView: View {
                 mediaFailure(RingMediaPresentation.snapshotFailureCopy(failure), identifier: "ringMedia.snapshotFailure")
             } else if RingMediaEligibility.supportsSnapshot(device: device, explicitIntegrationKind: integrationKind) {
                 mediaStatus("Snapshot hasn’t been checked yet.")
-            } else {
+            } else if !batteryEmpty && !motionSnapshotsBlocked {
                 mediaStatus("Snapshot isn’t available for this camera.")
             }
 
-            if RingMediaEligibility.supportsSnapshot(device: device, explicitIntegrationKind: integrationKind) {
+            if RingMediaEligibility.supportsSnapshot(device: device, explicitIntegrationKind: integrationKind) && !batteryEmpty && !motionSnapshotsBlocked {
                 Button(state.isLoading ? "Checking snapshot…" : "Refresh snapshot") {
                     coordinator.refreshSnapshot(device: device)
                 }
@@ -127,7 +154,7 @@ struct RingCameraMediaDetailView: View {
             } else if state.failure != nil {
                 mediaStatus("Refresh failed · showing an earlier snapshot that may be stale.")
             } else {
-                (Text("Fetched by HOMEos at ") + Text(snapshot.fetchedAt, style: .time) + Text(" · capture time not reported · still image, not live"))
+                (Text("Fetched by HOMEos at ") + Text(snapshot.fetchedAt, style: .time) + Text(" · \(RingMediaPresentation.snapshotAgeCopy(age: coordinator.snapshotAge(for: device.id))) · capture time not reported · still image, not live"))
                     .font(.footnote)
                     .foregroundColor(Theme.Colors.textSecondary.color)
                     .fixedSize(horizontal: false, vertical: true)
@@ -144,7 +171,7 @@ struct RingCameraMediaDetailView: View {
         let state = coordinator.historyState(for: device.id)
         let rows = RingMediaPresentation.historyRows(events: state.history?.events ?? [], device: device, now: now)
         return VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
-            sectionHeader(title: "Ring cloud history", systemImage: "clock")
+            sectionHeader(title: "Recent Activity", systemImage: "clock")
             Text(RingMediaPresentation.cloudHistoryDelayCopy)
                 .font(.footnote)
                 .foregroundColor(Theme.Colors.textSecondary.color)
@@ -265,6 +292,11 @@ struct RingCameraMediaDetailView: View {
     }
 
     private func playRecording(_ row: RingEventHistoryRowPresentation) {
+        // Stop live view before recording playback begins: the A8 decodes one
+        // video stream at a time and two audio sessions would fight.
+        if let live = liveViewCoordinator, live.deviceID != nil {
+            live.stop()
+        }
         playbackModel.playRecording(deviceID: device.id, eventID: row.eventID, coordinator: coordinator)
     }
 

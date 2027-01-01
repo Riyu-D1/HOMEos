@@ -6,7 +6,44 @@ enum RingDeviceMapper {
         appendCameras(response["doorbots"]?.arrayValue ?? [], isDoorbot: true, integrationID: integrationID, into: &mapped)
         appendCameras(response["authorized_doorbots"]?.arrayValue ?? [], isDoorbot: true, integrationID: integrationID, into: &mapped)
         appendCameras(response["stickup_cams"]?.arrayValue ?? [], isDoorbot: false, integrationID: integrationID, into: &mapped)
+        appendChimes(response["chimes"]?.arrayValue ?? [], integrationID: integrationID, into: &mapped)
         return mapped.sorted { $0.id.rawValue < $1.id.rawValue }
+    }
+
+    /// Ring Chime Pro is mapped as a truthful status accessory: HOMEos reports
+    /// whether Ring says it is online, but does not pretend to control its
+    /// chime, volume or Wi-Fi extender settings.
+    private static func appendChimes(_ chimes: [JSONValue], integrationID: IntegrationID, into mapped: inout [Device]) {
+        for chime in chimes {
+            guard let id = chime["id"]?.intValue ?? chime["id"]?.stringValue.flatMap(Int.init) else { continue }
+            let nativeID = String(id)
+            let connection = chime["alerts"]?["connection"]?.stringValue ?? chime["status"]?.stringValue
+            let online = connection != "offline"
+            let kind = chime["kind"]?.stringValue ?? "chime"
+            var metadata: [String: String] = [
+                "ring.kind": kind,
+                "ring.chime": "true",
+                "ring.accessoryOnly": "true",
+                "ring.doorbot": "false"
+            ]
+            if let connection, !connection.isEmpty {
+                metadata["ring.connection"] = connection
+            }
+            let device = Device(
+                id: DeviceID(integrationID: integrationID, nativeID: nativeID),
+                integrationID: integrationID,
+                nativeID: nativeID,
+                name: chime["description"]?.stringValue ?? "Ring Chime \(nativeID)",
+                manufacturer: "Ring",
+                model: kind,
+                firmwareVersion: chime["firmware_version"]?.stringValue,
+                capabilities: [.connectivity(ConnectivityCapability())],
+                state: DeviceState(values: [.online: .bool(online)], updatedAt: Date(), isReachable: online, isStale: false, source: "ring.cloud"),
+                connectivity: online ? .online : .offline,
+                metadata: metadata
+            )
+            mapped.append(device)
+        }
     }
 
     static func events(from data: Data, deviceNativeID: String) throws -> [RingEventRecord] {
@@ -54,10 +91,13 @@ enum RingDeviceMapper {
         // Record Motion setting), as ring-client-api's `snapshotsAreBlocked`.
         let snapshotsBlocked = camera["settings"]?["motion_detection_enabled"]?.boolValue == false
         let batteryAlert = camera["alerts"]?["battery"]?.stringValue
+        // Ring refuses snapshots while the battery is empty, so HOMEos must
+        // not keep requesting them automatically or offer a futile Start.
+        let batteryEmpty = batteryAlert == "lowest"
 
         var capabilities: [Capability] = [
             .camera(CameraCapability(
-                supportsSnapshot: !snapshotsBlocked,
+                supportsSnapshot: !snapshotsBlocked && !batteryEmpty,
                 supportsLiveStream: false,
                 supportsRecordingHistory: recordingEnabled
             )),
@@ -113,6 +153,9 @@ enum RingDeviceMapper {
         }
         if snapshotsBlocked {
             metadata["ring.snapshotsBlocked"] = "true"
+        }
+        if batteryEmpty {
+            metadata["ring.batteryEmpty"] = "true"
         }
         if let batteryAlert, ["low", "lowest"].contains(batteryAlert) {
             metadata["ring.batteryAlert"] = batteryAlert

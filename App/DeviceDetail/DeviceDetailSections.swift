@@ -68,6 +68,8 @@ struct DeviceDetailSectionView: View {
     /// Deletion confirmations escalate alongside editors: nested `.alert`
     /// presentations inside the scrolled content silently fail to appear.
     var onPresentAutomationDeletion: (AutomationDeletionRequest) -> Void = { _ in }
+    /// Sheet-owned rollback counter for unconfirmed slider proposals.
+    var rollbackToken: Int = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
@@ -107,6 +109,7 @@ struct DeviceDetailSectionView: View {
                 capability: capability,
                 executionState: executionState,
                 formatters: formatters,
+                rollbackToken: rollbackToken,
                 onPropose: onPropose
             )
         case .colorHSV(let capability):
@@ -123,6 +126,7 @@ struct DeviceDetailSectionView: View {
                 capability: capability,
                 executionState: executionState,
                 formatters: formatters,
+                rollbackToken: rollbackToken,
                 onPropose: onPropose
             )
         case .lightEffect(let capability):
@@ -138,6 +142,7 @@ struct DeviceDetailSectionView: View {
                 capability: capability,
                 executionState: executionState,
                 formatters: formatters,
+                rollbackToken: rollbackToken,
                 onPropose: onPropose,
                 scheduleEntry: scheduleEntry,
                 onOpenSchedule: onOpenSchedule

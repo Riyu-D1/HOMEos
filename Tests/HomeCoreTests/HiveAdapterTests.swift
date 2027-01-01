@@ -1193,6 +1193,112 @@ struct HiveAdapterTests {
     }
 
 
+    /// Builds an adapter whose synthetic Cognito cloud walks
+    /// InitiateAuth → PASSWORD_VERIFIER → SMS_MFA before reaching the caller's
+    /// handler for the verification-code submission.
+    private func makeSMSChallengeAdapter(
+        codeHandler: @escaping @Sendable (HTTPRequest) async throws -> HTTPResponse
+    ) -> (HiveAdapter, ScriptedHTTPClient) {
+        let counter = HiveTestRequestCounter()
+        let client = ScriptedHTTPClient { request in
+            let step = await counter.next()
+            switch (step, request.headers["x-amz-target"]) {
+            case (1, "AWSCognitoIdentityProviderService.InitiateAuth"):
+                return try jsonResponse(.object([
+                    "ChallengeName": .string("PASSWORD_VERIFIER"),
+                    "ChallengeParameters": .object([
+                        "USER_ID_FOR_SRP": .string("synthetic-user-001"),
+                        "SALT": .string("aa801234567890ab"),
+                        "SRP_B": .string("abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef12345678901234567890"),
+                        "SECRET_BLOCK": .string("c3ludGhldGljIHNlY3JldCBibG9jaw==")
+                    ])
+                ]))
+            case (2, "AWSCognitoIdentityProviderService.RespondToAuthChallenge"):
+                return try jsonResponse(.object([
+                    "ChallengeName": .string("SMS_MFA"),
+                    "Session": .string("synthetic-mfa-session")
+                ]))
+            default:
+                return try await codeHandler(request)
+            }
+        }
+        let adapter = HiveAdapter(
+            instance: IntegrationInstance(id: "hive-clearing-test", kind: .hive, displayName: "Hive Clearing Test"),
+            credentialStore: InMemoryCredentialStore(),
+            httpClient: client,
+            configurationProvider: {
+                HiveLoginConfiguration(poolID: "eu-west-1_synthetic", clientID: "fixture-client", region: "eu-west-1")
+            },
+            dateProvider: Date.init,
+            sleep: { _ in },
+            requestedSmallA: BigUInt("1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef", radix: 16),
+            pollInterval: 120
+        )
+        return (adapter, client)
+    }
+
+    @Test func failedVerificationCodeClearsPendingSecretsAndExpiresTheChallenge() async throws {
+        let (adapter, client) = makeSMSChallengeAdapter { _ in
+            HTTPResponse(statusCode: 400, headers: [:], body: Data(#"{"__type":"CodeMismatchException","message":"Invalid code"}"#.utf8))
+        }
+
+        let initial = try await adapter.beginAuthentication(.usernamePassword(username: "fixture@example.com", password: "synthetic-fixture-password"))
+        guard case .needsOneTimeCode = initial else {
+            Issue.record("Expected SMS continuation, got \(initial)")
+            return
+        }
+
+        let wrong = try await adapter.continueAuthentication(.oneTimeCode("000000"))
+        guard case .failed = wrong else {
+            Issue.record("Expected the rejected code to fail, got \(wrong)")
+            return
+        }
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        let requestsAfterFailure = await client.requests().count
+        #expect(requestsAfterFailure == 3)
+
+        // A terminal failure must drop the pending challenge, SRP material and
+        // password: a late caller with the right code cannot continue the
+        // abandoned attempt and triggers no network request.
+        let late = try await adapter.continueAuthentication(.oneTimeCode("123456"))
+        guard case .failed(let message) = late else {
+            Issue.record("Expected the expired challenge to fail, got \(late)")
+            return
+        }
+        #expect(message.contains("expired"))
+        #expect(!message.contains("synthetic-fixture-password"))
+        #expect(await client.requests().count == requestsAfterFailure)
+    }
+
+    @Test func cancelledAuthenticationClearsPendingSecretsAndExpiresTheChallenge() async throws {
+        let (adapter, client) = makeSMSChallengeAdapter { _ in
+            Issue.record("A cancelled challenge must not submit a verification code")
+            return HTTPResponse(statusCode: 400, headers: [:], body: Data())
+        }
+
+        let initial = try await adapter.beginAuthentication(.usernamePassword(username: "fixture@example.com", password: "synthetic-fixture-password"))
+        guard case .needsOneTimeCode = initial else {
+            Issue.record("Expected SMS continuation, got \(initial)")
+            return
+        }
+        #expect(await adapter.healthSnapshot.state == .authenticating)
+
+        await adapter.cancelAuthentication()
+        #expect(await adapter.healthSnapshot.state == .needsAuthentication)
+        let cancelMessage = await adapter.healthSnapshot.message
+        #expect(cancelMessage?.contains("cancelled") == true)
+        let requestsAfterCancel = await client.requests().count
+        #expect(requestsAfterCancel == 2)
+
+        let late = try await adapter.continueAuthentication(.oneTimeCode("123456"))
+        guard case .failed(let message) = late else {
+            Issue.record("Expected the cancelled challenge to fail, got \(late)")
+            return
+        }
+        #expect(message.contains("expired"))
+        #expect(await client.requests().count == requestsAfterCancel)
+    }
+
     @Test func operationalRefreshDoesNotMutatePendingReplacementSMSLogin() async throws {
         final class MutableDate: @unchecked Sendable {
             var date: Date
@@ -1452,6 +1558,87 @@ struct HiveAdapterTests {
         #expect(persisted.tokens.refreshToken == "fixture-refresh-token")
         let apiRequests = await client.requests().filter { $0.url.path == "/1.0/nodes/all" }
         #expect(apiRequests.allSatisfy { header($0, "authorization") == "rotated-id-token" })
+        await adapter.stop()
+    }
+
+    @Test func unchangedPollsAdvanceObservationTimeWithoutMovingLastChangedTime() async throws {
+        final class MutableDate: @unchecked Sendable {
+            var date = Date(timeIntervalSince1970: 1_750_000_000)
+        }
+        let mutableDate = MutableDate()
+        let server = try HiveFixtureCloud()
+        let (adapter, _, _) = try await makeAdapter(
+            server: server,
+            pollInterval: 0,
+            dateProvider: { mutableDate.date }
+        )
+        let collector = HiveAdapterEventCollector()
+        let stream = adapter.eventStream()
+        let observation = Task {
+            for await event in stream {
+                await collector.append(event)
+            }
+        }
+
+        try await adapter.start()
+        let firstDevices = try await adapter.discoverDevices()
+        let thermostatID = DeviceID(integrationID: "hive-test", nativeID: "thermostat-synthetic-1")
+        let firstThermostat = try #require(firstDevices.first { $0.id == thermostatID })
+        let untouchedID = try #require(firstDevices.first { $0.id != thermostatID }?.id)
+        #expect(firstThermostat.state.observedAt == mutableDate.date)
+        #expect(firstThermostat.state.updatedAt == mutableDate.date)
+
+        // A later successful poll where nothing changed: the observation time
+        // advances, but the last-changed time must stay where it was so the
+        // tile keeps its real age instead of looking freshly updated.
+        mutableDate.date = mutableDate.date.addingTimeInterval(120)
+        let secondDevices = try await adapter.discoverDevices()
+        let secondThermostat = try #require(secondDevices.first { $0.id == thermostatID })
+        #expect(secondThermostat.state.observedAt == mutableDate.date)
+        #expect(secondThermostat.state.updatedAt == firstThermostat.state.updatedAt)
+
+        // A failed fetch marks cached devices stale; the next successful fetch
+        // must still publish the full list so unchanged devices reconcile and
+        // clear the stale flag rather than staying stuck.
+        await server.setFailAllRequests(true)
+        do {
+            _ = try await adapter.discoverDevices()
+            Issue.record("Expected the synthetic outage to fail refresh")
+        } catch {}
+        await server.setFailAllRequests(false)
+
+        mutableDate.date = mutableDate.date.addingTimeInterval(120)
+        let thirdDevices = try await adapter.discoverDevices()
+        let thirdThermostat = try #require(thirdDevices.first { $0.id == thermostatID })
+        #expect(thirdThermostat.state.observedAt == mutableDate.date)
+        #expect(!thirdThermostat.state.isStale)
+        #expect(thirdThermostat.state.updatedAt == firstThermostat.state.updatedAt)
+
+        // A real value change is the only thing that moves `updatedAt`.
+        await server.setDeviceOnline(deviceID: "thermostat-synthetic-1", online: false)
+        mutableDate.date = mutableDate.date.addingTimeInterval(120)
+        let fourthDevices = try await adapter.discoverDevices()
+        let fourthThermostat = try #require(fourthDevices.first { $0.id == thermostatID })
+        #expect(fourthThermostat.state.updatedAt == mutableDate.date)
+        let untouched = try #require(fourthDevices.first { $0.id == untouchedID })
+        #expect(untouched.state.updatedAt == firstThermostat.state.updatedAt)
+        #expect(untouched.state.observedAt == mutableDate.date)
+
+        // Every successful fetch publishes a full device list, including the
+        // ones whose values did not change.
+        var listCounts: [Int] = []
+        for _ in 0..<50 {
+            listCounts = await collector.events.compactMap { event in
+                guard case .devicesChanged(let devices) = event else { return nil }
+                return devices.count
+            }
+            if listCounts.count >= 4 { break }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(listCounts.count >= 4)
+        #expect(listCounts.allSatisfy { $0 == firstDevices.count })
+
+        observation.cancel()
         await adapter.stop()
     }
 }

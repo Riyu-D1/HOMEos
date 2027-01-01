@@ -150,37 +150,9 @@ struct SidebarRoomPresentation: Identifiable, Equatable {
 
 // MARK: - Tile presentation
 
-enum ShellDeviceAvailability: String, Equatable, Sendable {
-    case unsupported
-    case offline
-    case stale
-    case unknown
-    case current
-
-    static func resolve(device: Device, adapterHealth: AdapterHealth?) -> ShellDeviceAvailability {
-        if adapterHealth?.state == .unsupported {
-            return .unsupported
-        }
-        if let adapterHealth {
-            switch adapterHealth.state {
-            case .notConfigured, .needsAuthentication, .offline:
-                return .offline
-            case .unsupported, .authenticating, .ready, .degraded:
-                break
-            }
-        }
-        if device.connectivity == .offline || !device.state.isReachable {
-            return .offline
-        }
-        if device.state.isStale {
-            return .stale
-        }
-        if device.connectivity == .unknown {
-            return .unknown
-        }
-        return .current
-    }
-}
+/// Kept as a shell-facing name for source compatibility. The decision itself
+/// lives in `HomeCore.DeviceAvailability` and is also used by HomeStore.
+typealias ShellDeviceAvailability = DeviceAvailability
 
 enum TileDetailOpenReason: String, Equatable, Sendable {
     case noWritablePower
@@ -284,6 +256,9 @@ struct DeviceSectionPresentation: Identifiable, Equatable {
 
 struct DashboardPresentation: Equatable {
     var capsules: [SummaryCapsulePresentation]
+    /// Ring cameras get a dedicated fixed-height media row above the
+    /// accessory grid instead of mixing with 4-column accessory tiles.
+    var cameraTiles: [DeviceTilePresentation] = []
     var favourites: DeviceSectionPresentation
     var rooms: [DeviceSectionPresentation]
     var emptyText: String?
@@ -317,6 +292,11 @@ struct ShellDeviceDetailPresentation: Identifiable, Equatable {
     var isFavourite: Bool
     var sampleNotice: String?
     var now: Date
+    /// The same availability decision used by tiles and HomeStore command
+    /// submission. Detail controls disable when it is not `current`.
+    var availability: DeviceAvailability
+    /// Complete room list for the native room-assignment control in the sheet.
+    var availableRooms: [Room]
 
     var id: DeviceID { device.id }
 }
@@ -337,6 +317,9 @@ struct ShellIntegrationInvalidationInput: Equatable {
 struct ShellPresentation: Equatable {
     var mode: ShellDataMode
     var generatedAt: Date
+    /// Every room, including rooms that currently have no devices. Settings
+    /// room management needs the full inventory rather than sidebar groups.
+    var rooms: [Room]
     var sidebarRooms: [SidebarRoomPresentation]
     var dashboard: DashboardPresentation
     var favourites: DeviceSectionPresentation
@@ -351,8 +334,82 @@ struct ShellPresentation: Equatable {
 
 // MARK: - Presentation factory
 
+/// Incremental presentation builder used by the live shell. Unchanged
+/// dashboard/favourites/room sections and the activity timeline are reused
+/// across store ticks, and detail models are built only for the device whose
+/// sheet is actually open (or for every device in one-shot factory calls used
+/// by sample data and tests).
+struct ShellPresentationCache {
+    private var previousSnapshot: ShellSnapshot?
+    private var previousPresentation: ShellPresentation?
+
+    mutating func makePresentation(
+        snapshot: ShellSnapshot,
+        detailDeviceIDs: Set<DeviceID>
+    ) -> ShellPresentation {
+        let sectionsReusable = previousPresentation != nil
+            && previousSnapshot.map { ShellPresentationFactory.sectionsEquivalent($0, snapshot) } == true
+        let activityReusable = sectionsReusable
+            && previousSnapshot.map { ShellPresentationFactory.activityInputsEquivalent($0, snapshot) } == true
+
+        let base: ShellPresentation
+        if sectionsReusable, let previousPresentation {
+            base = previousPresentation
+        } else {
+            base = ShellPresentationFactory.makeSectionsPresentation(snapshot: snapshot)
+        }
+
+        let activityTimeline: ActivityTimelineModel
+        if activityReusable, let previousPresentation {
+            activityTimeline = previousPresentation.activityTimeline
+        } else if sectionsReusable {
+            // Sections were reused, so `base.activityTimeline` is the old one;
+            // activity changed independently and must be rebuilt.
+            activityTimeline = ShellPresentationFactory.makeActivityTimeline(snapshot: snapshot)
+        } else {
+            activityTimeline = base.activityTimeline
+        }
+
+        // Only resolve the device (or devices) the UI is actually presenting.
+        let presentDeviceIDs = Set(snapshot.devices.map(\.id))
+        let details = Dictionary(uniqueKeysWithValues: detailDeviceIDs
+            .intersection(presentDeviceIDs)
+            .compactMap { id -> (DeviceID, ShellDeviceDetailPresentation)? in
+                guard let device = snapshot.devices.first(where: { $0.id == id }) else { return nil }
+                return (id, ShellPresentationFactory.makeDetailPresentation(device: device, snapshot: snapshot))
+            })
+
+        let result = ShellPresentation(
+            mode: snapshot.mode,
+            generatedAt: snapshot.generatedAt,
+            rooms: base.rooms,
+            sidebarRooms: base.sidebarRooms,
+            dashboard: base.dashboard,
+            favourites: base.favourites,
+            activityTimeline: activityTimeline,
+            integrationInvalidationInput: base.integrationInvalidationInput,
+            readOnlyIntegrationListState: base.readOnlyIntegrationListState,
+            detailsByDeviceID: details
+        )
+        previousSnapshot = snapshot
+        previousPresentation = result
+        return result
+    }
+}
+
 enum ShellPresentationFactory {
     static func makePresentation(snapshot: ShellSnapshot) -> ShellPresentation {
+        var cache = ShellPresentationCache()
+        return cache.makePresentation(
+            snapshot: snapshot,
+            detailDeviceIDs: Set(snapshot.devices.map(\.id))
+        )
+    }
+
+    /// Builds every section unconditionally. The live cache calls this only
+    /// when a meaningful section input changed; observation-only updates
+    /// (freshness timestamps) reuse the previous sections.
+    static func makeSectionsPresentation(snapshot: ShellSnapshot) -> ShellPresentation {
         // The design contract groups *non-favourite* devices by room; the
         // owner-mandated Favourites section above the rooms is not a duplicate
         // strip of tiles that also remain in place below.
@@ -420,16 +477,21 @@ enum ShellPresentationFactory {
             )
         }
 
-        let details = Dictionary(uniqueKeysWithValues: snapshot.devices.map { device in
-            (device.id, makeDetailPresentation(device: device, snapshot: snapshot))
-        })
+        let cameraTiles = snapshot.devices.compactMap { device -> DeviceTilePresentation? in
+            guard let tile = tilesByID[device.id],
+                  tile.integrationKind == .ring,
+                  device.supports(.camera) else { return nil }
+            return tile
+        }
 
         return ShellPresentation(
             mode: snapshot.mode,
             generatedAt: snapshot.generatedAt,
+            rooms: snapshot.rooms,
             sidebarRooms: sidebarRooms,
             dashboard: DashboardPresentation(
                 capsules: makeSummaryCapsules(snapshot: snapshot),
+                cameraTiles: cameraTiles,
                 favourites: favouriteSection,
                 rooms: roomSections,
                 emptyText: dashboardEmptyText(snapshot: snapshot),
@@ -450,7 +512,47 @@ enum ShellPresentationFactory {
             readOnlyIntegrationListState: snapshot.mode.isReadOnlySample
                 ? makeReadOnlyIntegrationListState(snapshot: snapshot)
                 : nil,
-            detailsByDeviceID: details
+            detailsByDeviceID: [:]
+        )
+    }
+
+    /// Section inputs that genuinely affect tiles/rooms/summary cards.
+    /// Observation-only mutations (`observedAt`, `updatedAt` with unchanged
+    /// values) must not force a dashboard rebuild on every poll.
+    static func sectionsEquivalent(_ lhs: ShellSnapshot, _ rhs: ShellSnapshot) -> Bool {
+        lhs.rooms == rhs.rooms
+            && normalizedDevices(lhs.devices) == normalizedDevices(rhs.devices)
+            && lhs.integrations == rhs.integrations
+            && lhs.adapterHealth == rhs.adapterHealth
+            && lhs.loadingState == rhs.loadingState
+            && lhs.favouriteDeviceIDs == rhs.favouriteDeviceIDs
+            && lhs.pendingCommands == rhs.pendingCommands
+            && lhs.commandErrors == rhs.commandErrors
+            && lhs.mode == rhs.mode
+    }
+
+    static func activityInputsEquivalent(_ lhs: ShellSnapshot, _ rhs: ShellSnapshot) -> Bool {
+        guard lhs.recentActivity == rhs.recentActivity,
+              lhs.integrations == rhs.integrations,
+              lhs.devices.count == rhs.devices.count else { return false }
+        return zip(lhs.devices, rhs.devices).allSatisfy { lhsDevice, rhsDevice in
+            lhsDevice.id == rhsDevice.id && lhsDevice.name == rhsDevice.name
+        }
+    }
+
+    private static func normalizedDevices(_ devices: [Device]) -> [Device] {
+        devices.map { device in
+            var copy = device
+            copy.state.observedAt = nil
+            copy.state.updatedAt = .distantPast
+            return copy
+        }
+    }
+
+    static func makeActivityTimeline(snapshot: ShellSnapshot) -> ActivityTimelineModel {
+        ActivityPresentationMapper.makeModel(
+            events: activityEventsForPresentation(snapshot: snapshot),
+            referenceDate: snapshot.generatedAt
         )
     }
 
@@ -603,12 +705,28 @@ enum ShellPresentationFactory {
         return .power(.setPower(!confirmedPower))
     }
 
+    /// A Ring Chime Pro is a status accessory: it has no writable control, so
+    /// its tile is active only while Ring reports it connected.
+    static func isChime(_ device: Device) -> Bool {
+        device.metadata["ring.chime"] == "true"
+    }
+
+    private static func chimeIsConnected(_ device: Device) -> Bool {
+        if device.metadata["ring.connection"] == "offline" { return false }
+        if let online = device.state[.online]?.boolValue { return online }
+        return device.state.isReachable
+    }
+
     private static func tileVisualState(
         device: Device,
         writablePower: Bool,
         availability: ShellDeviceAvailability,
         powerPresentation: DevicePowerPresentation
     ) -> TileVisualState {
+        if isChime(device) {
+            guard availability == .current else { return .off }
+            return chimeIsConnected(device) ? .on : .off
+        }
         if writablePower {
             switch powerPresentation.status {
             case .on:
@@ -634,7 +752,8 @@ enum ShellPresentationFactory {
     private static func nonPowerDeviceIsActive(_ device: Device) -> Bool {
         if device.state[.heatingAction]?.stringValue == HeatingAction.heating.rawValue { return true }
         if device.state[.hotWaterMode]?.stringValue == HotWaterMode.manual.rawValue { return true }
-        if device.state[.heatOnDemandEnabled]?.boolValue == true { return true }
+        // Heat on Demand being enabled is a setting, not active heating; it is
+        // shown separately and never makes the zone look like it is heating.
         if device.state[.cameraLightOn]?.boolValue == true { return true }
         if device.state[.sirenActive]?.boolValue == true { return true }
         if device.state[.motionDetected]?.boolValue == true { return true }
@@ -650,6 +769,20 @@ enum ShellPresentationFactory {
     ) -> String {
         if device.capabilities.isEmpty {
             return "Unsupported device"
+        }
+        if isChime(device) {
+            switch availability {
+            case .current:
+                return chimeIsConnected(device) ? "Connected · chime only" : "Disconnected"
+            case .offline:
+                return "Offline"
+            case .stale:
+                return "May be stale"
+            case .unsupported:
+                return "Unsupported integration"
+            case .unknown:
+                return "State unknown"
+            }
         }
         switch availability {
         case .unsupported:
@@ -722,10 +855,16 @@ enum ShellPresentationFactory {
                     heatingText = "State unknown"
                 }
             }
-            if boostMinutes > 0 {
-                return "Boost · \(boostMinutes) min · \(heatingText)"
+            // Heat on Demand is a separate zone setting and is reported on its
+            // own, never folded into the heating action.
+            let heatOnDemandText: String? = device.supports(.heatOnDemand)
+                ? device.state[.heatOnDemandEnabled]?.boolValue.map { $0 ? "Heat on Demand on" : "Heat on Demand off" }
+                : nil
+            let boostOrHeating = boostMinutes > 0 ? "Boost · \(boostMinutes) min · \(heatingText)" : heatingText
+            if let heatOnDemandText {
+                return "\(boostOrHeating) · \(heatOnDemandText)"
             }
-            return heatingText
+            return boostOrHeating
         }
 
         if let mode = device.state[.hotWaterMode]?.stringValue {
@@ -807,8 +946,7 @@ enum ShellPresentationFactory {
     private static func accentCategory(for device: Device, availability: ShellDeviceAvailability) -> ShellAccentCategory {
         guard availability == .current else { return .neutral }
         if isLightCapable(device) { return .lights }
-        if device.state[.heatingAction]?.stringValue == HeatingAction.heating.rawValue
-            || device.state[.heatOnDemandEnabled]?.boolValue == true {
+        if device.state[.heatingAction]?.stringValue == HeatingAction.heating.rawValue {
             return .climateHeating
         }
         if isSecurityRelevant(device) { return .securityCamera }
@@ -816,9 +954,30 @@ enum ShellPresentationFactory {
         return .neutral
     }
 
-    private static func isLightCapable(_ device: Device) -> Bool {
-        device.supports(.brightness) || device.supports(.colorHSV)
-            || device.supports(.colorTemperature) || device.supports(.lightEffect)
+    /// Light identity. Capability-driven first, then known light identity so a
+    /// bulb or strip never falls back to tap-to-toggle just because a snapshot
+    /// has not yet reported its brightness/colour component. P100 plugs return
+    /// false and remain the only tap-to-toggle body on the dashboard.
+    static func isLightCapable(_ device: Device) -> Bool {
+        if device.supports(.brightness) || device.supports(.colorHSV)
+            || device.supports(.colorTemperature) || device.supports(.lightEffect) {
+            return true
+        }
+        let productType = (device.metadata["tapo.deviceType"]
+            ?? device.metadata["hive.productType"]
+            ?? "").uppercased()
+        switch productType {
+        case "SMART.TAPOPLUG", "SMART.KASAPLUG":
+            // Plugs (including P100) are power-only toggles, never lights.
+            return false
+        case "SMART.TAPOBULB", "WARMWHITELIGHT", "COLOURLIGHT", "TUNABLEWHITE", "DIMMABLELIGHT":
+            return true
+        default:
+            break
+        }
+        let model = (device.model ?? "").uppercased()
+        return model.hasPrefix("L530") || model.hasPrefix("L510")
+            || model.hasPrefix("L535") || model.hasPrefix("L900")
     }
 
     private static func isSecurityRelevant(_ device: Device) -> Bool {
@@ -962,7 +1121,7 @@ enum ShellPresentationFactory {
 
     // MARK: Detail factory
 
-    private static func makeDetailPresentation(
+    static func makeDetailPresentation(
         device: Device,
         snapshot: ShellSnapshot
     ) -> ShellDeviceDetailPresentation {
@@ -983,7 +1142,8 @@ enum ShellPresentationFactory {
         } else {
             executionState = DeviceDetailExecutionState(
                 isExecuting: false,
-                failureCopy: failure?.copy
+                failureCopy: failure?.copy,
+                failureCapability: failure?.error.command.capabilityKind
             )
         }
 
@@ -998,7 +1158,12 @@ enum ShellPresentationFactory {
             commandFailure: failure,
             isFavourite: snapshot.favouriteDeviceIDs.contains(device.id),
             sampleNotice: snapshot.mode.isReadOnlySample ? "Sample device data is read-only in this shell build." : nil,
-            now: snapshot.generatedAt
+            now: snapshot.generatedAt,
+            availability: DeviceAvailability.resolve(
+                device: device,
+                adapterHealth: snapshot.adapterHealth[device.integrationID]
+            ),
+            availableRooms: snapshot.rooms
         )
     }
 
@@ -1148,9 +1313,10 @@ enum ShellPresentationFactory {
             guard ShellDeviceAvailability.resolve(device: device, adapterHealth: snapshot.adapterHealth[device.integrationID]) == .current else {
                 return false
             }
+            // Active heating is the reported heating action only; Heat on
+            // Demand is a separate setting, not an active-heating count.
             return device.state[.heatingAction]?.stringValue == HeatingAction.heating.rawValue
                 || device.state[.hotWaterMode]?.stringValue == HotWaterMode.manual.rawValue
-                || device.state[.heatOnDemandEnabled]?.boolValue == true
         }.count
         let attention = attentionCount(for: climateDevices, snapshot: snapshot)
 

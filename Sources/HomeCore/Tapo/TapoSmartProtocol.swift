@@ -97,6 +97,10 @@ actor TapoSmartProtocol {
     }
 
     private func performQueryWithRetries(_ requests: [String: JSONValue], retryCount: Int = 3) async throws -> [String: JSONValue?] {
+        // Add operations are not idempotent: if the response is lost the device
+        // may already have created the rule, so replaying could duplicate it.
+        // Callers must re-read rules to reconcile an ambiguous failure instead.
+        let nonIdempotent = requests.keys.contains { $0.hasPrefix("add_") }
         var attempt = 0
         while true {
             do {
@@ -106,12 +110,12 @@ actor TapoSmartProtocol {
                 throw TapoTransportError.authentication(code: code, message: message)
             } catch TapoTransportError.retryable(let message) {
                 await transport.reset()
-                guard attempt < retryCount else { throw TapoTransportError.retryable(message) }
+                guard !nonIdempotent, attempt < retryCount else { throw TapoTransportError.retryable(message) }
                 attempt += 1
                 try await Task.sleep(nanoseconds: 1_000_000_000)
             } catch TapoTransportError.timeout(let message) {
                 await transport.reset()
-                guard attempt < retryCount else { throw TapoTransportError.timeout(message) }
+                guard !nonIdempotent, attempt < retryCount else { throw TapoTransportError.timeout(message) }
                 attempt += 1
                 try await Task.sleep(nanoseconds: 1_000_000_000)
             } catch TapoTransportError.deviceError(let code, let message) {
@@ -125,7 +129,7 @@ actor TapoSmartProtocol {
                 throw TapoTransportError.unsupported(message)
             } catch TapoTransportError.transport(let message) {
                 await transport.reset()
-                guard attempt < retryCount else { throw TapoTransportError.transport(message) }
+                guard !nonIdempotent, attempt < retryCount else { throw TapoTransportError.transport(message) }
                 attempt += 1
             }
         }

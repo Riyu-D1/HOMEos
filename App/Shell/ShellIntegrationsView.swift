@@ -117,6 +117,7 @@ private struct LiveShellIntegrationDetailView<DiagnosticsContent: View>: View {
     let diagnosticsContent: DiagnosticsContent
 
     @State private var showsDiagnostics = false
+    @State private var holidayBackend: (any HiveHolidayModeBackend)?
 
     var body: some View {
         if let state = coordinator.detailViewState(for: integrationID, showsDiagnosticsAction: true) {
@@ -130,6 +131,9 @@ private struct LiveShellIntegrationDetailView<DiagnosticsContent: View>: View {
                 },
                 onAddTapoHost: state.kind == .tapo ? { host in
                     Task { await coordinator.addTapoManualHost(id: integrationID, host: host) }
+                } : nil,
+                onRemoveTapoHost: state.kind == .tapo ? { host in
+                    Task { await coordinator.removeTapoHost(id: integrationID, host: host) }
                 } : nil,
                 onSignIn: {
                     coordinator.startAuthentication(for: integrationID)
@@ -152,7 +156,8 @@ private struct LiveShellIntegrationDetailView<DiagnosticsContent: View>: View {
                 },
                 onOpenDiagnostics: {
                     showsDiagnostics = true
-                }
+                },
+                hiveHolidayBackend: holidayBackend
             )
             .navigationTitle(state.displayName)
             .background(
@@ -165,6 +170,10 @@ private struct LiveShellIntegrationDetailView<DiagnosticsContent: View>: View {
                 .isDetailLink(false)
                 .hidden()
             )
+            .task {
+                guard state.kind == .hive else { return }
+                holidayBackend = await coordinator.hiveHolidayBackend(for: integrationID)
+            }
         } else {
             VStack(spacing: Theme.Spacing.controlRow) {
                 Spacer()

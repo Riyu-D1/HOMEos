@@ -70,6 +70,63 @@ struct DeviceGridView: View {
     }
 }
 
+/// Dedicated Ring camera row: three columns in landscape, stacked/adaptive in
+/// portrait. Every tile reserves the same fixed-height media area, so a
+/// loading or missing snapshot never shifts neighbouring tiles.
+struct RingCameraRowView: View {
+    let tiles: [DeviceTilePresentation]
+    let availableWidth: CGFloat
+    let orientation: TileGridOrientation
+    let actions: ShellActions
+    let opensDetail: (DeviceID) -> Void
+    let ringMediaCoordinator: RingMediaCoordinator?
+
+    @Environment(\.sizeCategory) private var sizeCategory
+
+    private var columnCount: Int {
+        if TileGridLayout.isAccessibilityTextSize(sizeCategory) { return 1 }
+        if orientation == .portrait { return min(tiles.count, availableWidth < 420 ? 1 : 2) }
+        return min(tiles.count, 3)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.headerToContent) {
+                Text("Cameras")
+                    .font(.title3.weight(.bold))
+                    .foregroundColor(Theme.Colors.textPrimary.color)
+                    .accessibilityAddTraits(.isHeader)
+                Text(tiles.count == 1 ? "1 camera" : "\(tiles.count) cameras")
+                    .font(.footnote)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+            }
+            LazyVGrid(
+                columns: Array(
+                    repeating: GridItem(.flexible(minimum: 0, maximum: .infinity), spacing: Theme.Spacing.tileSpacing, alignment: .top),
+                    count: max(columnCount, 1)
+                ),
+                spacing: Theme.Spacing.tileSpacing
+            ) {
+                ForEach(tiles) { tile in
+                    if let ringMediaCoordinator {
+                        RingCameraDeviceTileView(
+                            tile: tile,
+                            actions: actions,
+                            opensDetail: { opensDetail(tile.id) },
+                            mediaCoordinator: ringMediaCoordinator
+                        )
+                    } else {
+                        DeviceTileView(tile: tile, actions: actions, opensDetail: { opensDetail(tile.id) })
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shell.dashboard.cameras")
+    }
+}
+
 /// Semantic room/favourites section with truthful count and empty copy.
 struct DeviceSectionView: View {
     let section: DeviceSectionPresentation
@@ -78,6 +135,8 @@ struct DeviceSectionView: View {
     let actions: ShellActions
     let opensDetail: (DeviceID) -> Void
     let ringMediaCoordinator: RingMediaCoordinator?
+    /// Camera tiles shown in the dedicated camera row are not repeated here.
+    let excludingDeviceIDs: Set<DeviceID>
 
     init(
         section: DeviceSectionPresentation,
@@ -85,7 +144,8 @@ struct DeviceSectionView: View {
         orientation: TileGridOrientation,
         actions: ShellActions,
         opensDetail: @escaping (DeviceID) -> Void,
-        ringMediaCoordinator: RingMediaCoordinator? = nil
+        ringMediaCoordinator: RingMediaCoordinator? = nil,
+        excludingDeviceIDs: Set<DeviceID> = []
     ) {
         self.section = section
         self.availableWidth = availableWidth
@@ -93,10 +153,16 @@ struct DeviceSectionView: View {
         self.actions = actions
         self.opensDetail = opensDetail
         self.ringMediaCoordinator = ringMediaCoordinator
+        self.excludingDeviceIDs = excludingDeviceIDs
+    }
+
+    private var visibleTiles: [DeviceTilePresentation] {
+        excludingDeviceIDs.isEmpty ? section.tiles : section.tiles.filter { !excludingDeviceIDs.contains($0.id) }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
+        let tiles = visibleTiles
+        return VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent) {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.headerToContent) {
                 Text(section.title)
                     .font(.title3.weight(.bold))
@@ -104,14 +170,14 @@ struct DeviceSectionView: View {
                     .accessibilityAddTraits(.isHeader)
                     .layoutPriority(1)
                     .fixedSize(horizontal: false, vertical: true)
-                if section.tiles.count > 1 {
+                if tiles.count > 1 {
                     Text(section.countText)
                         .font(.footnote)
                         .foregroundColor(Theme.Colors.textSecondary.color)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if let emptyText = section.emptyText {
+            if let emptyText = section.emptyText ?? (tiles.isEmpty && !section.tiles.isEmpty ? "Shown in Cameras above." : nil) {
                 Text(emptyText)
                     .font(.body)
                     .foregroundColor(Theme.Colors.textSecondary.color)
@@ -120,7 +186,7 @@ struct DeviceSectionView: View {
                     .accessibilityIdentifier("shell.section.empty.\(section.id)")
             } else {
                 DeviceGridView(
-                    tiles: section.tiles,
+                    tiles: tiles,
                     availableWidth: availableWidth,
                     orientation: orientation,
                     actions: actions,
@@ -204,8 +270,9 @@ struct SummaryCapsuleView: View {
             }
         }
         .padding(.horizontal, Theme.Spacing.tileInternalPadding)
-        .padding(.vertical, compact ? Theme.Spacing.baseGrid : Theme.Spacing.tileInternalPadding)
-        .frame(maxWidth: .infinity, minHeight: compact ? 88 : 120, alignment: .topLeading)
+        .padding(.vertical, compact ? 8 : 10)
+        .frame(maxWidth: .infinity, minHeight: compact ? 72 : 80, alignment: .topLeading)
+        .frame(maxHeight: 84, alignment: .topLeading)
         .background(
             RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
                 .fill(Theme.Colors.surface.color)
