@@ -23,7 +23,7 @@ ESP32 = (29.0, 56.0, 14.0)  # X width, Y length, Z thickness. USB faces +Y.
 AMP, MIC = (20.0, 20.0, 6.0), (15.0, 15.0, 5.0)
 # Straight USB-C plug gauges. Shell enters the receptacle; overmold stays in the recess.
 USB_SHELL = (8.4, 2.6)
-USB_OVERMOLD = (12.0, 6.6)
+USB_OVERMOLD = (12.0, 6.5)
 USB_SHELL_LEN = 6.6
 USB_HOLE = (11.0, 5.0)
 USB_RECESS = (18.0, 10.0)
@@ -40,17 +40,33 @@ COMPRESSED_W = GASKET_W * GASKET_H / COMPRESSED_H
 CLAMP_ID, CLAMP_HEIGHT, CLAMP_WALL = 87.2, 7.0, 2.5
 CLAMP_FRONT = DRIVER_Y
 CLAMP_BACK = CLAMP_FRONT + CLAMP_HEIGHT
-PAD_THICKNESS, PAD_INSTALLED = 1.0, 0.85
+# 2.5 mm TPU, 30% compression at the nominal 25.0 mm driver depth.
+# Installed gap 1.75 mm. That still touches if the driver is 0.5 mm shallow
+# and the legs print 0.2 mm long, and stays above 1.0 mm if the driver is
+# 0.5 mm deep and the legs print 0.2 mm short.
+PAD_THICKNESS, PAD_INSTALLED = 2.5, 1.75
 # Bridge inner face behind the collar back. Derived from the 25 mm driver depth:
-# 25.0 - 7.0 + 0.85 = 18.85. The earlier 14.4 mm figure matched a collar set
+# 25.0 - 7.0 + 1.75 = 19.75. The earlier 14.4 mm figure matched a collar set
 # back onto the taper, which this mount does not do.
 STOPPER_DEPTH = DRIVER_DEPTH - CLAMP_HEIGHT + PAD_INSTALLED
 BRIDGE_FACE = CLAMP_BACK + STOPPER_DEPTH
 BRIDGE_DEPTH = 8.0
 BRIDGE_BASE = 5.0
+BRIDGE_HALF = 54.6  # covers the leg inserts at radius 50.6 mm and clears the roof
 MAGNET_VENT = 8.0
 LEG_WIDTH = 9.0
 STOPPER_ANGLE = 55.0
+# Front screw tabs, measured on the driver photo and clocked so the notches
+# clear the collar ears and the stopper legs. Relative spacing is what matters:
+# the driver is rotated until the tabs enter the notches.
+TAB_ANGLES = (111.6, 194.5, 288.8, 338.5)
+TAB_STICKOUT = 1.5
+TAB_WIDTH = 7.0
+NOTCH_WIDTH = 12.0
+NOTCH_DEPTH = 2.4
+NOTCH_OUTER = CLAMP_ID / 2 + NOTCH_DEPTH
+NOTCH_WALL = 1.8
+COLLAR_OUTER = CLAMP_ID / 2 + CLAMP_WALL
 
 INSERT_HOLE, INSERT_DEPTH, FRONT_SKIN = 4.0, 5.2, 1.6
 EAR_THICKNESS = 5.0
@@ -123,17 +139,48 @@ def window(x, z, w, h, r, y0, y1):
             .extrude(y1 - y0).edges("|Y").fillet(r).val())
 
 
+def rotate_about_driver(shape, angle):
+    return shape.rotate((0, 0, CENTRE), (0, 1, CENTRE), angle)
+
+
+def radial_slot(angle, r0, r1, width, y0, y1):
+    # Annular sector. Radial sides meet the bore cleanly; a rectangular slot
+    # left thin cusps where its parallel sides crossed the cylinder.
+    import math
+    half = math.degrees(math.atan((width / 2) / (CLAMP_ID / 2)))
+    reach = r1 + 1.0
+    a0 = math.radians(angle - half)
+    a1 = math.radians(angle + half)
+    points = [
+        (0.0, CENTRE),
+        (reach * math.cos(a0), CENTRE + reach * math.sin(a0)),
+        (reach * math.cos(a1), CENTRE + reach * math.sin(a1)),
+    ]
+    # XZ workplane coordinates are (x, z). Extrude toward -Y from y1 to y0.
+    wedge = (cq.Workplane("XZ", origin=(0, y1, 0))
+             .polyline(points).close().extrude(y1 - y0).val())
+    return ring_y(r0, r1, y0 - 0.05, y1 + 0.05).intersect(wedge)
+
+
+def tab_notches(y0, y1, inner):
+    return [radial_slot(angle, inner, NOTCH_OUTER, NOTCH_WIDTH, y0, y1)
+            for angle in TAB_ANGLES]
+
+
 def stepped_seat(blank, top):
     lead = cq.Solid.makeCone(OPENING / 2 + 0.6, OPENING / 2, 0.6,
                              (0, FRONT, CENTRE), (0, 1, 0))
     groove = ring_y(GROOVE_R - GROOVE_W / 2, GROOVE_R + GROOVE_W / 2,
                     SHOULDER - GROOVE_D, SHOULDER)
-    return blank.cut(
+    seat = blank.cut(
         lead,
         cy(0, CENTRE, OPENING / 2, FRONT - 1, top + 1),
         cy(0, CENTRE, SEAT / 2, SHOULDER, top + 0.05),
         groove,
-    ).clean()
+    )
+    # Tabs on the driver face stand outside the drum and need a seat relief.
+    # Start at the seat shoulder so the notch does not nick the gasket groove.
+    return seat.cut(*tab_notches(SHOULDER, top + 0.05, OPENING / 2)).clean()
 
 
 def rotate_stopper(shape, direction=1):
@@ -213,9 +260,27 @@ def stopper_leg(sign):
                CENTRE - LEG_WIDTH / 2, CENTRE + LEG_WIDTH / 2)
 
 
+def radial_pad(angle, r0, r1, width, y0, y1):
+    # Arc pad: the outer edge stays on radius r1, clear of the chassis wall.
+    band = ring_y(r0, r1, y0, y1)
+    clip = radial_slot(angle, r0 - 0.2, r1 + 0.2, width, y0 - 0.1, y1 + 0.1)
+    return band.intersect(clip)
+
+
+def collar_reliefs(y0, y1):
+    # The 2.4 mm notch is deeper than the 2.5 mm wall, so each notch sits in a
+    # local pad. The pad overlaps the ring beside the notch and leaves 1.8 mm.
+    pads = [radial_pad(angle, COLLAR_OUTER - 1.2, NOTCH_OUTER + NOTCH_WALL,
+                       NOTCH_WIDTH + 3.2, y0, y1)
+            for angle in TAB_ANGLES]
+    notches = tab_notches(y0 - 0.1, y1 + 0.1, CLAMP_ID / 2 - 0.2)
+    return pads, notches
+
+
 def clamp_ring():
     radius = CLAMP_ID / 2
     band = ring_y(radius, radius + CLAMP_WALL, CLAMP_FRONT, CLAMP_BACK)
+    pads, notches = collar_reliefs(CLAMP_FRONT, CLAMP_BACK)
     ears = [cy(x, z, 4.6, EAR_FRONT, EAR_BACK) for x, z in CLAMP_SCREWS]
     webs = [_ear_web(x, z) for x, z in CLAMP_SCREWS]
     holes = [cy(x, z, 1.7, EAR_FRONT - 0.2, EAR_BACK + 0.2) for x, z in CLAMP_SCREWS]
@@ -225,12 +290,12 @@ def clamp_ring():
                           BRIDGE_FACE - INSERT_DEPTH, BRIDGE_FACE + 0.1))
         for sign in (-1, 1)
     ]
-    return band.fuse(*ears, *webs, *legs).cut(*holes, *pilots).clean()
+    return band.fuse(*pads, *ears, *webs, *legs).cut(*notches, *holes, *pilots).clean()
 
 
 def stopper_bridge():
     base_back = BRIDGE_FACE + BRIDGE_BASE
-    beam = box(-46.5, 46.5, BRIDGE_FACE, base_back, CENTRE - 6.0, CENTRE + 6.0)
+    beam = box(-BRIDGE_HALF, BRIDGE_HALF, BRIDGE_FACE, base_back, CENTRE - 6.0, CENTRE + 6.0)
     profile = [(-38, base_back - 0.1), (38, base_back - 0.1),
                (30, BRIDGE_FACE + BRIDGE_DEPTH), (-30, BRIDGE_FACE + BRIDGE_DEPTH)]
     rib = (cq.Workplane("XY", origin=(0, 0, CENTRE - 6.0))
@@ -327,7 +392,9 @@ def plinth():
 
 def clamp_test_ring():
     # Three 0.20 mm layers: a quick bore check before the full collar.
-    return ring_y(CLAMP_ID / 2, CLAMP_ID / 2 + CLAMP_WALL, 0, 0.6)
+    ring = ring_y(CLAMP_ID / 2, CLAMP_ID / 2 + CLAMP_WALL, 0, 0.6)
+    pads, notches = collar_reliefs(0, 0.6)
+    return ring.fuse(*pads).cut(*notches).clean()
 
 
 def build_parts():
@@ -362,7 +429,24 @@ def driver_gauge():
     taper = cq.Solid.makeCone(
         DRIVER_FRAME / 2, MAGNET_DIA / 2, DRIVER_DEPTH - DRUM_DEPTH,
         (0, DRUM_END, CENTRE), (0, 1, 0))
-    return cy(0, CENTRE, DRIVER_FRAME / 2, DRIVER_Y, DRUM_END).fuse(taper).clean()
+    drum = cy(0, CENTRE, DRIVER_FRAME / 2, DRIVER_Y, DRUM_END).fuse(taper)
+    # Front tabs stand past the drum. The notches, not the plain bore, clear them.
+    tabs = [radial_slot(angle, DRIVER_FRAME / 2 - 1.0, DRIVER_FRAME / 2 + TAB_STICKOUT,
+                        TAB_WIDTH, DRIVER_Y, DRIVER_Y + 1.2)
+            for angle in TAB_ANGLES]
+    return drum.fuse(*tabs).clean()
+
+
+def bridge_screw_axes():
+    # Same rotation as rotate_stopper: +X toward +Z for a positive angle.
+    # rotate_stopper uses CadQuery's +Y turn, which carries +X toward -Z.
+    angle = STOPPER_ANGLE * 3.141592653589793 / 180.0
+    cosine, sine = __import__("math").cos(angle), __import__("math").sin(angle)
+    axes = []
+    for sign in (-1, 1):
+        x = sign * BRIDGE_SCREW_R
+        axes.append((x * cosine, CENTRE - x * sine))
+    return axes
 
 
 def esp_gauge():

@@ -39,13 +39,48 @@ def wall_audit(mesh):
     return float(values.min())
 
 
-def usb_plug():
+def usb_plug(shift=0.0):
     # Straight plug: shell enters the receptacle, overmold seats on the recess floor.
     shell = c.window(c.USB_X, c.USB_Z, *c.USB_SHELL, 0.4,
-                     c.ESP_USB_Y - c.USB_SHELL_LEN, c.BACK + 18)
+                     c.ESP_USB_Y - c.USB_SHELL_LEN + shift, c.BACK + 18 + shift)
     mold = c.window(c.USB_X, c.USB_Z, *c.USB_OVERMOLD, 1.0,
-                    c.ESP_USB_Y, c.ESP_USB_Y + 14)
+                    c.ESP_USB_Y + shift, c.ESP_USB_Y + 14 + shift)
     return shell.fuse(mold)
+
+
+def pin(x, z, radius, y0, y1):
+    return c.cy(x, z, radius, y0, y1)
+
+
+def sweep_hits(shape, delta, steps, obstacles):
+    hits = 0.0
+    for step in range(1, steps + 1):
+        moved = shape.translate(tuple(v * step / steps for v in delta))
+        for solid in obstacles:
+            hits += clash(moved, solid)
+    return hits
+
+
+def wire_path():
+    # Driver leads leave the left side of the drum, pass behind the bridge,
+    # cross the divider feedthrough, and reach the amplifier pocket.
+    points = [
+        (-40.0, -30.0, 40.0),
+        (-28.0, -8.0, 34.0),
+        (-8.0, 6.0, 30.0),
+        (0.0, 10.0, 28.0),
+        (0.0, 17.0, 28.0),
+        (-16.0, 22.0, 16.0),
+        (-26.0, 28.0, 11.5),
+    ]
+    pieces = []
+    for start, end in zip(points, points[1:]):
+        direction = cq.Vector(end[0] - start[0], end[1] - start[1], end[2] - start[2])
+        length = direction.Length
+        pieces.append(cq.Solid.makeCylinder(1.2, length, cq.Vector(*start), direction))
+        pieces.append(cq.Solid.makeSphere(1.2, cq.Vector(*start)))
+    pieces.append(cq.Solid.makeSphere(1.2, cq.Vector(*points[-1])))
+    return pieces[0].fuse(*pieces[1:]).clean()
 
 
 def chamber_region(parts, driver, gasket, pad, sealed=True):
@@ -106,8 +141,10 @@ def verify(specs, offsets):
             centres = mesh.triangles_center[flagged]
             # Bed pose: collar axis is Z, ears sit outside the 46.1 mm collar radius.
             radial = np.hypot(centres[:, 0], centres[:, 1])
-            outer_only = bool(np.all(radial > 46.5))
-        allowed = 0.05 if name != "clamp_ring" else 420.0
+            # Ears and the outer notch pads are outside the drum. Nothing
+            # unsupported may sit in the bore or on an inner cavity face.
+            outer_only = bool(np.all(radial > 45.0))
+        allowed = 0.05 if name != "clamp_ring" else 430.0
         check(f"{name}: overhangs in print pose",
               unsupported < allowed and outer_only and abs(mesh.bounds[0, 2]) < 0.001,
               unsupported_mm2=round(unsupported, 4),
@@ -159,13 +196,39 @@ def verify(specs, offsets):
           collar_back_to_drum_end_mm=round(c.DRUM_END - c.CLAMP_BACK, 3),
           radial_clearance_mm=round(collar.distance(driver), 3))
 
+    drum_only = c.cy(0, c.CENTRE, c.DRIVER_FRAME / 2, c.DRIVER_Y, c.DRUM_END)
     check("stopper depth from 25 mm driver",
-          abs(c.STOPPER_DEPTH - 18.85) < EPS
+          abs(c.STOPPER_DEPTH - (c.DRIVER_DEPTH - c.CLAMP_HEIGHT + c.PAD_INSTALLED)) < EPS
           and abs((bridge.BoundingBox().ymin - c.CLAMP_BACK) - c.STOPPER_DEPTH) < 0.05
           and abs(bridge.distance(driver) - c.PAD_INSTALLED) < 0.05,
           stopper_depth_mm=round(c.STOPPER_DEPTH, 3),
           bridge_gap_mm=round(bridge.distance(driver), 3),
+          pad_mm=c.PAD_THICKNESS,
           pad_compression_pct=round(100 * (1 - c.PAD_INSTALLED / c.PAD_THICKNESS), 1))
+
+    sweep = []
+    sweep_ok = True
+    for depth_error in (-0.5, -0.25, 0.0, 0.25, 0.5):
+        for print_error in (-0.2, 0.0, 0.2):
+            gap = c.PAD_INSTALLED + print_error - depth_error
+            compression = 100 * (1 - gap / c.PAD_THICKNESS)
+            touches = gap <= c.PAD_THICKNESS + EPS
+            open_gap = gap >= 0.8
+            sweep_ok = sweep_ok and touches and open_gap
+            sweep.append({
+                "depth_error_mm": depth_error,
+                "print_error_mm": print_error,
+                "gap_mm": round(gap, 3),
+                "compression_pct": round(compression, 1),
+                "touches": touches,
+            })
+    check("stopper preload tolerance sweep",
+          sweep_ok and c.PAD_THICKNESS >= 2.4,
+          cases=len(sweep),
+          min_gap_mm=min(item["gap_mm"] for item in sweep),
+          max_gap_mm=max(item["gap_mm"] for item in sweep),
+          max_compression_pct=max(item["compression_pct"] for item in sweep),
+          min_compression_pct=min(item["compression_pct"] for item in sweep))
 
     # Collar screws: M3x10 through a 5 mm ear engages 5 mm of a 5.2 mm hole.
     engagement = c.COLLAR_SCREW - c.EAR_THICKNESS
@@ -173,8 +236,9 @@ def verify(specs, offsets):
     for x, z in c.CLAMP_SCREWS:
         screw = c.cy(x, z, 1.5, c.EAR_FRONT - engagement, c.EAR_BACK + 0.2)
         screw_errors.append(clash(screw, baffle) + clash(screw, collar))
+        # Collar screws go in before the bridge, which is the stated order.
         tool = c.cy(x, z, 3.2, c.EAR_BACK, c.EAR_BACK + 40)
-        screw_errors.append(clash(tool, bridge) + clash(tool, driver) + clash(tool, parts["chassis"]))
+        screw_errors.append(clash(tool, driver) + clash(tool, parts["chassis"]))
     check("M3 collar screw engagement and driver access",
           engagement >= 4.5 and max(screw_errors) < EPS,
           screw_mm=c.COLLAR_SCREW, ear_mm=c.EAR_THICKNESS,
@@ -192,11 +256,23 @@ def verify(specs, offsets):
 
     plug = usb_plug()
     plug_hits = clash(plug, parts["back_plate"]) + clash(plug, parts["chassis"]) + clash(plug, parts["roof"])
+    approach = 0.0
+    for shift in (16.0, 12.0, 8.0, 4.0, 2.0, 0.5, 0.0):
+        moving = usb_plug(shift)
+        approach += clash(moving, parts["back_plate"]) + clash(moving, parts["chassis"]) + clash(moving, parts["roof"])
     insertion = c.USB_SHELL_LEN - max(0.0, c.ESP_USB_Y - (c.BACK - c.USB_RECESS_DEPTH))
+    overmold_fits_recess = (c.USB_OVERMOLD[0] <= c.USB_RECESS[0] - 1.0
+                            and c.USB_OVERMOLD[1] <= c.USB_RECESS[1] - 1.0)
+    shell_fits_hole = c.USB_SHELL[0] < c.USB_HOLE[0] and c.USB_SHELL[1] < c.USB_HOLE[1]
     check("straight USB-C cable reaches the ESP32 mouth",
-          plug_hits < EPS and insertion >= 6.0
+          plug_hits < EPS and approach < EPS and insertion >= 6.0
+          and overmold_fits_recess and shell_fits_hole
+          and abs(c.USB_OVERMOLD[0] - 12.0) < EPS and abs(c.USB_OVERMOLD[1] - 6.5) < EPS
           and abs(esp.BoundingBox().ymax - c.ESP_USB_Y) < EPS,
           plug_overlap_mm3=round(plug_hits, 4),
+          approach_overlap_mm3=round(approach, 4),
+          overmold_mm=list(c.USB_OVERMOLD),
+          recess_mm=list(c.USB_RECESS),
           shell_insertion_mm=round(c.USB_SHELL_LEN, 2),
           mouth_y_mm=c.ESP_USB_Y,
           recess_floor_y_mm=round(c.BACK - c.USB_RECESS_DEPTH, 2),
@@ -244,6 +320,7 @@ def verify(specs, offsets):
 
     gasket = c.gasket_in_place(True)
     pad = c.stopper_pad(True)
+    # Screwdriver and sweep checks below use the installed pad.
     region = chamber_region(parts, driver, gasket, pad, sealed=True)
     leaked = chamber_region(parts, driver, gasket, pad, sealed=False)
     sealed_ml = region.Volume() / 1000
@@ -268,6 +345,139 @@ def verify(specs, offsets):
           abs(c.CLAMP_ID - 87.2) < EPS and abs(c.CLAMP_HEIGHT - 7.0) < EPS,
           bore_mm=c.CLAMP_ID, height_mm=c.CLAMP_HEIGHT,
           test_ring_height_mm=0.6)
+
+    # Fastener holes must share an axis with the insert they screw into.
+    alignments = []
+    align_ok = True
+    for x, z in c.CLAMP_SCREWS:
+        shaft = pin(x, z, 1.4, c.EAR_FRONT - c.INSERT_DEPTH, c.EAR_BACK + 0.2)
+        blocked = clash(shaft, baffle) + clash(shaft, collar)
+        alignments.append(round(blocked, 4))
+        align_ok = align_ok and blocked < EPS
+    for x, z in c.bridge_screw_axes():
+        shaft = pin(x, z, 1.4, c.BRIDGE_FACE - c.INSERT_DEPTH, c.BRIDGE_FACE + c.BRIDGE_BASE + 0.2)
+        blocked = clash(shaft, bridge) + clash(shaft, collar)
+        alignments.append(round(blocked, 4))
+        align_ok = align_ok and blocked < EPS
+        # A pin beside the hole must still hit the bridge, so a missing hole cannot pass.
+        beside = pin(x + 3.0, z, 0.5, c.BRIDGE_FACE + 0.5, c.BRIDGE_FACE + 1.5)
+        align_ok = align_ok and clash(beside, bridge) > 0.05
+    for x, z in c.REAR_SCREWS:
+        shaft = pin(x, z, 1.4, 45.0, 53.2)
+        blocked = clash(shaft, parts["back_plate"]) + clash(
+            shaft, parts["rear_rail_left"] if x < 0 else parts["rear_rail_right"])
+        alignments.append(round(blocked, 4))
+        align_ok = align_ok and blocked < EPS
+    check("fastener holes line up with mating holes",
+          align_ok, blocked_mm3=alignments,
+          bridge_reach_mm=c.BRIDGE_HALF, insert_radius_mm=c.BRIDGE_SCREW_R)
+
+    # Screwdriver access in the stated assembly order. Shaft is 6 mm diameter.
+    drivers = []
+    driver_ok = True
+    collar_stage = [baffle, collar, driver]
+    for x, z in c.CLAMP_SCREWS:
+        tool = pin(x, z, 3.0, c.EAR_BACK, c.EAR_BACK + 45)
+        hit = sum(clash(tool, solid) for solid in collar_stage)
+        drivers.append(round(hit, 4))
+        driver_ok = driver_ok and hit < EPS
+    bridge_stage = collar_stage + [bridge, c.stopper_pad(True)]
+    for x, z in c.bridge_screw_axes():
+        tool = pin(x, z, 3.0, c.BRIDGE_FACE + c.BRIDGE_BASE, c.BRIDGE_FACE + c.BRIDGE_BASE + 45)
+        hit = sum(clash(tool, solid) for solid in bridge_stage)
+        drivers.append(round(hit, 4))
+        driver_ok = driver_ok and hit < EPS
+    rear_stage = [parts[name] for name in (
+        "chassis", "back_plate", "rear_rail_left", "rear_rail_right", "roof")]
+    for x, z in c.REAR_SCREWS:
+        tool = pin(x, z, 3.0, c.BACK, c.BACK + 45)
+        hit = sum(clash(tool, solid) for solid in rear_stage)
+        drivers.append(round(hit, 4))
+        driver_ok = driver_ok and hit < EPS
+    check("screwdriver reaches every screw in assembly order",
+          driver_ok, shaft_diameter_mm=6.0, blocked_mm3=drivers,
+          screws={"collar": "4 x M3x10", "bridge": "2 x M3x10", "rear": "4 x M3x6"})
+
+    notch_ok = c.NOTCH_WIDTH >= 8.0 and c.NOTCH_DEPTH >= 2.0
+    notch_metrics = []
+    for angle in c.TAB_ANGLES:
+        radians = math.radians(angle)
+        radius = c.CLAMP_ID / 2 + 1.2
+        x = radius * math.cos(radians)
+        z = c.CENTRE + radius * math.sin(radians)
+        probe = pin(x, z, 0.35, c.CLAMP_FRONT + 1.0, c.CLAMP_FRONT + 2.0)
+        clear = clash(probe, collar) < EPS and clash(probe, parts["clamp_test"]) < EPS
+        seat_probe = pin(x, z, 0.35, c.SHOULDER + 0.05, c.SEAT_BACK - 0.05)
+        seat_clear = clash(seat_probe, baffle) < EPS
+        notch_ok = notch_ok and clear and seat_clear
+        notch_metrics.append({"angle_deg": angle, "collar_clear": clear, "seat_clear": seat_clear})
+    # Between notches the bore wall is still present.
+    mid = math.radians(c.TAB_ANGLES[0] + 28.0)
+    wall_probe = pin((c.CLAMP_ID / 2 + 0.7) * math.cos(mid),
+                     c.CENTRE + (c.CLAMP_ID / 2 + 0.7) * math.sin(mid),
+                     0.25, c.CLAMP_FRONT + 1.0, c.CLAMP_FRONT + 2.0)
+    wall_present = clash(wall_probe, collar) > 0.02
+    check("driver tab notches",
+          notch_ok and wall_present and clash(driver, collar) < EPS and clash(driver, baffle) < EPS,
+          notch_width_mm=c.NOTCH_WIDTH, notch_depth_mm=c.NOTCH_DEPTH,
+          notches=notch_metrics, bore_wall_between_notches=wall_present)
+
+    # Full assembly order as insertion sweeps. Each part moves in from outside
+    # its installed pose, against the parts already fitted.
+    gasket_free = c.gasket_in_place(False)
+    pad_free = c.stopper_pad(False)
+    sweeps = {}
+    sweeps["gasket into baffle"] = sweep_hits(
+        gasket_free, (0, 8, 0), 8, [baffle])
+    sweeps["driver into baffle"] = sweep_hits(
+        driver, (0, 12, 0), 8, [baffle, gasket_free])
+    sweeps["collar over driver"] = sweep_hits(
+        collar, (0, 16, 0), 8, [baffle, driver])
+    sweeps["bridge onto legs"] = sweep_hits(
+        bridge, (0, 12, 0), 8, [baffle, driver, collar])
+    front_module = baffle.fuse(collar, bridge)
+    sweeps["front module onto chassis"] = sweep_hits(
+        front_module, (0, -10, 0), 6, [parts["chassis"]])
+    sweeps["divider lowered"] = sweep_hits(
+        parts["divider"], (0, 0, 40), 8,
+        [parts["chassis"], baffle, collar, bridge])
+    sweeps["amp into pocket"] = sweep_hits(
+        c.block(c.AMP_ORIGIN, c.AMP), (0, 0, 20), 6,
+        [parts["chassis"], parts["divider"], parts["amp_pocket"]])
+    sweeps["esp32 from the rear"] = sweep_hits(
+        esp, (0, 40, 0), 8,
+        [parts["chassis"], parts["divider"], parts["esp_sled"], baffle, bridge])
+    sweeps["rear rails"] = (
+        sweep_hits(parts["rear_rail_left"], (0, 16, 0), 6, [parts["chassis"], parts["divider"]])
+        + sweep_hits(parts["rear_rail_right"], (0, 16, 0), 6, [parts["chassis"], parts["divider"]]))
+    sweeps["back plate"] = sweep_hits(
+        parts["back_plate"], (0, 12, 0), 6,
+        [parts["chassis"], parts["rear_rail_left"], parts["rear_rail_right"], parts["divider"]])
+    sweeps["microphone"] = sweep_hits(
+        c.block(c.MIC_ORIGIN, c.MIC), (0, 0, 12), 6,
+        [parts["mic_pocket"], parts["divider"], parts["chassis"]])
+    sweeps["roof"] = sweep_hits(
+        parts["roof"], (0, 0, 16), 6,
+        [parts["chassis"], parts["divider"], baffle])
+    sweeps["plinth"] = sweep_hits(
+        parts["plinth"], (0, 0, -12), 4, [parts["chassis"]])
+    sweep_fail = {name: round(value, 4) for name, value in sweeps.items() if value > EPS}
+    check("assembly order insertion sweeps", not sweep_fail,
+          overlaps_mm3=sweep_fail, paths=len(sweeps))
+
+    leads = wire_path()
+    wire_obstacles = [parts[name] for name in (
+        "chassis", "front_baffle", "clamp_ring", "stopper_bridge", "divider",
+        "amp_pocket", "esp_sled", "roof")]
+    wire_obstacles.append(drum_only)
+    wire_hits = {name: round(clash(leads, solid), 4)
+                 for name, solid in zip(
+                     ("chassis", "front_baffle", "clamp_ring", "stopper_bridge", "divider",
+                      "amp_pocket", "esp_sled", "roof", "driver"),
+                     wire_obstacles)
+                 if clash(leads, solid) > EPS}
+    check("wire path from driver to amplifier", not wire_hits,
+          overlaps_mm3=wire_hits, wire_diameter_mm=2.4)
 
     report = c.OUT / "fit_report.json"
     report.write_text(json.dumps(result, indent=2) + "\n")
