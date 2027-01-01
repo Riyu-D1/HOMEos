@@ -668,14 +668,15 @@ public actor HomeController {
     /// Removes one saved Tapo address (manual or discovered) from the persisted
     /// integration configuration and from the adapter's probe set.
     public func removeTapoHost(id: IntegrationID, host: String) async throws {
-        guard let host = host.trimmingCharacters(in: .whitespacesAndNewlines), TapoAdapter.isValidIPv4(host),
+        let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard TapoAdapter.isValidIPv4(host),
               var integration = integrationCache[id] else {
             throw HomeCoreError.notConfigured("Unknown Tapo address")
         }
-        let manual = Set(TapoAdapter.parseHosts(integration.config["manualHosts"]))
+        var manual = Set(TapoAdapter.parseHosts(integration.config["manualHosts"]))
         manual.remove(host)
         integration.config["manualHosts"] = manual.sorted().joined(separator: ",")
-        let discovered = Set(TapoAdapter.parseHosts(integration.config["tapoDiscoveryHosts"]))
+        var discovered = Set(TapoAdapter.parseHosts(integration.config["tapoDiscoveryHosts"]))
         discovered.remove(host)
         integration.config["tapoDiscoveryHosts"] = discovered.sorted().joined(separator: ",")
         integrationCache[id] = integration

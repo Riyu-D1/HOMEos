@@ -378,7 +378,7 @@ public actor RingLiveViewSession {
         talkRequested = false
         for task in tasks { task.cancel() }
         tasks = []
-        let task = Task { [weak self] in
+        let task = Task { [weak self] () -> Void in
             await self?.performCleanup()
         }
         finishTask = task

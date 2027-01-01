@@ -249,7 +249,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         let empty: RingStoredSession? = nil
         // A failed Keychain deletion must surface: callers may only report a
         // successful sign-out when the stored session is actually gone.
-        try {
+        do {
             try await credentialStore.setValue(empty, for: credentialKey())
         } catch {
             publishHealth(AdapterHealth(state: .degraded, message: "Ring signed out on this iPad, but the Keychain session couldn’t be deleted. Try again."))

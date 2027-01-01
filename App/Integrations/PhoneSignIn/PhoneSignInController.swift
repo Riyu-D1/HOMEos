@@ -154,8 +154,8 @@ final class PhoneSignInController: ObservableObject {
         lastClient = nil
     }
 
-    func handle(_ request: PhoneSignInHTTPRequest, remote: String) async -> Data {
-        let attempt = generation
+    func handle(_ request: PhoneSignInHTTPRequest, remote: String, attempt: Int? = nil) async -> Data {
+        let attempt = attempt ?? generation
         guard var session = self.session else {
             return PhoneSignInPage.message(status: 404, title: "Not found", text: "Not found.")
         }
