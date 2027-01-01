@@ -424,9 +424,9 @@ struct ShellPresentationTests {
         snapshot.adapterHealth[tapoID] = AdapterHealth(state: .offline, message: "offline")
         let rendered = presentation(for: snapshot)
 
-        let tile = try #require(tile(named: "Kitchen Lamp", in: rendered))
-        #expect(tile.availability == .offline)
-        #expect(tile.bodyAction == .detail(.powerUnavailable))
+        let lampTile = try #require(tile(named: "Kitchen Lamp", in: rendered))
+        #expect(lampTile.availability == .offline)
+        #expect(lampTile.bodyAction == .detail(.powerUnavailable))
 
         let detail = try #require(rendered.detailsByDeviceID[SampleHomeData.kitchenLampOn.id])
         #expect(detail.availability == .offline)
