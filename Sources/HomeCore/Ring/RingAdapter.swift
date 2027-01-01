@@ -236,14 +236,29 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         pollingTask?.cancel()
         pollingTask = nil
         started = false
+        // Clear every in-memory account identifier, including the transient
+        // 2FA inputs, before touching the credential store.
+        pendingUsername = nil
+        pendingPassword = nil
+        pendingHardwareID = nil
         storedSession = nil
         contexts = [:]
         commandStateOverrides = [:]
         sessionCreated = false
         sessionCreatedAt = nil
         let empty: RingStoredSession? = nil
-        try await credentialStore.setValue(empty, for: credentialKey())
+        // A failed Keychain deletion must surface: callers may only report a
+        // successful sign-out when the stored session is actually gone.
+        do {
+            try await credentialStore.setValue(empty, for: credentialKey())
+        } catch {
+            publishHealth(AdapterHealth(state: .degraded, message: "Ring signed out on this iPad, but the Keychain session couldn’t be deleted. Try again."))
+            throw error
+        }
         publishHealth(.notConfigured)
+        // Publish a device-less snapshot so cached Ring devices/history vanish
+        // on sign-out rather than lingering as stale tiles.
+        eventBroadcaster.publish(.devicesChanged([]))
     }
 
     public func eventHistory(deviceID: DeviceID, limit: Int = 10) async throws -> [RingEventRecord] {
@@ -308,7 +323,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
                 pendingHardwareID = nil
                 sessionCreated = false
                 sessionCreatedAt = nil
-                publishNativeDegradedHealth()
+                publishPolledReadyHealth()
                 if started {
                     startPollingIfNeeded()
                 }
@@ -341,7 +356,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             try await persist(session: session, expectedEpoch: epoch)
             sessionCreated = false
             sessionCreatedAt = nil
-            publishNativeDegradedHealth()
+            publishPolledReadyHealth()
             if started {
                 startPollingIfNeeded()
             }
@@ -572,7 +587,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     private func publishEventHistoryOutcomeHealth(_ outcome: (eligibleCount: Int, failures: [Error])) -> TimeInterval? {
         if outcome.failures.isEmpty {
             nextPollNotBefore = nil
-            publishNativeDegradedHealth()
+            publishPolledReadyHealth()
             return nil
         }
         return publishEventHistoryFailureHealth(outcome)
@@ -588,7 +603,7 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         let scope = outcome.failures.count == outcome.eligibleCount ? "Ring event history is unavailable" : "Some Ring event history failed"
         publishHealth(AdapterHealth(
             state: state,
-            message: "\(scope); device state remains available, but realtime push and live view are unavailable in the native baseline",
+            message: "\(scope); device state remains available.",
             retryAt: state == .degraded ? nextPollNotBefore : nil,
             affectedCapabilities: [.motionEvents, .dingEvents]
         ))
@@ -612,12 +627,11 @@ public actor RingAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         }.max() ?? 30
     }
 
-    private func publishNativeDegradedHealth() {
-        publishHealth(AdapterHealth(
-            state: .degraded,
-            message: "Ring devices and polled history are available; realtime push and live view are unavailable in the native baseline",
-            affectedCapabilities: [.camera, .motionEvents, .dingEvents]
-        ))
+    /// A healthy inventory/history poll is a healthy adapter, not a
+    /// degradation. Live view is an on-demand feature with its own status and
+    /// must never make healthy polling look broken.
+    private func publishPolledReadyHealth() {
+        publishHealth(AdapterHealth(state: .ready, message: nil))
     }
 
     private func suspendPollingForReauthentication() {

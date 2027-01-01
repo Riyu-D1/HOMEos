@@ -15,9 +15,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
     let startupError: String?
     let integrationSettingsCoordinator: IntegrationSettingsCoordinator?
     let hiveScheduleCoordinator: HiveScheduleCoordinator?
-    let askHomeCoordinator: AskHomeCoordinator
     let ringMediaCoordinator: RingMediaCoordinator
-    let aiProviderSettingsContent: AnyView?
     let diagnosticsContent: DiagnosticsContent
     /// Whether the always-on panel behaviours run: the system idle timer is
     /// disabled and the dark ambient display engages after inactivity. Tests
@@ -29,7 +27,6 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
     @State private var selection: ShellDestination? = .dashboard
     @StateObject private var kioskMonitor = KioskIdleMonitor.productionDefault()
     @State private var selectedDevice: ShellSelectedDevice?
-    @State private var didAttemptInitialAskRestore = false
 
     private var usesAccessibilitySidebarLayout: Bool {
         TileGridLayout.isAccessibilityTextSize(sizeCategory)
@@ -66,6 +63,7 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                         hiveScheduleCoordinator: hiveScheduleCoordinator,
                         ringMediaCoordinator: ringMediaCoordinator,
                         dismiss: {
+                            shellModel.setVisibleDetailDevice(nil)
                             selectedDevice = nil
                         }
                     )
@@ -96,10 +94,15 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                         // on the first touch (docs/research-notes/wake-to-app.md).
                         if state == .ambient {
                             AmbientBrightness.dim()
+                            // A live Ring stream and talk session must stop when
+                            // the panel dims: nobody is watching and the A8 must
+                            // not decode video all night.
+                            NotificationCenter.default.post(name: .homeosRingLiveStopRequested, object: nil)
                         } else {
                             AmbientBrightness.restore()
-                            selectedDevice = nil
-                            selection = .dashboard
+                            // Never reset `selectedDevice` or `selection` here:
+                            // waking must preserve an open sign-in flow or device
+                            // sheet with unsaved edits.
                         }
                     }
                     .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
@@ -110,22 +113,27 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                     }
 
                     if kioskMonitor.state == .ambient {
-                        AmbientOverlayView {
+                        // Presented in its own above-sheets window so an open
+                        // device sheet or sign-in flow is covered and preserved,
+                        // and the waking touch is consumed there instead of
+                        // hitting a control underneath.
+                        AmbientOverlayWindowPresenter {
                             kioskMonitor.userInteracted()
                         }
-                        // A quick fade both ways: gentle enough not to read
-                        // as a mode change on engagement, fast enough that
-                        // dismissal honours the brief's "interaction returns
-                        // immediately to the full dashboard". The animation
-                        // lives on the enclosing ZStack because transitions
-                        // only animate when the value driving them changes on
-                        // a stable ancestor.
-                        .transition(.opacity)
+                        .frame(width: 0, height: 0)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                     }
                 }
             }
             .animation(.easeInOut(duration: 0.3), value: kioskMonitor.state)
             .integrationPresentations(coordinator: integrationSettingsCoordinator)
+            .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+                ringMediaCoordinator.handleMemoryWarning()
+            }
+            .onChange(of: selectedDevice?.id) { deviceID in
+                shellModel.setVisibleDetailDevice(deviceID)
+            }
         }
     }
 
@@ -253,19 +261,9 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                 gridOrientation: gridOrientation,
                 actions: shellModel.actions,
                 opensDetail: openDevice,
-                ringMediaCoordinator: ringMediaCoordinator
+                ringMediaCoordinator: ringMediaCoordinator,
+                openIntegrations: { selection = .integrations }
             )
-            .withAskHomeBar(
-                coordinator: askHomeCoordinator,
-                onShowActivity: {
-                    selection = .activity
-                }
-            )
-            .onAppear {
-                guard !didAttemptInitialAskRestore else { return }
-                didAttemptInitialAskRestore = true
-                _ = askHomeCoordinator.restorePendingConfirmations()
-            }
         case .favourites:
             FavouritesView(
                 presentation: shellModel.presentation.favourites,
@@ -303,13 +301,18 @@ struct ShellRootView<ShellModel: ShellPresentationProviding, DiagnosticsContent:
                 startupMessage: startupMessage,
                 startupError: startupError,
                 isSampleMode: shellModel.isSampleMode,
-                aiProviderSettingsContent: aiProviderSettingsContent,
+                rooms: shellModel.presentation.rooms,
+                actions: shellModel.actions,
                 diagnosticsContent: diagnosticsContent
             )
         }
     }
 
     private func openDevice(_ deviceID: DeviceID) {
+        // Ask for this device's detail before the sheet renders so the first
+        // body evaluation already has it (the live model builds details only
+        // for the visible device).
+        shellModel.setVisibleDetailDevice(deviceID)
         selectedDevice = ShellSelectedDevice(id: deviceID)
     }
 }
@@ -359,9 +362,7 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
     let startupError: String?
     let integrationSettingsCoordinator: IntegrationSettingsCoordinator
     let hiveScheduleCoordinator: HiveScheduleCoordinator
-    let askHomeCoordinator: AskHomeCoordinator
     let ringMediaCoordinator: RingMediaCoordinator
-    let aiProviderSettingsCoordinator: AIProviderSettingsCoordinator
     let diagnosticsContent: DiagnosticsContent
 
     var body: some View {
@@ -371,12 +372,7 @@ struct LiveShellRootContainer<DiagnosticsContent: View>: View {
             startupError: startupError,
             integrationSettingsCoordinator: integrationSettingsCoordinator,
             hiveScheduleCoordinator: hiveScheduleCoordinator,
-            askHomeCoordinator: askHomeCoordinator,
             ringMediaCoordinator: ringMediaCoordinator,
-            aiProviderSettingsContent: AnyView(
-                AIProviderSettingsCoordinatorView(coordinator: aiProviderSettingsCoordinator)
-                    .navigationTitle("AI provider")
-            ),
             diagnosticsContent: diagnosticsContent,
             // The live shell is the dedicated-panel product surface; the
             // owner brief's always-on behaviours are intrinsic to it.

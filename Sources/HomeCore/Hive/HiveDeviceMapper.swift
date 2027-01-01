@@ -47,14 +47,27 @@ enum HiveDeviceMapper {
         let online = linkedProps["online"]?.boolValue ?? props["online"]?.boolValue ?? false
         var capabilities: [Capability] = [.connectivity(ConnectivityCapability())]
         var values: [StateKey: StateValue] = [.online: .bool(online)]
+        var metadata: [String: String] = [
+            "hive.productID": productID,
+            "hive.productType": type
+        ]
 
         switch type {
         case "heating", "trvcontrol":
             let minimum = props["minHeat"]?.doubleValue.map { temperatureToCelsius($0, unit: temperatureUnit) } ?? 5
             let maximum = props["maxHeat"]?.doubleValue.map { temperatureToCelsius($0, unit: temperatureUnit) } ?? 32
-            capabilities.append(.thermostat(ThermostatCapability(minimumCelsius: minimum, maximumCelsius: maximum)))
-            if hasCapability(props, "BOOST") {
-                capabilities.append(.heatingBoost(HeatingBoostCapability(maximumMinutes: 360, minimumCelsius: minimum, maximumCelsius: maximum)))
+            let validTemperatureRange = DeviceCapabilityBounds.isValidIncreasing(minimum, maximum)
+            if validTemperatureRange {
+                capabilities.append(.thermostat(ThermostatCapability(minimumCelsius: minimum, maximumCelsius: maximum)))
+                if hasCapability(props, "BOOST") {
+                    capabilities.append(.heatingBoost(HeatingBoostCapability(maximumMinutes: 360, minimumCelsius: minimum, maximumCelsius: maximum)))
+                }
+            } else {
+                // Preserve the capability so the detail surface can show an
+                // explicit unavailable control; the UI never constructs a
+                // slider from these invalid bounds.
+                capabilities.append(.thermostat(ThermostatCapability(minimumCelsius: minimum, maximumCelsius: maximum)))
+                metadata["homeos.capabilityUnavailable.thermostat"] = "The heating zone reported an invalid temperature range."
             }
             if type == "heating", let autoBoost = props["autoBoost"]?.objectValue {
                 capabilities.append(.heatOnDemand(HeatOnDemandCapability()))
@@ -98,7 +111,12 @@ enum HiveDeviceMapper {
             capabilities.append(.brightness(BrightnessCapability(minimumPercent: 1, maximumPercent: 100)))
             if type != "warmwhitelight" {
                 let range = colourTemperatureRange(props: props)
-                capabilities.append(.colorTemperature(ColorTemperatureCapability(minimumKelvin: range.minimum, maximumKelvin: range.maximum)))
+                if DeviceCapabilityBounds.isValidIncreasing(range.minimum, range.maximum) {
+                    capabilities.append(.colorTemperature(ColorTemperatureCapability(minimumKelvin: range.minimum, maximumKelvin: range.maximum)))
+                } else {
+                    capabilities.append(.colorTemperature(ColorTemperatureCapability(minimumKelvin: range.minimum, maximumKelvin: range.maximum)))
+                    metadata["homeos.capabilityUnavailable.colorTemperature"] = "This light reported an invalid colour-temperature range."
+                }
             }
             if type == "colourtuneablelight" {
                 capabilities.append(.colorHSV(ColorHSVCapability()))
@@ -152,10 +170,6 @@ enum HiveDeviceMapper {
             values[.signalStrength] = .int(signal)
         }
 
-        var metadata: [String: String] = [
-            "hive.productID": productID,
-            "hive.productType": type
-        ]
         if let linkedID = linkedDevice?["id"]?.stringValue {
             metadata["hive.deviceID"] = linkedID
         }
@@ -242,7 +256,7 @@ enum HiveDeviceMapper {
     private static func colourTemperatureRange(props: JSONValue) -> (minimum: Int, maximum: Int) {
         let minimum = props["colourTemperature"]?["min"]?.intValue ?? 2700
         let maximum = props["colourTemperature"]?["max"]?.intValue ?? 6500
-        return (minimum, max(maximum, minimum))
+        return (minimum, maximum)
     }
 
     private static func temperatureToCelsius(_ value: Double, unit: String) -> Double {

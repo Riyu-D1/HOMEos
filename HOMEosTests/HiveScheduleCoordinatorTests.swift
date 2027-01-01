@@ -482,4 +482,47 @@ struct HiveScheduleCoordinatorTests {
         #expect(verification.kind == .verificationFailed)
         #expect(verification.writeOutcomeCopy.contains("did not store the exact reviewed replacement"))
     }
+
+    @Test("A week changed in Hive since editing began is rejected without overwriting it")
+    func conflictRejectsReplacementAndKeepsNewerWeek() async throws {
+        let original = makeHiveScheduleTestFixture(targetCelsius: 20)
+        var newerDays = original.days
+        for day in HiveScheduleDay.allCases {
+            newerDays[day] = newerDays[day]?.map { slot in
+                HiveScheduleSlot(startMinute: slot.startMinute, value: .heating(targetCelsius: 22.0))
+            }
+        }
+        let newer = try HiveWeeklySchedule(kind: .heating, timeZoneIdentifier: "Europe/London", days: newerDays)
+
+        let backend = FakeHiveScheduleBackend(schedules: [.heating: original])
+        let editor = makeEditor(backend: backend)
+        await editor.load()
+        editor.startEditing()
+        let slotID = try #require(editor.state.draft?.days[.monday]?.first?.id)
+        editor.updateHeatingTarget(day: .monday, slotID: slotID, delta: 0.5)
+        #expect(editor.reviewReplacement())
+
+        // Someone else (the Hive app) saves a different week while the editor
+        // is open, so the week the edit began from is no longer what Hive holds.
+        await backend.setStoredSchedule(newer)
+
+        let confirmation = try #require(editor.requestReplacementConfirmation())
+        await editor.confirmReplacement(id: confirmation.id)
+
+        guard case .failed(let failure) = editor.state.saveState else {
+            Issue.record("Expected a conflict failure")
+            return
+        }
+        #expect(failure.kind == .conflict)
+        #expect(failure.title == "Schedule changed in Hive")
+        #expect(editor.state.editorMode == .reviewing)
+        // Nothing was written and the newer Hive week is untouched.
+        let replacements = await backend.replacements
+        #expect(replacements.isEmpty)
+        let stored = await backend.storedSchedule(kind: .heating)
+        #expect(stored == newer)
+        // The last confirmed week shown beside the review is still the week
+        // that was loaded, not the newer remote week.
+        #expect(editor.state.originalSchedule == original)
+    }
 }

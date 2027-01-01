@@ -150,10 +150,17 @@ struct HiveScheduleEditorView: View {
             .frame(maxWidth: 820, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
+        .background(ImmediateScrollTouches())
     }
 
     @ViewBuilder
     private func loadedContent(availableWidth: CGFloat) -> some View {
+        // Primary schedule actions sit above the facts and the 7-day list so
+        // they are reachable without scrolling past the whole week.
+        if coordinator.state.editorMode == .viewing {
+            scheduleActions
+        }
+
         if let presentation = coordinator.state.originalPresentation {
             HiveScheduleFactsView(presentation: presentation)
         }
@@ -210,34 +217,37 @@ struct HiveScheduleEditorView: View {
             if let presentation = coordinator.state.originalPresentation {
                 HiveScheduleWeekView(presentation: presentation)
             }
+        }
+    }
 
-            VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
-                if coordinator.state.readOnly {
-                    Text("Editing is unavailable because this sample schedule is read-only.")
-                        .font(.footnote)
-                        .foregroundColor(Theme.Colors.textSecondary.color)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Button {
-                        coordinator.startEditing()
-                    } label: {
-                        DeviceDetailButtonLabel("Edit week", systemName: nil)
-                    }
-                    .buttonStyle(.homeosDetail(.primary))
-                    .disabled(coordinator.state.isSaving)
-                    .accessibilityIdentifier("hiveSchedule.edit")
-
-                    Button {
-                        Task {
-                            await coordinator.load()
-                        }
-                    } label: {
-                        DeviceDetailButtonLabel("Reload latest schedule", systemName: SymbolCatalog.status.refresh.activeName)
-                    }
-                    .buttonStyle(.homeosDetail(.normal))
-                    .disabled(coordinator.state.isSaving)
-                    .accessibilityIdentifier("hiveSchedule.reload")
+    @ViewBuilder
+    private var scheduleActions: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.controlRow) {
+            if coordinator.state.readOnly {
+                Text("Editing is unavailable because this sample schedule is read-only.")
+                    .font(.footnote)
+                    .foregroundColor(Theme.Colors.textSecondary.color)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Button {
+                    coordinator.startEditing()
+                } label: {
+                    DeviceDetailButtonLabel("Edit week", systemName: nil)
                 }
+                .buttonStyle(.homeosDetail(.primary))
+                .disabled(coordinator.state.isSaving)
+                .accessibilityIdentifier("hiveSchedule.edit")
+
+                Button {
+                    Task {
+                        await coordinator.load()
+                    }
+                } label: {
+                    DeviceDetailButtonLabel("Reload latest schedule", systemName: SymbolCatalog.status.refresh.activeName)
+                }
+                .buttonStyle(.homeosDetail(.normal))
+                .disabled(coordinator.state.isSaving)
+                .accessibilityIdentifier("hiveSchedule.reload")
             }
         }
     }

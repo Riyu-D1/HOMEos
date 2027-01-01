@@ -22,6 +22,7 @@ struct DeviceDetailView: View {
     let events: [DeviceDetailEvent]
     let executionState: DeviceDetailExecutionState
     let formatters: DeviceDetailFormatters
+    let availability: DeviceAvailability
     let now: Date
     let onPropose: (DeviceCommandProposal) -> Void
     /// Adapter-specific Hive schedule entries already filtered through the
@@ -52,6 +53,9 @@ struct DeviceDetailView: View {
     /// knowledge of Ring helpers or media backends.
     let additionalMediaContent: AnyView?
     let footer: String?
+    /// Incremented by the shell whenever an unconfirmed proposal must roll
+    /// back (dismissed confirmation, abandoned sheet).
+    let rollbackToken: Int
     @Environment(\.sizeCategory) private var sizeCategory
 
     @Environment(\.colorScheme) private var colorScheme
@@ -68,6 +72,7 @@ struct DeviceDetailView: View {
         events: [DeviceDetailEvent] = [],
         executionState: DeviceDetailExecutionState = .idle,
         formatters: DeviceDetailFormatters = .default,
+        availability: DeviceAvailability = .current,
         now: Date = Date(),
         onPropose: @escaping (DeviceCommandProposal) -> Void,
         scheduleEntries: [HiveScheduleEntry] = [],
@@ -78,7 +83,8 @@ struct DeviceDetailView: View {
         onRetryFailure: (() -> Void)? = nil,
         onDismissFailure: (() -> Void)? = nil,
         additionalMediaContent: AnyView? = nil,
-        footer: String? = nil
+        footer: String? = nil,
+        rollbackToken: Int = 0
     ) {
         self.device = device
         self.roomName = roomName
@@ -86,6 +92,7 @@ struct DeviceDetailView: View {
         self.events = events
         self.executionState = executionState
         self.formatters = formatters
+        self.availability = availability
         self.now = now
         self.onPropose = onPropose
         self.scheduleEntries = scheduleEntries
@@ -97,6 +104,7 @@ struct DeviceDetailView: View {
         self.onDismissFailure = onDismissFailure
         self.additionalMediaContent = additionalMediaContent
         self.footer = footer
+        self.rollbackToken = rollbackToken
     }
 
     private var sections: [DeviceDetailSectionPlan] {
@@ -163,8 +171,10 @@ struct DeviceDetailView: View {
                                 onPresentAutomationEditor: { draft in
                                     automationEditorDraft = draft
                                 },
-                                onPresentAutomationDeletion: onPresentAutomationDeletion
+                                onPresentAutomationDeletion: onPresentAutomationDeletion,
+                                rollbackToken: rollbackToken
                             )
+                            .disabled(!availability.canControl)
                             .id("control.\(section.id)")
                         }
                     }
@@ -300,8 +310,44 @@ struct DeviceDetailView: View {
         return parts.joined(separator: " · ")
     }
 
+    private var unifiedAvailabilityPresentation: DeviceAvailabilityPresentation {
+        let age = DeviceDetailPresentation.coarseAge(from: device.state.updatedAt, to: now)
+        switch availability {
+        case .current:
+            return DeviceDetailPresentation.availability(device: device, now: now)
+        case .offline:
+            return DeviceAvailabilityPresentation(
+                level: .offline,
+                title: "Offline",
+                detail: "Controls are unavailable while \(device.name) is offline. Last update \(age).",
+                symbolName: SymbolCatalog.status.connectivityOffline.activeName
+            )
+        case .stale:
+            return DeviceAvailabilityPresentation(
+                level: .stale,
+                title: "May be stale",
+                detail: "Last updated \(age). Controls stay unavailable until a fresh value arrives.",
+                symbolName: SymbolCatalog.status.staleHistoryDelayed.activeName
+            )
+        case .unknown:
+            return DeviceAvailabilityPresentation(
+                level: .unknown,
+                title: "Availability unknown",
+                detail: "Controls stay unavailable until \(device.name) reports a confirmed connection.",
+                symbolName: SymbolCatalog.status.unknownFallback.activeName
+            )
+        case .unsupported:
+            return DeviceAvailabilityPresentation(
+                level: .unknown,
+                title: "Unsupported integration",
+                detail: "This integration or device is not supported by HOMEos.",
+                symbolName: SymbolCatalog.status.criticalUnsupported.activeName
+            )
+        }
+    }
+
     private var availabilityBanner: some View {
-        let availability = DeviceDetailPresentation.availability(device: device, now: now)
+        let availability = unifiedAvailabilityPresentation
         return HStack(alignment: .top, spacing: Theme.Spacing.controlRow) {
             Image(systemName: availability.symbolName)
                 .font(.title3)

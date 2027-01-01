@@ -16,6 +16,9 @@ protocol PhoneSignInListening: AnyObject {
 final class NWPhoneSignInListener: PhoneSignInListening {
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "homeos.phone-signin")
+    /// Connections currently being served. Cancelling the listener does not
+    /// necessarily tear down in-flight requests, so `stop()` cancels each.
+    private var activeConnections: [NWConnection] = []
 
     func start(handler: @escaping @MainActor (PhoneSignInHTTPRequest, String) async -> Data) async throws -> UInt16 {
         let listener = try NWListener(using: .tcp, on: .any)
@@ -49,12 +52,25 @@ final class NWPhoneSignInListener: PhoneSignInListening {
         listener?.newConnectionHandler = nil
         listener?.cancel()
         listener = nil
+        let connections = activeConnections
+        activeConnections = []
+        for connection in connections { connection.cancel() }
     }
 
     private func accept(_ connection: NWConnection, handler: @escaping @MainActor (PhoneSignInHTTPRequest, String) async -> Data) {
         guard case .hostPort(let host, _) = connection.endpoint, let remote = Self.privateIPv4(host) else {
             connection.cancel()
             return
+        }
+        activeConnections.append(connection)
+        connection.stateUpdateHandler = { [weak self, weak connection] state in
+            switch state {
+            case .failed, .cancelled:
+                guard let self, let connection else { return }
+                self.activeConnections.removeAll { $0 === connection }
+            default:
+                break
+            }
         }
         connection.start(queue: queue)
         receive(on: connection, buffer: Data(), remote: remote, handler: handler)
@@ -86,6 +102,13 @@ final class NWPhoneSignInListener: PhoneSignInListening {
 
     private static func respond(_ data: Data, on connection: NWConnection) {
         connection.send(content: data, completion: .contentProcessed { _ in connection.cancel() })
+    }
+
+    /// The listener is bound to `.any` on TCP; callers must present only a
+    /// private address. `privateIPv4` is the single source of that policy.
+    static func isPrivateIPv4(_ address: String) -> Bool {
+        guard let ip = IPv4Address(address) else { return false }
+        return privateIPv4(.ipv4(ip)) != nil
     }
 
     /// Only RFC 1918 and link-local IPv4 peers are served.

@@ -2,6 +2,17 @@ import CoreGraphics
 import Foundation
 import HomeCore
 
+public extension Notification.Name {
+    /// Posted when the kiosk ambient display engages. Ring live view must stop
+    /// immediately rather than continuing to stream behind the dark overlay.
+    static let homeosRingLiveStopRequested = Notification.Name("homeos.ring.liveView.stopRequested")
+    /// Posted on UIKit memory warnings so media caches can evict.
+    static let homeosMemoryWarning = Notification.Name("homeos.memoryWarning")
+    /// Posted when a Ring live view starts so any recording playback stops
+    /// before the stream begins (and vice versa).
+    static let homeosRingLiveStarted = Notification.Name("homeos.ring.liveView.started")
+}
+
 /// Narrow adapter-specific Ring media surface used by the app-model layer.
 ///
 /// This protocol deliberately exposes only the three media/history helper

@@ -66,14 +66,19 @@ public enum StateValue: Hashable, Codable, Sendable {
 
 public struct DeviceState: Hashable, Codable, Sendable {
     public var values: [StateKey: StateValue]
+    /// When the state values last actually changed.
     public var updatedAt: Date
+    /// When the source last confirmed the values, even if unchanged.
+    /// Optional so persisted snapshots written before this field decode cleanly.
+    public var observedAt: Date?
     public var isReachable: Bool
     public var isStale: Bool
     public var source: String?
 
-    public init(values: [StateKey: StateValue] = [:], updatedAt: Date = Date(), isReachable: Bool = true, isStale: Bool = false, source: String? = nil) {
+    public init(values: [StateKey: StateValue] = [:], updatedAt: Date = Date(), isReachable: Bool = true, isStale: Bool = false, source: String? = nil, observedAt: Date? = nil) {
         self.values = values
         self.updatedAt = updatedAt
+        self.observedAt = observedAt
         self.isReachable = isReachable
         self.isStale = isStale
         self.source = source

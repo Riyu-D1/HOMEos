@@ -8,24 +8,51 @@ import HomeCore
 /// icon theatre or fake camera frame is substituted.
 struct RingCameraTileMediaContent: View {
     let state: RingSnapshotMediaState
+    let ageSeconds: TimeInterval?
     let secondaryTextColor: Color
 
+    /// Fixed height so loading or missing snapshots never resize the tile and
+    /// shift its neighbours.
+    static let mediaHeight: CGFloat = 104
+
     var body: some View {
-        if let snapshot = state.image {
-            VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent / 2) {
+        VStack(alignment: .leading, spacing: Theme.Spacing.headerToContent / 2) {
+            if let snapshot = state.image {
                 Image(decorative: snapshot.image, scale: 1.0, orientation: .up)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .frame(maxWidth: .infinity, idealHeight: 104, maxHeight: 104)
+                    .frame(maxWidth: .infinity, minHeight: Self.mediaHeight, maxHeight: Self.mediaHeight)
                     .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous))
                     .accessibilityHidden(true)
-
-                snapshotCaption(snapshot: snapshot)
-                    .font(.footnote)
-                    .foregroundColor(secondaryTextColor)
-                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                    .fill(secondaryTextColor.opacity(0.12))
+                    .frame(maxWidth: .infinity, minHeight: Self.mediaHeight, maxHeight: Self.mediaHeight)
+                    .overlay(
+                        Image(systemName: state.isLoading ? "arrow.triangle.2.circlepath" : "camera")
+                            .foregroundColor(secondaryTextColor.opacity(0.7))
+                    )
+                    .accessibilityHidden(true)
             }
+            captionLine
+                .font(.footnote)
+                .foregroundColor(secondaryTextColor)
+                .lineLimit(1)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var captionLine: some View {
+        if let snapshot = state.image {
+            snapshotCaption(snapshot: snapshot)
+        } else if state.isLoading {
+            Text("Checking snapshot…")
+        } else if state.failure != nil {
+            Text("Snapshot unavailable")
+        } else {
+            Text("No snapshot yet")
         }
     }
 
@@ -36,7 +63,7 @@ struct RingCameraTileMediaContent: View {
         } else if state.failure != nil {
             Text("Refresh failed · may be stale")
         } else {
-            Text("Fetched ") + Text(snapshot.fetchedAt, style: .time) + Text(" · capture time unknown · not live")
+            Text("Fetched ") + Text(snapshot.fetchedAt, style: .time) + Text(" · \(RingMediaPresentation.snapshotAgeCopy(age: ageSeconds)) · not live")
         }
     }
 }
@@ -61,6 +88,7 @@ struct RingCameraDeviceTileView: View {
                 return AnyView(
                     RingCameraTileMediaContent(
                         state: state,
+                        ageSeconds: mediaCoordinator.snapshotAge(for: tile.device.id),
                         secondaryTextColor: secondaryTextColor
                     )
                 )

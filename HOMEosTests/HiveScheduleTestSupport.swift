@@ -157,6 +157,15 @@ actor FakeHiveScheduleBackend: HiveScheduleBackend {
         replacements.append(Replacement(deviceID: device.id, schedule: validated))
         return refreshedDeviceOverride ?? device
     }
+
+    /// Guarded replacement mirrors the adapter: the write is rejected before
+    /// anything is stored when the week Hive currently holds no longer matches
+    /// the week the edit began from.
+    func replaceSchedule(device: Device, with schedule: HiveWeeklySchedule, original: HiveWeeklySchedule) async throws -> Device {
+        let current = schedules[original.kind] ?? original
+        guard current == original else { throw HiveScheduleConflictError() }
+        return try await replaceSchedule(device: device, with: schedule)
+    }
 }
 
 struct HiveScheduleVerificationTestError: Error, CustomStringConvertible, Equatable, Sendable {

@@ -212,6 +212,35 @@ public final class HomeStore: ObservableObject {
         await refreshSnapshotsNow()
     }
 
+    // MARK: - Room management
+
+    /// Creates a room through the authoritative `HomeController` room API and
+    /// refreshes the published snapshot. Nothing is mutated optimistically: the
+    /// UI only shows the room once the controller confirms it.
+    @discardableResult
+    public func createRoom(named name: String) async throws -> Room {
+        let room = try await controller.createRoom(name: name)
+        await refreshSnapshotsNow()
+        return room
+    }
+
+    @discardableResult
+    public func renameRoom(id: RoomID, to name: String) async throws -> Room {
+        let room = try await controller.renameRoom(id: id, to: name)
+        await refreshSnapshotsNow()
+        return room
+    }
+
+    public func deleteRoom(id: RoomID) async throws {
+        try await controller.deleteRoom(id: id)
+        await refreshSnapshotsNow()
+    }
+
+    public func assignDevice(_ deviceID: DeviceID, to roomID: RoomID?) async throws {
+        try await controller.assignDevice(deviceID, to: roomID)
+        await refreshSnapshotsNow()
+    }
+
     public func refreshIntegration(id: IntegrationID) async throws {
         try await controller.refreshIntegration(id: id)
         await refreshSnapshotsNow()
@@ -280,6 +309,12 @@ public final class HomeStore: ObservableObject {
     public func automationAdapter(for deviceID: DeviceID) async throws -> any DeviceAutomationControllingAdapter {
         guard let device = devices.first(where: { $0.id == deviceID }) else {
             throw HomeCoreError.deviceUnavailable("Unknown device \(deviceID.rawValue)")
+        }
+        guard DeviceAvailability.resolve(
+            device: device,
+            adapterHealth: adapterHealth[device.integrationID]
+        ).canControl else {
+            throw HomeCoreError.deviceUnavailable("Device is not available in the current HomeStore snapshot")
         }
         guard let adapter = await controller.adapter(id: device.integrationID) else {
             throw HomeCoreError.notConfigured("No adapter registered for \(device.integrationID.rawValue)")
@@ -418,7 +453,11 @@ public final class HomeStore: ObservableObject {
             return .duplicate(existing)
         }
 
-        guard let device = devices.first(where: { $0.id == deviceID }) else {
+        guard let device = devices.first(where: { $0.id == deviceID }),
+              DeviceAvailability.resolve(
+                  device: device,
+                  adapterHealth: adapterHealth[device.integrationID]
+              ).canControl else {
             let error = makeCommandError(
                 key: key,
                 command: command,

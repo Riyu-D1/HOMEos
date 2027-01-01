@@ -240,6 +240,15 @@ public actor RingMediaService {
         await cache.removeAll()
     }
 
+    /// Evicts compressed sources, cached history and off-screen thumbnails on
+    /// a UIKit memory warning. Visible tile thumbnails survive so the screen
+    /// does not flicker; everything else refetches lazily when needed.
+    public func handleMemoryWarning(keepingThumbnailDeviceIDs: Set<DeviceID>) async {
+        histories.removeAll()
+        historyOrder.removeAll()
+        await cache.evictForMemoryWarning(keepingThumbnailDeviceIDs: keepingThumbnailDeviceIDs)
+    }
+
     func cacheStatistics() async -> RingMediaCache.Statistics {
         await cache.statistics()
     }

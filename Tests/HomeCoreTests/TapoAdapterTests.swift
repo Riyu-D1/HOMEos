@@ -57,6 +57,21 @@ actor TapoKlapSmartFixtureDevice {
     private var childComponentListMalformed = false
     private var networkFailureEnabled = false
     private var rejectedHosts: Set<String> = []
+    /// Simulates a lost response after the device already applied the add:
+    /// the rule is stored but the reply carries no rule id.
+    private var loseNextAddScheduleRuleResponse = false
+
+    func setLoseNextAddScheduleRuleResponse() {
+        loseNextAddScheduleRuleResponse = true
+    }
+
+    /// Simulates an add whose reply carried no id and that never reached the
+    /// device's rule list, so reconciliation cannot adopt anything.
+    private var rejectNextAddScheduleRuleWithoutStoring = false
+
+    func setRejectAddScheduleRuleWithoutStoring() {
+        rejectNextAddScheduleRuleWithoutStoring = true
+    }
 
     init(credentials: TapoCredentials, personality: Personality = .bulb) {
         self.credentials = credentials
@@ -197,11 +212,22 @@ actor TapoKlapSmartFixtureDevice {
             return scheduleRulesResponse()
         case "add_schedule_rule":
             guard let params else { return nil }
+            if rejectNextAddScheduleRuleWithoutStoring {
+                rejectNextAddScheduleRuleWithoutStoring = false
+                recordAutomationRequest(method: method, params: params)
+                return nil
+            }
             var ruleObject = params.objectValue ?? [:]
             let id = "S\(scheduleRules.count + 1)"
             ruleObject["id"] = .string(id)
             scheduleRules.append(.object(ruleObject))
             recordAutomationRequest(method: method, params: params)
+            if loseNextAddScheduleRuleResponse {
+                loseNextAddScheduleRuleResponse = false
+                // The device applied the rule, but the reply was lost: no id
+                // is returned, so the client cannot know whether it landed.
+                return nil
+            }
             return .object(["id": .string(id)])
         case "edit_schedule_rule":
             guard let params, let id = params["id"]?.stringValue else { return nil }
@@ -717,12 +743,12 @@ struct TapoAdapterTests {
                                          deviceModel: "P300", deviceID: "fixture-strip-id", encryptionType: .klap, loginVersion: 2)
         let discovery = MutableTapoDiscovery(endpoints: [first])
         let instance = IntegrationInstance(id: "tapo-merge", kind: .tapo, displayName: "Fixture",
-                                           config: ["manualHosts": "192.0.2.33"])
+                                           config: ["manualHosts": "192.168.1.33"])
         let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client,
                                   savedHosts: ["192.0.2.32"], unicastDiscovery: { await discovery.probe($0) },
                                   discoveryProvider: { await discovery.discover() })
         try await adapter.start()
-        #expect(Set(await discovery.probeHosts) == ["192.0.2.32", "192.0.2.33"])
+        #expect(Set(await discovery.probeHosts) == ["192.0.2.32", "192.168.1.33"])
         await adapter.pollTick()
         #expect(await discovery.broadcastCount == 1)
         await discovery.setEndpoints([second])
@@ -761,7 +787,7 @@ struct TapoAdapterTests {
                                   unicastDiscovery: { await discovery.probe($0) }, discoveryProvider: { await discovery.discover() })
         await controller.registerAdapter(adapter)
         try await adapter.start()
-        try await controller.addTapoManualHost(id: instance.id, host: "192.0.2.31")
+        try await controller.addTapoManualHost(id: instance.id, host: "192.168.1.31")
         for _ in 0..<100 {
             let persisted = try await persistence.integrations().first
             if persisted?.config["tapoDiscoveryHosts"]?.contains(endpoint.host) == true,
@@ -769,7 +795,7 @@ struct TapoAdapterTests {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         let persisted = try #require(try await persistence.integrations().first)
-        #expect(persisted.config["manualHosts"] == "192.0.2.31")
+        #expect(persisted.config["manualHosts"] == "192.168.1.31")
         #expect(persisted.config["tapoDiscoveryHosts"]?.contains(endpoint.host) == true)
         #expect(try await persistence.devices().first?.metadata["host"] == endpoint.host)
         await controller.stop()
@@ -777,7 +803,7 @@ struct TapoAdapterTests {
         let restored = TapoAdapter(instance: persisted, credentialStore: store, httpClient: client,
                                    unicastDiscovery: { await discovery.probe($0) }, discoveryProvider: { [] })
         try await restored.start()
-        #expect(Set(await discovery.probeHosts).isSuperset(of: [endpoint.host, "192.0.2.31"]))
+        #expect(Set(await discovery.probeHosts).isSuperset(of: [endpoint.host, "192.168.1.31"]))
         #expect(await restored.healthSnapshot.state == .degraded)
         await restored.stop()
     }
@@ -814,6 +840,22 @@ struct TapoAdapterTests {
         #expect(TapoAdapter.isValidIPv4("192.168.1.23"))
         #expect(!TapoAdapter.isValidIPv4("192.168.1.256"))
         #expect(!TapoAdapter.isValidIPv4("https://192.168.1.23"))
+        // Manual addresses are LAN-only: RFC1918, loopback and link-local pass.
+        #expect(TapoAdapter.isValidManualIPv4("10.0.0.5"))
+        #expect(TapoAdapter.isValidManualIPv4("172.16.0.9"))
+        #expect(TapoAdapter.isValidManualIPv4("172.31.255.1"))
+        #expect(TapoAdapter.isValidManualIPv4("192.168.1.33"))
+        #expect(TapoAdapter.isValidManualIPv4("127.0.0.1"))
+        #expect(TapoAdapter.isValidManualIPv4("169.254.10.20"))
+        // Public or non-private addresses are rejected before any probe.
+        #expect(!TapoAdapter.isValidManualIPv4("172.15.0.1"))
+        #expect(!TapoAdapter.isValidManualIPv4("172.32.0.1"))
+        #expect(!TapoAdapter.isValidManualIPv4("8.8.8.8"))
+        #expect(!TapoAdapter.isValidManualIPv4("192.169.1.1"))
+        #expect(!TapoAdapter.isValidManualIPv4("169.253.1.1"))
+        #expect(!TapoAdapter.isValidManualIPv4("fe80::1"))
+        #expect(!TapoAdapter.isValidManualIPv4("tapo.local"))
+        #expect(TapoAdapter.parseHosts("192.168.1.5, 8.8.8.8; 10.0.0.2\nnot-an-ip") == ["192.168.1.5", "10.0.0.2"])
     }
 
     @Test func adapterDiscoversFixtureBulbAndRefreshesState() async throws {
@@ -1495,7 +1537,7 @@ struct TapoAdapterTests {
         await adapter.stop()
     }
 
-    @Test func countdownReplacementUsesRemoveAllThenAddAndCanBeEdited() async throws {
+    @Test func countdownReplacementValidatesThenEditsExistingTimer() async throws {
         let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
         let server = TapoKlapSmartFixtureDevice(credentials: credentials)
         let (adapter, _) = try await makeAdapter(server: server)
@@ -1519,9 +1561,7 @@ struct TapoAdapterTests {
         #expect(await server.countdownRules.isEmpty)
 
         let requests = await server.automationRequests
-        let removeIndex = try #require(requests.firstIndex(where: { $0["method"]?.stringValue == "remove_countdown_rules" }))
         let addIndex = try #require(requests.firstIndex(where: { $0["method"]?.stringValue == "add_countdown_rule" }))
-        #expect(removeIndex < addIndex)
         let addParams = try #require(requests[addIndex]["params"])
         #expect(addParams["delay"] == .number(90))
         #expect(addParams["enable"] == .bool(true))
@@ -1529,6 +1569,21 @@ struct TapoAdapterTests {
         let editParams = try #require(requests.first(where: { $0["method"]?.stringValue == "edit_countdown_rule" })?["params"])
         #expect(editParams["id"] == .string("C1"))
         #expect(editParams["delay"] == .number(120))
+
+        // Replacing with an existing timer present must edit it in place and
+        // only remove extra timers after the edit succeeds, never remove all first.
+        let replaced = try await adapter.replaceCountdownTimer(
+            delaySeconds: 45,
+            desiredStates: ["on": .bool(false)],
+            deviceID: device.id
+        )
+        #expect(replaced.id == "C1")
+        #expect(await server.countdownRules.count == 1)
+        let laterRequests = Array(await server.automationRequests.dropFirst(requests.count))
+        let replaceEditIndex = try #require(laterRequests.firstIndex(where: { $0["method"]?.stringValue == "edit_countdown_rule" }))
+        let replaceEditParams = try #require(laterRequests[replaceEditIndex]["params"])
+        #expect(replaceEditParams["id"] == .string("C1"))
+        #expect(replaceEditParams["delay"] == .number(45))
         await adapter.stop()
     }
 
@@ -1596,5 +1651,101 @@ struct TapoAdapterTests {
         await adapter.stop()
     }
 
+    @Test func lostAddScheduleRuleResponseReconcilesWithoutReplayingTheAdd() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let device = try #require(try await adapter.discoverDevices().first)
+        let before = await server.scheduleRules.count
 
+        await server.setLoseNextAddScheduleRuleResponse()
+        let proposed = DeviceScheduleRule(
+            time: .clock(hour: 21, minute: 15),
+            repeatDays: .weekdays,
+            desiredStates: ["on": .bool(false)]
+        )
+        let added = try await adapter.addScheduleRule(proposed, deviceID: device.id)
+
+        // The add reached the device even though no id came back: the adapter
+        // re-reads the rule list and adopts the device-assigned id instead of
+        // replaying a non-idempotent add.
+        #expect(added.id == "S2")
+        #expect(await server.scheduleRules.count == before + 1)
+        let methods = await server.plaintextMethods
+        #expect(methods.filter { $0 == "add_schedule_rule" }.count == 1)
+        #expect(methods.contains("get_schedule_rules"))
+        await adapter.stop()
+    }
+
+    @Test func lostAddScheduleRuleThatDidNotLandThrowsWithoutRetrying() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "tapo-password")
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let (adapter, _) = try await makeAdapter(server: server)
+        try await adapter.start()
+        let device = try #require(try await adapter.discoverDevices().first)
+        let before = await server.scheduleRules.count
+
+        // The reply is lost and a re-read finds no matching rule (simulated by
+        // reconciling against a list that never received the rule): the
+        // original error surfaces, and the add is never sent twice.
+        await server.setRejectAddScheduleRuleWithoutStoring()
+        let proposed = DeviceScheduleRule(
+            time: .clock(hour: 22, minute: 0),
+            repeatDays: .weekdays,
+            desiredStates: ["on": .bool(false)]
+        )
+        do {
+            _ = try await adapter.addScheduleRule(proposed, deviceID: device.id)
+            Issue.record("An ambiguous add with no stored rule must not report success")
+        } catch {
+        }
+        #expect(await server.scheduleRules.count == before)
+        let methods = await server.plaintextMethods
+        #expect(methods.filter { $0 == "add_schedule_rule" }.count == 1)
+        await adapter.stop()
+    }
+
+    @Test func removingSavedTapoHostUpdatesPersistenceAndStopsProbingIt() async throws {
+        let credentials = TapoCredentials(username: "fixture@example.com", password: "fixture-password")
+        let store = InMemoryCredentialStore()
+        try await store.setValue(credentials, for: .integration(.tapo, account: "default", kind: "cloud-credentials"))
+        let persistence = try PersistenceController()
+        let instance = IntegrationInstance(id: "tapo-remove-host", kind: .tapo, displayName: "Fixture")
+        try await persistence.saveIntegration(instance)
+        let controller = HomeController(persistence: persistence, credentialStore: store)
+        try await controller.start()
+        let endpoint = TapoDiscoveredDevice(host: "192.0.2.30", discoveryPort: 20002, deviceType: "SMART.TAPOBULB",
+                                            deviceID: "fixture-device-id", encryptionType: .klap, loginVersion: 2)
+        let server = TapoKlapSmartFixtureDevice(credentials: credentials)
+        let client = ScriptedHTTPClient { try await server.handle($0) }
+        let discovery = MutableTapoDiscovery(endpoints: [endpoint])
+        let adapter = TapoAdapter(instance: instance, credentialStore: store, httpClient: client,
+                                  unicastDiscovery: { await discovery.probe($0) }, discoveryProvider: { await discovery.discover() })
+        await controller.registerAdapter(adapter)
+        try await adapter.start()
+
+        try await controller.addTapoManualHost(id: instance.id, host: "192.168.1.31")
+        let saved = try #require(try await persistence.integrations().first)
+        #expect(saved.config["manualHosts"]?.contains("192.168.1.31") == true)
+        try await adapter.refreshAll()
+        #expect(await discovery.probeHosts.contains("192.168.1.31"))
+        for _ in 0..<100 {
+            if try await persistence.devices().contains(where: { $0.metadata["host"] == endpoint.host }) { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        #expect(try await persistence.devices().contains { $0.metadata["host"] == endpoint.host })
+
+        try await controller.removeTapoHost(id: instance.id, host: "192.168.1.31")
+
+        let persisted = try #require(try await persistence.integrations().first)
+        #expect(persisted.config["manualHosts"]?.contains("192.168.1.31") != true)
+        // Forgetting an address never forgets already-mapped devices.
+        #expect(try await persistence.devices().contains { $0.metadata["host"] == endpoint.host })
+
+        try await adapter.refreshAll()
+        #expect(!(await discovery.probeHosts.contains("192.168.1.31")))
+        #expect(await discovery.probeHosts.contains(endpoint.host))
+        await controller.stop()
+    }
 }

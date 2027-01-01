@@ -12,6 +12,7 @@ struct IntegrationDetailView: View {
     let removalConfirmation: IntegrationRemovalConfirmation?
     let onRefresh: () -> Void
     let onAddTapoHost: ((String) -> Void)?
+    let onRemoveTapoHost: ((String) -> Void)?
     @State private var manualIP = ""
     let onSignIn: () -> Void
     let onSignOut: () -> Void
@@ -22,23 +23,30 @@ struct IntegrationDetailView: View {
     /// diagnostics control. The shell supplies this when it can genuinely
     /// present the existing diagnostics surface.
     let onOpenDiagnostics: (() -> Void)?
+    /// Hive-only account surface. Nil for every other integration and for
+    /// read-only sample detail, so no dead section appears there.
+    var hiveHolidayBackend: (any HiveHolidayModeBackend)? = nil
 
     init(
         state: IntegrationDetailViewState,
         removalConfirmation: IntegrationRemovalConfirmation? = nil,
         onRefresh: @escaping () -> Void = {},
         onAddTapoHost: ((String) -> Void)? = nil,
+        onRemoveTapoHost: ((String) -> Void)? = nil,
         onSignIn: @escaping () -> Void = {},
         onSignOut: @escaping () -> Void = {},
         onRequestRemoval: @escaping () -> Void = {},
         onConfirmRemoval: @escaping () -> Void = {},
         onCancelRemoval: @escaping () -> Void = {},
-        onOpenDiagnostics: (() -> Void)? = nil
+        onOpenDiagnostics: (() -> Void)? = nil,
+        hiveHolidayBackend: (any HiveHolidayModeBackend)? = nil
     ) {
+        self.hiveHolidayBackend = hiveHolidayBackend
         self.state = state
         self.removalConfirmation = removalConfirmation
         self.onRefresh = onRefresh
         self.onAddTapoHost = onAddTapoHost
+        self.onRemoveTapoHost = onRemoveTapoHost
         self.onSignIn = onSignIn
         self.onSignOut = onSignOut
         self.onRequestRemoval = onRequestRemoval
@@ -57,6 +65,14 @@ struct IntegrationDetailView: View {
                 if state.isRefreshing || state.actionAvailability.canRefresh || state.actionAvailability.refreshDisabledReason != nil {
                     actionsSection
                 }
+                if state.kind == .hive, let hiveHolidayBackend {
+                    IntegrationDetailSection(title: "Holiday mode") {
+                        HiveHolidayModeSection(
+                            backend: hiveHolidayBackend,
+                            readOnly: !state.actionAvailability.canRefresh && !state.actionAvailability.canSignIn
+                        )
+                    }
+                }
                 if state.kind == .tapo {
                     IntegrationDetailSection(title: "Find a Tapo device") {
                         Text("Enter the device’s local IPv4 address from your router or Tapo app.")
@@ -70,18 +86,49 @@ struct IntegrationDetailView: View {
                             .frame(minHeight: Theme.HitTarget.minimum)
                             .disabled(onAddTapoHost == nil)
                             .accessibilityIdentifier("integrations.tapo.manualIP")
-                        if !state.manualHosts.isEmpty {
-                            Text("Saved addresses: \(state.manualHosts.replacingOccurrences(of: ",", with: ", "))")
-                                .accessibilityIdentifier("integrations.tapo.savedHosts")
-                                .font(.footnote)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
                         Button(state.actionAvailability.canRefresh ? "Save address and discover" : "Save address") {
+                            // The typed address is kept: if the probe fails the
+                            // owner can see and correct exactly what was sent
+                            // instead of retyping it.
                             onAddTapoHost?(manualIP.trimmingCharacters(in: .whitespacesAndNewlines))
-                            manualIP = ""
                         }
                         .buttonStyle(.integrationAction(.secondary))
-                        .disabled(onAddTapoHost == nil || !TapoAdapter.isValidIPv4(manualIP.trimmingCharacters(in: .whitespacesAndNewlines)))
+                        .disabled(onAddTapoHost == nil || !TapoAdapter.isValidManualIPv4(manualIP.trimmingCharacters(in: .whitespacesAndNewlines)))
+
+                        if !state.manualHosts.isEmpty {
+                            Text("Addresses you entered")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(Theme.Colors.textSecondary.color)
+                                .accessibilityIdentifier("integrations.tapo.manualHeader")
+                            ForEach(state.manualHosts, id: \.self) { host in
+                                TapoHostRow(
+                                    host: host,
+                                    isDiscovered: false,
+                                    canRetry: state.actionAvailability.canRefresh,
+                                    onRetry: { manualIP = host; onAddTapoHost?(host) },
+                                    onRemove: onRemoveTapoHost.map { remove in { remove(host) } }
+                                )
+                            }
+                        }
+                        if !state.discoveredHosts.isEmpty {
+                            Text("Found by discovery")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundColor(Theme.Colors.textSecondary.color)
+                                .accessibilityIdentifier("integrations.tapo.discoveredHeader")
+                            ForEach(state.discoveredHosts, id: \.self) { host in
+                                TapoHostRow(
+                                    host: host,
+                                    isDiscovered: true,
+                                    canRetry: state.actionAvailability.canRefresh,
+                                    onRetry: {
+                                        // Discovery retry is an explicit refresh; the
+                                        // address itself is already saved.
+                                        onRefresh()
+                                    },
+                                    onRemove: onRemoveTapoHost.map { remove in { remove(host) } }
+                                )
+                            }
+                        }
                     }
                 }
                 advancedSection
@@ -220,6 +267,40 @@ struct IntegrationDetailView: View {
 
     private var hasAvailableAdvancedAction: Bool {
         state.actionAvailability.canSignOut || (state.showsDiagnosticsAction && onOpenDiagnostics != nil) || state.actionAvailability.canRemove
+    }
+}
+
+/// One saved address with its own retry and remove, labelled by provenance so
+/// a typed address is never confused with one discovery found.
+private struct TapoHostRow: View {
+    let host: String
+    let isDiscovered: Bool
+    let canRetry: Bool
+    let onRetry: () -> Void
+    let onRemove: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: Theme.Spacing.controlRow) {
+            Image(systemName: isDiscovered ? "wifi" : "keyboard")
+                .foregroundColor(Theme.Colors.textSecondary.color)
+                .accessibilityHidden(true)
+            Text(host)
+                .font(.callout.monospacedDigit())
+                .foregroundColor(Theme.Colors.textPrimary.color)
+                .layoutPriority(1)
+            Spacer(minLength: 0)
+            Button("Retry", action: onRetry)
+                .buttonStyle(.integrationAction(.secondary))
+                .disabled(!canRetry)
+                .accessibilityIdentifier("integrations.tapo.retry.\(host)")
+            if let onRemove {
+                Button("Remove", action: onRemove)
+                    .buttonStyle(.integrationAction(.secondary))
+                    .accessibilityIdentifier("integrations.tapo.remove.\(host)")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(isDiscovered ? "Discovered" : "Entered") address \(host)")
     }
 }
 

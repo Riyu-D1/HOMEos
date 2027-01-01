@@ -76,6 +76,13 @@ struct PillSlider: View {
     /// implying that an accent-coloured current value is confirmed.
     let usesAccentFill: Bool
     let isDisabled: Bool
+    /// True for sliders whose commit becomes a device command. Local-only
+    /// drafts (the boost target picker) opt out of pending/rollback tracking.
+    let tracksPendingRequest: Bool
+    let requestPhase: PillSliderRequestPhase
+    /// Bumped by the sheet when an unconfirmed proposal is cancelled before it
+    /// ever becomes a backend request (for example a dismissed confirmation).
+    let rollbackToken: Int
     let onCommit: (Double) -> Void
 
     @State private var model: PillSliderModel
@@ -102,6 +109,9 @@ struct PillSlider: View {
         accent: Theme.CategoryAccent,
         usesAccentFill: Bool = true,
         isDisabled: Bool = false,
+        tracksPendingRequest: Bool = true,
+        requestPhase: PillSliderRequestPhase = .idle,
+        rollbackToken: Int = 0,
         onCommit: @escaping (Double) -> Void
     ) {
         self.minimumValue = minimumValue
@@ -117,6 +127,9 @@ struct PillSlider: View {
         self.accent = accent
         self.usesAccentFill = usesAccentFill
         self.isDisabled = isDisabled
+        self.tracksPendingRequest = tracksPendingRequest
+        self.requestPhase = requestPhase
+        self.rollbackToken = rollbackToken
         self.onCommit = onCommit
         _model = State(initialValue: PillSliderModel(
             minimumValue: minimumValue,
@@ -146,6 +159,16 @@ struct PillSlider: View {
         }
         .onChange(of: value) { newValue in
             model.synchronizeExternalValue(newValue)
+        }
+        .onChange(of: requestPhase) { phase in
+            guard tracksPendingRequest else { return }
+            if phase == .failed {
+                model.reconcileAfterRequest(confirmedValue: value)
+            }
+        }
+        .onChange(of: rollbackToken) { _ in
+            guard tracksPendingRequest else { return }
+            model.reconcileAfterRequest(confirmedValue: value)
         }
         .disabled(isDisabled)
     }
@@ -274,6 +297,9 @@ struct PillSlider: View {
 
     private func commit(_ commit: PillSliderCommit?) {
         guard let commit else { return }
+        if !tracksPendingRequest {
+            model.acceptPendingLocally()
+        }
         onCommit(commit.value)
     }
 

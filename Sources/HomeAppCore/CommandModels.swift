@@ -186,10 +186,18 @@ struct CommandStateExpectation: Sendable {
             return CommandStateExpectation { numericValue($0[.targetTemperatureCelsius], equals: celsius, tolerance: 0.05) }
         case .setThermostatMode(let mode):
             return CommandStateExpectation { $0[.thermostatMode]?.stringValue == mode.rawValue }
-        case .startHeatingBoost:
+        case .startHeatingBoost(let requestedMinutes, let targetCelsius):
             return CommandStateExpectation { state in
-                guard let minutes = numericValue(state[.boostRemainingMinutes]) else { return false }
-                return minutes > 0
+                // Verify the boost target and that the remaining time is a
+                // plausible countdown for the requested duration, rather than
+                // accepting any positive number as confirmation.
+                guard let remaining = numericValue(state[.boostRemainingMinutes]),
+                      remaining > 0,
+                      remaining <= Double(requestedMinutes) + 1,
+                      let target = numericValue(state[.targetTemperatureCelsius]) else {
+                    return false
+                }
+                return abs(target - targetCelsius) <= 0.05
             }
         case .stopHeatingBoost:
             return CommandStateExpectation { state in

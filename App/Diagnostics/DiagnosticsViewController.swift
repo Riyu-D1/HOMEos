@@ -2,25 +2,10 @@ import UIKit
 import HomeCore
 import Darwin
 
-private enum DiagnosticsSwitchCommand {
-    case power
-    case cameraLight
-}
-
-private final class IntegrationButton: UIButton {
-    var kind: IntegrationKind = .tapo
-}
-
-private final class CommandButton: UIButton {
-    var deviceID: DeviceID?
-    var command: DeviceCommand?
-}
-
-private final class DeviceSwitch: UISwitch {
-    var deviceID: DeviceID?
-    var commandKind: DiagnosticsSwitchCommand = .power
-}
-
+/// Read-only backend diagnostics surface. This screen intentionally offers no
+/// sign-in, sign-out, refresh or device-command controls: every mutating or
+/// network-triggering action belongs to the product shell (or the approved QR
+/// phone sign-in flow), never to a debug screen.
 final class DiagnosticsViewController: UIViewController {
     private var controller: HomeController?
     private var eventTask: Task<Void, Never>?
@@ -89,6 +74,14 @@ final class DiagnosticsViewController: UIViewController {
             rootStack.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor)
         ])
 
+        let readOnlyNotice = UILabel()
+        readOnlyNotice.text = "Read-only diagnostics. Sign in, sign out, refresh and device controls live in the HOMEos shell."
+        readOnlyNotice.numberOfLines = 0
+        readOnlyNotice.font = .preferredFont(forTextStyle: .footnote)
+        readOnlyNotice.textColor = .secondaryLabel
+        readOnlyNotice.accessibilityIdentifier = "diagnostics.readOnlyNotice"
+        rootStack.addArrangedSubview(readOnlyNotice)
+
         statusLabel.text = "HOMEos backend diagnostics\nStarting HomeCore…"
         statusLabel.numberOfLines = 0
         statusLabel.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
@@ -101,12 +94,6 @@ final class DiagnosticsViewController: UIViewController {
         integrationsStack.accessibilityIdentifier = "diagnostics.integrations"
         rootStack.addArrangedSubview(integrationsStack)
 
-        let refreshButton = UIButton(type: .system)
-        refreshButton.setTitle("Refresh all now", for: .normal)
-        refreshButton.accessibilityIdentifier = "diagnostics.refreshAll"
-        refreshButton.addTarget(self, action: #selector(refreshAllTapped), for: .touchUpInside)
-        rootStack.addArrangedSubview(refreshButton)
-
         rootStack.addArrangedSubview(sectionTitle("Devices"))
         devicesStack.axis = .vertical
         devicesStack.spacing = 8
@@ -115,6 +102,7 @@ final class DiagnosticsViewController: UIViewController {
 
         rootStack.addArrangedSubview(sectionTitle("Event log"))
         eventLogView.isEditable = false
+        eventLogView.isSelectable = false
         eventLogView.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
         eventLogView.textContainerInset = UIEdgeInsets(top: 8, left: 8, bottom: 8, right: 8)
         eventLogView.layer.borderColor = UIColor.separator.cgColor
@@ -249,7 +237,7 @@ final class DiagnosticsViewController: UIViewController {
         }
         if devices.isEmpty {
             let empty = UILabel()
-            empty.text = "No devices discovered yet. Sign in to an integration above."
+            empty.text = "No devices discovered yet. Sign in to an integration from the HOMEos shell."
             empty.numberOfLines = 0
             devicesStack.addArrangedSubview(empty)
         } else {
@@ -302,6 +290,7 @@ final class DiagnosticsViewController: UIViewController {
         statusLabel.text = lines.joined(separator: "\n")
     }
 
+    /// Read-only integration summary. No sign-in, refresh or sign-out controls.
     private func integrationRow(kind: IntegrationKind, integration: IntegrationInstance?, health: AdapterHealth) -> UIView {
         let container = UIStackView()
         container.axis = .vertical
@@ -323,27 +312,10 @@ final class DiagnosticsViewController: UIViewController {
         detail.font = .preferredFont(forTextStyle: .caption1)
         detail.textColor = .secondaryLabel
         container.addArrangedSubview(detail)
-
-        let buttons = UIStackView()
-        buttons.axis = .horizontal
-        buttons.spacing = 12
-        buttons.distribution = .fillEqually
-        buttons.addArrangedSubview(integrationButton(title: "Sign in", kind: kind, action: #selector(signInTapped(_:)), identifier: "diagnostics.signIn.\(kind.rawValue)"))
-        buttons.addArrangedSubview(integrationButton(title: "Refresh", kind: kind, action: #selector(refreshIntegrationTapped(_:)), identifier: "diagnostics.refresh.\(kind.rawValue)"))
-        buttons.addArrangedSubview(integrationButton(title: "Sign out", kind: kind, action: #selector(signOutTapped(_:)), identifier: "diagnostics.signOut.\(kind.rawValue)"))
-        container.addArrangedSubview(buttons)
         return container
     }
 
-    private func integrationButton(title: String, kind: IntegrationKind, action: Selector, identifier: String) -> IntegrationButton {
-        let button = IntegrationButton(type: .system)
-        button.setTitle(title, for: .normal)
-        button.kind = kind
-        button.accessibilityIdentifier = identifier
-        button.addTarget(self, action: action, for: .touchUpInside)
-        return button
-    }
-
+    /// Read-only device summary. State changes are made only from the shell.
     private func deviceRow(_ device: Device) -> UIView {
         let container = UIStackView()
         container.axis = .vertical
@@ -365,33 +337,6 @@ final class DiagnosticsViewController: UIViewController {
         detail.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         detail.textColor = .secondaryLabel
         container.addArrangedSubview(detail)
-
-        let controls = UIStackView()
-        controls.axis = .horizontal
-        controls.spacing = 12
-        controls.alignment = .center
-
-        if device.supports(.power) {
-            controls.addArrangedSubview(labelledSwitch(title: "Power", device: device, commandKind: .power, isOn: device.state[.power]?.boolValue ?? false))
-        }
-        if device.supports(.cameraLight) {
-            controls.addArrangedSubview(labelledSwitch(title: "Cam light", device: device, commandKind: .cameraLight, isOn: device.state[.cameraLightOn]?.boolValue ?? false))
-        }
-        container.addArrangedSubview(controls)
-
-        let commandButtons = UIStackView()
-        commandButtons.axis = .horizontal
-        commandButtons.spacing = 8
-        commandButtons.distribution = .fillEqually
-        addCommandButtons(device: device, to: commandButtons)
-        if commandButtons.arrangedSubviews.isEmpty {
-            let none = UILabel()
-            none.text = "No safe one-touch controls exposed for this device"
-            none.font = .preferredFont(forTextStyle: .caption1)
-            none.textColor = .secondaryLabel
-            commandButtons.addArrangedSubview(none)
-        }
-        container.addArrangedSubview(commandButtons)
         return container
     }
 
@@ -409,282 +354,6 @@ final class DiagnosticsViewController: UIViewController {
         if device.state.isStale { parts.append("stale=true") }
         if !device.state.isReachable { parts.append("reachable=false") }
         return parts.isEmpty ? "No canonical state values reported" : parts.joined(separator: " · ")
-    }
-
-    private func labelledSwitch(title: String, device: Device, commandKind: DiagnosticsSwitchCommand, isOn: Bool) -> UIView {
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.spacing = 2
-        let label = UILabel()
-        label.text = title
-        label.font = .preferredFont(forTextStyle: .caption1)
-        label.textAlignment = .center
-        let control = DeviceSwitch()
-        control.deviceID = device.id
-        control.commandKind = commandKind
-        control.isOn = isOn
-        control.accessibilityIdentifier = "diagnostics.switch.\(commandKind).\(device.id.rawValue)"
-        control.addTarget(self, action: #selector(deviceSwitchChanged(_:)), for: .valueChanged)
-        stack.addArrangedSubview(label)
-        stack.addArrangedSubview(control)
-        return stack
-    }
-
-    private func addCommandButtons(device: Device, to stack: UIStackView) {
-        if device.supports(.brightness), let current = device.state[.brightnessPercent]?.intValue {
-            stack.addArrangedSubview(commandButton(title: "-10%", deviceID: device.id, command: .setBrightness(percent: max(1, current - 10))))
-            stack.addArrangedSubview(commandButton(title: "+10%", deviceID: device.id, command: .setBrightness(percent: min(100, current + 10))))
-        }
-        if device.supports(.thermostat) {
-            let target = device.state[.targetTemperatureCelsius]?.doubleValue ?? 20
-            stack.addArrangedSubview(commandButton(title: "-0.5°C", deviceID: device.id, command: .setThermostatSetpoint(celsius: target - 0.5)))
-            stack.addArrangedSubview(commandButton(title: "+0.5°C", deviceID: device.id, command: .setThermostatSetpoint(celsius: target + 0.5)))
-        }
-        if device.supports(.heatingBoost) {
-            let target = device.state[.targetTemperatureCelsius]?.doubleValue ?? device.state[.temperatureCelsius]?.doubleValue ?? 20
-            stack.addArrangedSubview(commandButton(title: "Boost", deviceID: device.id, command: .startHeatingBoost(minutes: 30, targetCelsius: min(32, target + 1))))
-            stack.addArrangedSubview(commandButton(title: "Stop boost", deviceID: device.id, command: .stopHeatingBoost))
-        }
-        if device.supports(.hotWater) {
-            stack.addArrangedSubview(commandButton(title: "HW manual", deviceID: device.id, command: .setHotWaterMode(.manual)))
-            stack.addArrangedSubview(commandButton(title: "HW off", deviceID: device.id, command: .setHotWaterMode(.off)))
-        }
-    }
-
-    private func commandButton(title: String, deviceID: DeviceID, command: DeviceCommand) -> CommandButton {
-        let button = CommandButton(type: .system)
-        button.setTitle(title, for: .normal)
-        button.deviceID = deviceID
-        button.command = command
-        button.titleLabel?.font = .preferredFont(forTextStyle: .caption1)
-        button.accessibilityIdentifier = "diagnostics.command.\(title).\(deviceID.rawValue)"
-        button.addTarget(self, action: #selector(commandTapped(_:)), for: .touchUpInside)
-        return button
-    }
-
-    @objc private func signInTapped(_ sender: IntegrationButton) {
-        presentCredentialsPrompt(kind: sender.kind)
-    }
-
-    @objc private func refreshIntegrationTapped(_ sender: IntegrationButton) {
-        Task {
-            guard let controller else { return }
-            let id = IntegrationAdapterFactory.canonicalInstanceID(for: sender.kind)
-            do {
-                try await controller.refreshIntegration(id: id)
-                appendEventLine("manual refresh requested for \(sender.kind.rawValue)")
-            } catch {
-                showError("Refresh failed", error: error)
-            }
-            await refreshSnapshot()
-        }
-    }
-
-    @objc private func signOutTapped(_ sender: IntegrationButton) {
-        let alert = UIAlertController(title: "Sign out \(sender.kind.rawValue.capitalized)?", message: "This removes the stored session from Keychain but keeps devices cached.", preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Sign out", style: .destructive) { [weak self] _ in
-            Task {
-                guard let self, let controller = self.controller else { return }
-                let id = IntegrationAdapterFactory.canonicalInstanceID(for: sender.kind)
-                do {
-                    try await controller.signOutIntegration(id: id)
-                    self.appendEventLine("signed out \(sender.kind.rawValue)")
-                } catch {
-                    self.showError("Sign-out failed", error: error)
-                }
-                await self.refreshSnapshot()
-            }
-        })
-        present(alert, animated: true)
-    }
-
-    @objc private func refreshAllTapped() {
-        Task {
-            await controller?.refreshAll()
-            await refreshSnapshot()
-        }
-    }
-
-    @objc private func deviceSwitchChanged(_ sender: DeviceSwitch) {
-        guard let deviceID = sender.deviceID else { return }
-        let command: DeviceCommand
-        switch sender.commandKind {
-        case .power:
-            command = .setPower(sender.isOn)
-        case .cameraLight:
-            command = .setCameraLight(sender.isOn)
-        }
-        execute(command, on: deviceID)
-    }
-
-    @objc private func commandTapped(_ sender: CommandButton) {
-        guard let deviceID = sender.deviceID, let command = sender.command else { return }
-        guard command.sensitivity == .sensitive else {
-            execute(command, on: deviceID)
-            return
-        }
-        let alert = UIAlertController(
-            title: "Confirm device change",
-            message: "\(sensitiveCommandDescription(command)) on \(deviceID.rawValue)?",
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Send command", style: .default) { [weak self] _ in
-            self?.execute(command, on: deviceID)
-        })
-        present(alert, animated: true)
-    }
-
-    private func sensitiveCommandDescription(_ command: DeviceCommand) -> String {
-        switch command {
-        case .setThermostatSetpoint(let celsius):
-            return String(format: "Set the thermostat target to %.1f°C", celsius)
-        case .setThermostatMode(let mode):
-            return "Set thermostat mode to \(mode.rawValue)"
-        case .startHeatingBoost(let minutes, let targetCelsius):
-            return String(format: "Start a %d-minute heating boost at %.1f°C", minutes, targetCelsius)
-        case .stopHeatingBoost:
-            return "Stop the active heating boost"
-        case .setHotWaterMode(let mode):
-            return "Set hot-water mode to \(mode.rawValue)"
-        case .startHotWaterBoost(let minutes):
-            return "Start a \(minutes)-minute hot-water boost"
-        case .stopHotWaterBoost:
-            return "Stop the active hot-water boost"
-        case .setSiren(let on):
-            return "Turn the siren \(on ? "on" : "off")"
-        default:
-            return "Send this sensitive command"
-        }
-    }
-
-    private func execute(_ command: DeviceCommand, on deviceID: DeviceID) {
-        Task {
-            guard let controller else { return }
-            do {
-                _ = try await controller.execute(command, on: deviceID)
-            } catch {
-                showError("Command failed", error: error)
-            }
-            await refreshSnapshot()
-        }
-    }
-
-    private func presentCredentialsPrompt(kind: IntegrationKind) {
-        let alert = UIAlertController(title: "Sign in to \(kind.rawValue.capitalized)", message: "Credentials are stored only in Keychain by HomeCore.", preferredStyle: .alert)
-        alert.addTextField { field in
-            field.placeholder = "Username / email"
-            field.keyboardType = .emailAddress
-            field.autocapitalizationType = .none
-            field.autocorrectionType = .no
-            field.accessibilityIdentifier = "diagnostics.username.\(kind.rawValue)"
-        }
-        alert.addTextField { field in
-            field.placeholder = "Password"
-            field.isSecureTextEntry = true
-            field.accessibilityIdentifier = "diagnostics.password.\(kind.rawValue)"
-        }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        alert.addAction(UIAlertAction(title: "Sign in", style: .default) { [weak self, weak alert] _ in
-            guard let self,
-                  let username = alert?.textFields?.first?.text,
-                  let password = alert?.textFields?.last?.text,
-                  !username.isEmpty,
-                  !password.isEmpty else { return }
-            Task {
-                await self.authenticate(kind: kind, username: username, password: password)
-            }
-        })
-        present(alert, animated: true)
-    }
-
-    private func authenticate(kind: IntegrationKind, username: String, password: String) async {
-        guard let controller else { return }
-        do {
-            let adapter = try await controller.configureIntegration(kind)
-            guard let authAdapter = adapter as? any InteractiveAuthenticatingAdapter else {
-                throw HomeCoreError.unsupported("\(kind.rawValue) does not support interactive authentication")
-            }
-            try? await adapter.start()
-            let continuation = try await authAdapter.beginAuthentication(.usernamePassword(username: username, password: password))
-            await handleAuthenticationContinuation(continuation, kind: kind)
-        } catch {
-            showError("Authentication failed", error: error)
-        }
-    }
-
-    private func handleAuthenticationContinuation(_ continuation: AuthenticationContinuation, kind: IntegrationKind) async {
-        switch continuation {
-        case .authenticated:
-            appendEventLine("\(kind.rawValue) authenticated")
-            guard let controller else { return }
-            let id = IntegrationAdapterFactory.canonicalInstanceID(for: kind)
-            if let adapter = await controller.adapter(id: id) {
-                do {
-                    await adapter.stop()
-                    try await adapter.start()
-                    try await controller.refreshIntegration(id: id)
-                } catch {
-                    showError("Post-login refresh failed", error: error)
-                }
-            }
-            await refreshSnapshot()
-        case .needsOneTimeCode(let prompt):
-            presentOneTimeCodePrompt(kind: kind, prompt: prompt)
-        case .needsPassword(let prompt):
-            showMessage(title: "Authentication input needed", message: prompt)
-        case .failed(let message):
-            showMessage(title: "Authentication failed", message: message)
-        }
-    }
-
-    private func presentOneTimeCodePrompt(kind: IntegrationKind, prompt: String) {
-        let alert = UIAlertController(title: "Verification code", message: prompt, preferredStyle: .alert)
-        alert.addTextField { field in
-            field.placeholder = "123456"
-            field.keyboardType = .numberPad
-            field.accessibilityIdentifier = "diagnostics.otp.\(kind.rawValue)"
-        }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
-            Task {
-                guard let self, let adapter = await self.interactiveAdapter(kind: kind) else { return }
-                await adapter.cancelAuthentication()
-            }
-        })
-        alert.addAction(UIAlertAction(title: "Continue", style: .default) { [weak self, weak alert] _ in
-            guard let self, let code = alert?.textFields?.first?.text, !code.isEmpty else { return }
-            Task {
-                do {
-                    guard let adapter = await self.interactiveAdapter(kind: kind) else {
-                        throw HomeCoreError.notConfigured("No \(kind.rawValue) adapter is configured")
-                    }
-                    let continuation = try await adapter.continueAuthentication(.oneTimeCode(code))
-                    await self.handleAuthenticationContinuation(continuation, kind: kind)
-                } catch {
-                    self.showError("Verification failed", error: error)
-                }
-            }
-        })
-        present(alert, animated: true)
-    }
-
-    private func interactiveAdapter(kind: IntegrationKind) async -> (any InteractiveAuthenticatingAdapter)? {
-        guard let controller else { return nil }
-        let id = IntegrationAdapterFactory.canonicalInstanceID(for: kind)
-        guard let adapter = await controller.adapter(id: id) else { return nil }
-        return adapter as? any InteractiveAuthenticatingAdapter
-    }
-
-    private func showError(_ title: String, error: Error) {
-        showMessage(title: title, message: error.localizedDescription)
-    }
-
-    private func showMessage(title: String, message: String) {
-        appendEventLine("\(title): \(message)")
-        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        present(alert, animated: true)
     }
 
     private func thermalStateDescription(_ state: ProcessInfo.ThermalState) -> String {

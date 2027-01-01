@@ -18,6 +18,34 @@ public protocol HiveSchedulingAdapter: IntegrationAdapter {
     /// post-write verification-context return contract as heating.
     @discardableResult
     func replaceHotWaterSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule) async throws -> Device
+    /// Guarded replacement: carries the normalized week the user started
+    /// editing from and rejects the write if Hive's current week differs.
+    @discardableResult
+    func replaceHeatingSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule, expectedOriginal: HiveWeeklySchedule) async throws -> Device
+    @discardableResult
+    func replaceHotWaterSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule, expectedOriginal: HiveWeeklySchedule) async throws -> Device
+}
+
+public extension HiveSchedulingAdapter {
+    /// Adapters that do not implement conflict detection fall back to the
+    /// unguarded replacement path.
+    func replaceHeatingSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule, expectedOriginal: HiveWeeklySchedule) async throws -> Device {
+        try await replaceHeatingSchedule(deviceID: deviceID, with: schedule)
+    }
+
+    func replaceHotWaterSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule, expectedOriginal: HiveWeeklySchedule) async throws -> Device {
+        try await replaceHotWaterSchedule(deviceID: deviceID, with: schedule)
+    }
+}
+
+/// Thrown before any write when Hive's schedule no longer matches the week
+/// that was loaded into the editor.
+public struct HiveScheduleConflictError: Error, Equatable, Sendable, CustomStringConvertible {
+    public init() {}
+
+    public var description: String {
+        "Hive schedule changed since editing began"
+    }
 }
 
 public enum HiveScheduleDay: String, Codable, CaseIterable, Sendable {

@@ -16,14 +16,17 @@ struct AmbientOverlayView: View {
         ZStack {
             Color.black.opacity(0.92)
             VStack(spacing: Theme.Spacing.baseGrid) {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(context.date, style: .time)
-                        .font(.system(size: 96, weight: .thin, design: .rounded))
-                        .monospacedDigit()
-                }
+                // One minute granularity: an always-on ambient panel must not
+                // wake the render loop every second just to refresh a clock
+                // that shows hours and minutes.
                 TimelineView(.periodic(from: .now, by: 60)) { context in
-                    Text(context.date, style: .date)
-                        .font(.title3)
+                    VStack(spacing: Theme.Spacing.baseGrid) {
+                        Text(context.date, style: .time)
+                            .font(.system(size: 96, weight: .thin, design: .rounded))
+                            .monospacedDigit()
+                        Text(context.date, style: .date)
+                            .font(.title3)
+                    }
                 }
             }
             .foregroundColor(Color.white.opacity(0.55))

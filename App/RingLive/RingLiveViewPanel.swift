@@ -10,6 +10,13 @@ struct RingLiveViewPanel: View {
     let device: Device
     @ObservedObject var coordinator: RingLiveViewCoordinator
     @Environment(\.scenePhase) private var scenePhase
+    @State private var isExpanded = false
+
+    /// Ring refuses video while the battery is empty; do not offer a Start
+    /// that is guaranteed to fail.
+    private var batteryEmpty: Bool {
+        device.metadata["ring.batteryEmpty"] == "true" || device.metadata["ring.batteryAlert"] == "lowest"
+    }
 
     var body: some View {
         let state = coordinator.state(for: device.id)
@@ -29,12 +36,24 @@ struct RingLiveViewPanel: View {
                 } else {
                     Button(statusIsFailure(state) ? "Try again" : "Start live view") { coordinator.start(deviceID: device.id) }
                         .buttonStyle(.shellSecondary)
-                        .disabled(device.connectivity != .online)
+                        .disabled(device.connectivity != .online || batteryEmpty)
                         .accessibilityIdentifier("ringLive.start")
                 }
                 if state == .live {
                     talkButton
                 }
+                if (state == .live || state == .connecting), coordinator.peer != nil, coordinator.deviceID == device.id {
+                    Button("Expand") { isExpanded = true }
+                        .buttonStyle(.shellSecondary)
+                        .accessibilityIdentifier("ringLive.expand")
+                }
+            }
+            if batteryEmpty {
+                Label("Battery is empty. Charge the camera before using live view.", systemImage: "battery.0")
+                    .font(.footnote)
+                    .foregroundColor(Theme.StateColors.warning.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("ringLive.batteryEmpty")
             }
 
             Text(statusText(state))
@@ -47,9 +66,20 @@ struct RingLiveViewPanel: View {
                 .accessibilityIdentifier("ringLive.video")
         }
         .accessibilityElement(children: .contain)
-        .onDisappear { if coordinator.deviceID == device.id { coordinator.stop() } }
+        .fullScreenCover(isPresented: $isExpanded) {
+            RingExpandedLiveView(device: device, coordinator: coordinator) {
+                isExpanded = false
+            }
+        }
+        .onChange(of: state) { newState in
+            if newState != .live && newState != .connecting { isExpanded = false }
+        }
+        .onDisappear {
+            isExpanded = false
+            if coordinator.deviceID == device.id { coordinator.stop() }
+        }
         .onChange(of: scenePhase) { phase in
-            if phase == .background, coordinator.deviceID == device.id { coordinator.stop() }
+            if phase != .active, coordinator.deviceID == device.id { coordinator.stop() }
         }
         .onChange(of: device.connectivity) { connectivity in
             if connectivity != .online, coordinator.deviceID == device.id { coordinator.stop() }
@@ -62,7 +92,9 @@ struct RingLiveViewPanel: View {
             .padding(.horizontal, 16)
             .frame(minHeight: 44)
             .background(Capsule().fill(coordinator.isTalking ? Color.accentColor : Theme.Colors.textSecondary.color.opacity(0.15)))
-            .foregroundColor(coordinator.isTalking ? .white : Theme.Colors.textPrimary.color)
+            // Active Talk uses dark text on the mint accent: white-on-mint
+            // measured 1.93:1 contrast, which is unreadable on the panel.
+            .foregroundColor(Theme.Colors.textPrimary.color)
             .opacity(coordinator.microphoneDenied ? 0.4 : 1)
             .gesture(
                 DragGesture(minimumDistance: 0)
@@ -91,6 +123,10 @@ struct RingLiveViewPanel: View {
                 if state == .connecting {
                     ProgressView("Connecting…")
                         .progressViewStyle(.circular)
+                        .foregroundColor(.white)
+                } else if state == .live, coordinator.isReconnecting {
+                    Text("Reconnecting…")
+                        .font(.callout)
                         .foregroundColor(.white)
                 } else if state == .live, !coordinator.hasPicture {
                     Text("Waiting for picture…")
@@ -166,6 +202,9 @@ struct RingLiveViewPanel: View {
             if !coordinator.hasPicture {
                 return "Connected. Waiting for the camera picture…"
             }
+            if coordinator.isReconnecting {
+                return "The picture paused. Reconnecting to the camera…"
+            }
             return coordinator.microphoneDenied
                 ? "Live. Talk is off because microphone access is turned off in Settings."
                 : "Live. Hold Talk to speak through the camera. Live view stops when you leave this screen."
@@ -186,6 +225,70 @@ struct RingLiveViewPanel: View {
     private func statusIsFailure(_ state: RingLiveViewState?) -> Bool {
         if case .failed = state { return true }
         return false
+    }
+}
+
+/// Native expanded viewing mode for the active Ring call. It uses the same
+/// single WebRTC peer and stops with the coordinator, so expanding never
+/// opens a second stream on the 2 GB A8.
+private struct RingExpandedLiveView: View {
+    let device: Device
+    @ObservedObject var coordinator: RingLiveViewCoordinator
+    let dismiss: () -> Void
+
+    var body: some View {
+        let state = coordinator.state(for: device.id)
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: Theme.Spacing.controlRow) {
+                HStack(spacing: Theme.Spacing.controlRow) {
+                    Text(device.name)
+                        .font(.headline)
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Button("Done", action: dismiss)
+                        .buttonStyle(.shellSecondary)
+                        .accessibilityIdentifier("ringLive.expanded.done")
+                }
+                Spacer(minLength: 0)
+                if let peer = coordinator.peer, coordinator.deviceID == device.id,
+                   state == .live || state == .connecting {
+                    RingLiveVideoView(peer: peer)
+                        .aspectRatio(16.0 / 9.0, contentMode: .fit)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityLabel("Expanded live video from \(device.name)")
+                        .accessibilityIdentifier("ringLive.expanded.video")
+                } else {
+                    Text("Live view isn’t running.")
+                        .foregroundColor(.white)
+                        .accessibilityIdentifier("ringLive.expanded.idle")
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: Theme.Spacing.controlRow) {
+                    Button("Stop") { coordinator.stop() }
+                        .buttonStyle(.shellSecondary)
+                        .accessibilityIdentifier("ringLive.expanded.stop")
+                    if state == .live {
+                        Label(coordinator.isTalking ? "Talking…" : "Hold to talk", systemImage: coordinator.isTalking ? "mic.fill" : "mic")
+                            .font(.body.weight(.semibold))
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 44)
+                            .background(Capsule().fill(coordinator.isTalking ? Color.accentColor : Color.white.opacity(0.15)))
+                            .foregroundColor(coordinator.isTalking ? Theme.Colors.textPrimary.color : .white)
+                            .gesture(
+                                DragGesture(minimumDistance: 0)
+                                    .onChanged { _ in coordinator.setTalking(true) }
+                                    .onEnded { _ in coordinator.setTalking(false) }
+                            )
+                            .accessibilityLabel(coordinator.microphoneDenied ? "Talk unavailable, microphone access is off" : "Hold to talk")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityIdentifier("ringLive.expanded.talk")
+                    }
+                }
+            }
+            .padding(Theme.Detail.outerPadding)
+        }
     }
 }
 

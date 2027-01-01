@@ -166,6 +166,10 @@ struct RingAdapterTests {
             return
         }
         #expect(prompt.contains("sms") || prompt.contains("text/email"))
+        // The challenge response carries the account phone number; the prompt
+        // shown in HOMEos must never echo it.
+        #expect(!prompt.contains("+44"))
+        #expect(!prompt.contains("0000"))
 
         let wrong = try await adapter.continueAuthentication(.oneTimeCode("000000"))
         guard case .needsOneTimeCode = wrong else {
@@ -239,8 +243,10 @@ struct RingAdapterTests {
         let adapter = makeAdapter(http: http, store: store)
         let healthStream = adapter.healthStream()
         try await adapter.start()
-        let initial = await nextHealth(from: healthStream, state: .degraded)
-        #expect(initial?.message?.contains("realtime push and live view are unavailable") == true)
+        // A healthy inventory/history poll is healthy, not degraded: live view
+        // availability must never mark polling as broken.
+        let initial = await nextHealth(from: healthStream, state: .ready)
+        #expect(initial?.message == nil)
 
         await cloud.setFailAllRequests(true)
         let retryDelay = await adapter.pollTick()
@@ -251,8 +257,8 @@ struct RingAdapterTests {
         await cloud.setFailAllRequests(false)
         let recoveredDelay = await adapter.pollTick()
         #expect(recoveredDelay == 3600)
-        let recovered = await nextHealth(from: healthStream, state: .degraded)
-        #expect(recovered?.message?.contains("realtime push and live view are unavailable") == true)
+        let recovered = await nextHealth(from: healthStream, state: .ready)
+        #expect(recovered?.message == nil)
         await adapter.stop()
     }
 
@@ -323,20 +329,21 @@ struct RingAdapterTests {
         let adapter = makeAdapter(http: http, store: store)
         let healthStream = adapter.healthStream()
         try await adapter.start()
-        _ = await nextHealth(from: healthStream, state: .degraded)
+        _ = await nextHealth(from: healthStream, state: .ready)
 
         await cloud.setFailEventHistory(true)
         let retryDelay = await adapter.pollTick()
         #expect(retryDelay == 30)
         let historyFailure = await nextHealth(from: healthStream, state: .degraded)
         #expect(historyFailure?.message?.contains("Ring event history is unavailable") == true)
+        #expect(historyFailure?.message?.contains("live view") == false)
         #expect(historyFailure?.retryAt != nil)
         #expect(historyFailure?.affectedCapabilities == [.motionEvents, .dingEvents])
 
         await cloud.setFailEventHistory(false)
         _ = await adapter.pollTick()
-        let recovered = await nextHealth(from: healthStream, state: .degraded)
-        #expect(recovered?.message?.contains("polled history are available") == true)
+        let recovered = await nextHealth(from: healthStream, state: .ready)
+        #expect(recovered?.message == nil)
         await adapter.stop()
     }
 
@@ -351,7 +358,7 @@ struct RingAdapterTests {
         let adapter = makeAdapter(http: http, store: store)
         let healthStream = adapter.healthStream()
         try await adapter.start()
-        _ = await nextHealth(from: healthStream, state: .degraded)
+        _ = await nextHealth(from: healthStream, state: .ready)
 
         await cloud.setRateLimitEventHistory(true)
         let retryDelay = await adapter.pollTick()

@@ -30,6 +30,9 @@ final class IntegrationSettingsCoordinator: ObservableObject {
     private var authenticationGenerations: [IntegrationID: UInt64] = [:]
     private var backendCancellationsInProgress: Set<IntegrationID> = []
     private var reloadGeneration: UInt64 = 0
+    /// Invoked after a successful sign-out/removal so app-owned media caches
+    /// (Ring snapshots/recordings/history) can be purged with the account.
+    var onIntegrationSignedOut: ((IntegrationID, IntegrationKind) async -> Void)?
 
     init(backend: any IntegrationSettingsBackend) {
         self.backend = backend
@@ -70,6 +73,17 @@ final class IntegrationSettingsCoordinator: ObservableObject {
             authenticationState: authenticationStates[id],
             showsDiagnosticsAction: showsDiagnosticsAction
         )
+    }
+
+    /// Resolves the Hive Holiday-mode backend for one integration. Lives on
+    /// the coordinator so the detail view never reaches into the backend
+    /// object or an adapter cast itself.
+    func hiveHolidayBackend(for id: IntegrationID) async -> (any HiveHolidayModeBackend)? {
+        do {
+            return try await backend.hiveHolidayBackend(id: id)
+        } catch {
+            return nil
+        }
     }
 
     // MARK: - Authentication input bindings
@@ -340,12 +354,27 @@ final class IntegrationSettingsCoordinator: ObservableObject {
     }
 
     func addTapoManualHost(id: IntegrationID, host: String) async {
-        guard TapoAdapter.isValidIPv4(host),
+        guard TapoAdapter.isValidManualIPv4(host),
               let state = detailViewState(for: id), state.kind == .tapo else { return }
         operationStates[id, default: IntegrationOperationState()].isRefreshing = true
         defer { operationStates[id]?.isRefreshing = false }
         do {
             try await backend.addTapoManualHost(id: id, host: host)
+        } catch {
+            operationAlert = IntegrationOperationAlert(operation: .refresh, integrationName: "Tapo")
+        }
+        await reload()
+    }
+
+    /// Removes one saved Tapo address. Destructive only for discovery — no
+    /// device state or command is touched — so it reloads through the backend
+    /// and surfaces a failure alert instead of silently dropping the address.
+    func removeTapoHost(id: IntegrationID, host: String) async {
+        guard let state = detailViewState(for: id), state.kind == .tapo else { return }
+        operationStates[id, default: IntegrationOperationState()].isRefreshing = true
+        defer { operationStates[id]?.isRefreshing = false }
+        do {
+            try await backend.removeTapoHost(id: id, host: host)
         } catch {
             operationAlert = IntegrationOperationAlert(operation: .refresh, integrationName: "Tapo")
         }
@@ -368,7 +397,12 @@ final class IntegrationSettingsCoordinator: ObservableObject {
         defer { operationStates[integrationID]?.isSigningOut = false }
         do {
             try await backend.signOutIntegration(id: integrationID)
+            if let onIntegrationSignedOut {
+                await onIntegrationSignedOut(integrationID, integration.kind)
+            }
         } catch {
+            // Sign-out is only reported as failed here; the adapter's health
+            // and the alert both stay truthful about the stored session.
             operationAlert = IntegrationOperationAlert(operation: .signOut, integrationName: displayName(for: integration))
         }
         await reload()
@@ -428,6 +462,11 @@ final class IntegrationSettingsCoordinator: ObservableObject {
 
         do {
             try await backend.removeIntegration(id: integrationID)
+            if let onIntegrationSignedOut {
+                let kind = integrations.first { $0.id == integrationID }?.kind
+                    ?? IntegrationKind.allCases.first { IntegrationAdapterFactory.canonicalInstanceID(for: $0) == integrationID }
+                if let kind { await onIntegrationSignedOut(integrationID, kind) }
+            }
         } catch {
             operationAlert = IntegrationOperationAlert(operation: .remove, integrationName: confirmation.integrationName)
         }

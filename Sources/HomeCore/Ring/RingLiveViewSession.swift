@@ -119,7 +119,14 @@ public actor RingLiveViewSession {
     private var cameraConnected = false
     private var speakerActivated = false
     private var talkRequested = false
+    /// Every Talk press/release bumps this. Any in-flight press that resumes
+    /// after an await and finds a newer generation disables the mic instead of
+    /// enabling it.
+    private var talkGeneration = 0
     private var tasks: [Task<Void, Never>] = []
+    /// Single bounded cleanup task shared by concurrent `stop()`/failure
+    /// callers.
+    private var finishTask: Task<Void, Never>?
 
     public init(
         doorbotID: Int,
@@ -189,11 +196,36 @@ public actor RingLiveViewSession {
         }
     }
 
+    /// Push-to-talk with a generation per press/release. Releasing (or any
+    /// cancel/teardown) disables the microphone immediately; pressing enables
+    /// it only after speaker activation succeeds and only if this press is
+    /// still the latest one once every await has returned.
     public func setTalking(_ talking: Bool) async {
-        guard state == .live else { return }
-        talkRequested = talking
-        if talking { await activateSpeakerIfReady() }
-        await peer.setMicrophoneEnabled(talking)
+        talkGeneration &+= 1
+        let generation = talkGeneration
+        guard talking, state == .live else {
+            talkRequested = false
+            await peer.setMicrophoneEnabled(false)
+            return
+        }
+        talkRequested = true
+        await activateSpeakerIfReady()
+        guard generation == talkGeneration, state == .live, talkRequested else {
+            await peer.setMicrophoneEnabled(false)
+            return
+        }
+        await peer.setMicrophoneEnabled(true)
+        // A release or state change may have raced with the enable above.
+        if generation != talkGeneration || state != .live || !talkRequested {
+            await peer.setMicrophoneEnabled(false)
+        }
+    }
+
+    /// Cancels any active Talk press without changing the call state.
+    public func cancelTalking() async {
+        talkGeneration &+= 1
+        talkRequested = false
+        await peer.setMicrophoneEnabled(false)
     }
 
     public func stop() async {
@@ -332,11 +364,30 @@ public actor RingLiveViewSession {
         await finish(.failed(reason))
     }
 
+    /// Bounded, single-flight teardown. The first caller performs cleanup; any
+    /// concurrent `stop()` or failure awaits the same task so teardown never
+    /// runs twice and never returns before it has finished.
     private func finish(_ terminal: RingLiveViewState) async {
+        if let finishTask {
+            await finishTask.value
+            return
+        }
         guard isActive else { return }
         setState(terminal)
+        talkGeneration &+= 1
+        talkRequested = false
         for task in tasks { task.cancel() }
         tasks = []
+        let task = Task { [weak self] () -> Void in
+            await self?.performCleanup()
+        }
+        finishTask = task
+        await task.value
+    }
+
+    private func performCleanup() async {
+        // Silence local audio first, before any network teardown.
+        await peer.setMicrophoneEnabled(false)
         try? await send(["method": .string("close"), "reason": .object(["code": .number(0), "text": .string("")])])
         await socket.close()
         await peer.close()

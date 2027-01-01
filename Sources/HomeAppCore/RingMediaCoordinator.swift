@@ -75,7 +75,13 @@ public struct RingRecordingPreparationState: Equatable, Sendable {
 public final class RingMediaCoordinator: ObservableObject {
     public struct Configuration: Sendable {
         public var isEnabled: Bool
+        /// Decode size for the detail view's larger still.
         public var maximumSnapshotPixelSize: Int
+        /// Smaller decode size for dashboard tiles so 3 cameras do not hold
+        /// three full-size bitmaps on a 2 GB iPad mini 4.
+        public var tileMaximumSnapshotPixelSize: Int
+        /// Single staggered refresh tick for the visible camera tiles.
+        public var snapshotRefreshTickInterval: TimeInterval
         public var snapshotReuseInterval: TimeInterval
         public var snapshotFailureRetryInterval: TimeInterval
         public var historyLimit: Int
@@ -92,6 +98,8 @@ public final class RingMediaCoordinator: ObservableObject {
         public init(
             isEnabled: Bool = true,
             maximumSnapshotPixelSize: Int = 1024,
+            tileMaximumSnapshotPixelSize: Int = 384,
+            snapshotRefreshTickInterval: TimeInterval = 15,
             snapshotReuseInterval: TimeInterval = 120,
             snapshotFailureRetryInterval: TimeInterval = 60,
             historyLimit: Int = 8,
@@ -102,6 +110,8 @@ public final class RingMediaCoordinator: ObservableObject {
         ) {
             self.isEnabled = isEnabled
             self.maximumSnapshotPixelSize = maximumSnapshotPixelSize
+            self.tileMaximumSnapshotPixelSize = tileMaximumSnapshotPixelSize
+            self.snapshotRefreshTickInterval = snapshotRefreshTickInterval
             self.snapshotReuseInterval = snapshotReuseInterval
             self.snapshotFailureRetryInterval = snapshotFailureRetryInterval
             self.historyLimit = historyLimit
@@ -120,6 +130,9 @@ public final class RingMediaCoordinator: ObservableObject {
     @Published private var snapshotStatesByDeviceID: [DeviceID: RingSnapshotMediaState] = [:]
     @Published private var historyStatesByDeviceID: [DeviceID: RingEventHistoryState] = [:]
     @Published private var recordingStatesByDingID: [String: RingRecordingPreparationState] = [:]
+    /// Advanced by the single refresh scheduler so age captions stay current
+    /// without any per-second timer.
+    @Published public private(set) var schedulerNow: Date = Date()
 
     public let isEnabled: Bool
 
@@ -143,6 +156,12 @@ public final class RingMediaCoordinator: ObservableObject {
     private var recordingGenerations: [String: UInt64] = [:]
     private var recordingDeviceIDs: [String: DeviceID] = [:]
     private var explicitIntegrationKinds: [DeviceID: IntegrationKind] = [:]
+    private var knownDevices: [DeviceID: Device] = [:]
+    private var schedulerTask: Task<Void, Never>?
+    private var schedulerCursor = 0
+    private var isSceneActive = true
+    private var isAmbientActive = false
+    private var liveViewDeviceID: DeviceID?
 
     public init(service: RingMediaService, configuration: Configuration = Configuration()) {
         self.service = service
@@ -173,32 +192,37 @@ public final class RingMediaCoordinator: ObservableObject {
 
     public func cameraTileAppeared(device: Device, integrationKind: IntegrationKind? = nil) {
         registerExplicitIntegrationKind(integrationKind, for: device.id)
+        knownDevices[device.id] = device
         guard isEnabled, supportsSnapshot(device: device) else { return }
         removeInvisibleFailedSnapshotRetention(deviceID: device.id)
         var consumers = snapshotConsumers[device.id] ?? [:]
         consumers[.tile, default: 0] += 1
         snapshotConsumers[device.id] = consumers
-        ensureSnapshot(deviceID: device.id, forceRefresh: false)
+        ensureSnapshot(deviceID: device.id, pixelSize: configuration.tileMaximumSnapshotPixelSize, forceRefresh: false)
+        startSchedulerIfNeeded()
     }
 
     public func cameraTileDisappeared(deviceID: DeviceID) {
         releaseSnapshotConsumer(.tile, deviceID: deviceID)
+        stopSchedulerIfUnused()
     }
 
     public func detailAppeared(device: Device, integrationKind: IntegrationKind? = nil) {
         registerExplicitIntegrationKind(integrationKind, for: device.id)
+        knownDevices[device.id] = device
         guard isEnabled else { return }
         if supportsSnapshot(device: device) {
             removeInvisibleFailedSnapshotRetention(deviceID: device.id)
             var consumers = snapshotConsumers[device.id] ?? [:]
             consumers[.detail, default: 0] += 1
             snapshotConsumers[device.id] = consumers
-            ensureSnapshot(deviceID: device.id, forceRefresh: false)
+            ensureSnapshot(deviceID: device.id, pixelSize: configuration.maximumSnapshotPixelSize, forceRefresh: false)
         }
         if supportsEventHistory(device: device) {
             historyConsumers.insert(device.id)
             ensureHistory(deviceID: device.id, forceRefresh: false)
         }
+        startSchedulerIfNeeded()
     }
 
     public func detailDisappeared(deviceID: DeviceID) {
@@ -207,11 +231,122 @@ public final class RingMediaCoordinator: ObservableObject {
             cancelHistoryLoad(deviceID: deviceID)
         }
         cancelRecordingPreparations()
+        stopSchedulerIfUnused()
     }
 
     public func refreshSnapshot(device: Device) {
         guard isEnabled, supportsSnapshot(device: device) else { return }
-        ensureSnapshot(deviceID: device.id, forceRefresh: true)
+        knownDevices[device.id] = device
+        let pixelSize = snapshotConsumers[device.id]?[.detail] ?? 0 > 0
+            ? configuration.maximumSnapshotPixelSize
+            : configuration.tileMaximumSnapshotPixelSize
+        ensureSnapshot(deviceID: device.id, pixelSize: pixelSize, forceRefresh: true)
+    }
+
+    // MARK: - Single staggered refresh scheduler
+
+    /// The one scheduler for the three visible camera tiles. It refreshes at
+    /// most one due camera per tick, so bursts never overlap, and it pauses
+    /// while the app is in the background, while the ambient kiosk display is
+    /// up, and while any camera uses the live-view stream.
+    public func setSceneActive(_ active: Bool) {
+        guard isSceneActive != active else { return }
+        isSceneActive = active
+        if active {
+            startSchedulerIfNeeded()
+        } else {
+            stopScheduler()
+        }
+    }
+
+    public func setAmbientDisplayActive(_ active: Bool) {
+        guard isAmbientActive != active else { return }
+        isAmbientActive = active
+        if active {
+            stopScheduler()
+        } else {
+            startSchedulerIfNeeded()
+        }
+    }
+
+    public func setLiveViewDevice(_ deviceID: DeviceID?) {
+        guard liveViewDeviceID != deviceID else { return }
+        liveViewDeviceID = deviceID
+        if deviceID == nil {
+            startSchedulerIfNeeded()
+        } else {
+            stopScheduler()
+        }
+    }
+
+    /// Age of the newest snapshot HOMEos actually holds, in seconds.
+    public func snapshotAge(for deviceID: DeviceID) -> TimeInterval? {
+        guard let image = snapshotState(for: deviceID).image else { return nil }
+        let age = configuration.dateProvider().timeIntervalSince(image.fetchedAt)
+        return age >= 0 ? age : 0
+    }
+
+    private var shouldScheduleSnapshots: Bool {
+        isEnabled && isSceneActive && !isAmbientActive && liveViewDeviceID == nil && !snapshotConsumers.isEmpty
+    }
+
+    private func startSchedulerIfNeeded() {
+        guard shouldScheduleSnapshots, schedulerTask == nil else { return }
+        let tick = max(configuration.snapshotRefreshTickInterval, 1)
+        schedulerTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: UInt64(tick * 1_000_000_000))
+                guard let self, !Task.isCancelled else { return }
+                self.schedulerTick()
+            }
+        }
+    }
+
+    private func stopSchedulerIfUnused() {
+        if !shouldScheduleSnapshots { stopScheduler() }
+    }
+
+    private func stopScheduler() {
+        schedulerTask?.cancel()
+        schedulerTask = nil
+    }
+
+    private func schedulerTick() {
+        schedulerNow = configuration.dateProvider()
+        guard shouldScheduleSnapshots else {
+            stopScheduler()
+            return
+        }
+        let candidates = snapshotConsumers.keys.sorted { $0.rawValue < $1.rawValue }
+        guard !candidates.isEmpty else { return }
+        // Rotate the starting point so the same camera is never refreshed
+        // first on every tick.
+        let start = schedulerCursor % candidates.count
+        let ordered = candidates[start...] + candidates[..<start]
+        schedulerCursor = (start + 1) % candidates.count
+        for deviceID in ordered {
+            guard snapshotTasks[deviceID] == nil else { continue }
+            let state = snapshotStatesByDeviceID[deviceID] ?? RingSnapshotMediaState()
+            let now = schedulerNow
+            if let image = state.image, isReusable(image.fetchedAt, now: now, interval: configuration.snapshotReuseInterval) {
+                continue
+            }
+            if let failure = state.failure, let failedAt = state.lastFailureAt,
+               shouldSuppressFailureRetry(
+                   failure: failure,
+                   failedAt: failedAt,
+                   now: now,
+                   defaultInterval: configuration.snapshotFailureRetryInterval,
+                   forceRefresh: false
+               ) {
+                continue
+            }
+            let pixelSize = snapshotConsumers[deviceID]?[.detail] ?? 0 > 0
+                ? configuration.maximumSnapshotPixelSize
+                : configuration.tileMaximumSnapshotPixelSize
+            ensureSnapshot(deviceID: deviceID, pixelSize: pixelSize, forceRefresh: false)
+            return
+        }
     }
 
     public func refreshHistory(device: Device) {
@@ -275,6 +410,7 @@ public final class RingMediaCoordinator: ObservableObject {
     /// `resumeVisibleMedia()` can deliberately restart demand after foreground;
     /// there is still no timer or hidden polling loop.
     public func clearInMemoryMedia() async {
+        stopScheduler()
         for deviceID in Array(snapshotTasks.keys) {
             cancelSnapshotLoad(deviceID: deviceID)
         }
@@ -294,11 +430,36 @@ public final class RingMediaCoordinator: ObservableObject {
     /// Restart only media that still has a visible tile/detail consumer. This
     /// is an explicit foreground lifecycle action, not a periodic refresh.
     public func resumeVisibleMedia() {
+        isSceneActive = true
         for deviceID in snapshotConsumers.keys {
-            ensureSnapshot(deviceID: deviceID, forceRefresh: false)
+            let pixelSize = snapshotConsumers[deviceID]?[.detail] ?? 0 > 0
+                ? configuration.maximumSnapshotPixelSize
+                : configuration.tileMaximumSnapshotPixelSize
+            ensureSnapshot(deviceID: deviceID, pixelSize: pixelSize, forceRefresh: false)
         }
         for deviceID in historyConsumers {
             ensureHistory(deviceID: deviceID, forceRefresh: false)
+        }
+        startSchedulerIfNeeded()
+    }
+
+    /// UIKit memory warning: drop compressed source bytes, cached history and
+    /// every decoded bitmap that is not currently on screen. Visible camera
+    /// tiles keep their thumbnails; hidden ones are evicted and refresh lazily.
+    public func handleMemoryWarning() {
+        let visible = Set(snapshotConsumers.keys)
+        for (deviceID, var state) in snapshotStatesByDeviceID where !visible.contains(deviceID) {
+            state.image = nil
+            snapshotStatesByDeviceID[deviceID] = state
+        }
+        invisibleFailedSnapshotBytesByDeviceID.removeAll()
+        invisibleFailedSnapshotOrder.removeAll()
+        invisibleFailedSnapshotBytes = 0
+        for deviceID in historyStatesByDeviceID.keys {
+            historyStatesByDeviceID[deviceID]?.history = nil
+        }
+        Task { [service] in
+            await service.handleMemoryWarning(keepingThumbnailDeviceIDs: visible)
         }
     }
 
@@ -389,12 +550,13 @@ public final class RingMediaCoordinator: ObservableObject {
         snapshotStatesByDeviceID[deviceID] = state
     }
 
-    private func ensureSnapshot(deviceID: DeviceID, forceRefresh: Bool) {
+    private func ensureSnapshot(deviceID: DeviceID, pixelSize: Int, forceRefresh: Bool) {
         guard isEnabled, snapshotTasks[deviceID] == nil else { return }
         let now = configuration.dateProvider()
         let existing = snapshotStatesByDeviceID[deviceID] ?? RingSnapshotMediaState()
         if !forceRefresh,
            let image = existing.image,
+           image.maxPixelSize >= pixelSize,
            isReusable(image.fetchedAt, now: now, interval: configuration.snapshotReuseInterval) {
             return
         }
@@ -426,7 +588,6 @@ public final class RingMediaCoordinator: ObservableObject {
         snapshotStatesByDeviceID[deviceID] = loadingState
 
         let service = self.service
-        let pixelSize = configuration.maximumSnapshotPixelSize
         let task = Task { [weak self] in
             do {
                 let image = try await service.snapshot(

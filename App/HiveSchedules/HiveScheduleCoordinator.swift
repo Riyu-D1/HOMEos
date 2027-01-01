@@ -20,6 +20,7 @@ struct HiveScheduleSaveFailurePresentation: Equatable, Sendable {
     enum Kind: String, Equatable, Sendable {
         case verificationFailed
         case validationRejected
+        case conflict
         case authenticationRequired
         case deviceUnavailable
         case serviceUnavailable
@@ -37,7 +38,7 @@ struct HiveScheduleSaveFailurePresentation: Equatable, Sendable {
         switch kind {
         case .verificationFailed:
             return "Hive did not store the exact reviewed replacement, but the attempted write may still have changed the schedule."
-        case .validationRejected, .deviceUnavailable:
+        case .validationRejected, .deviceUnavailable, .conflict:
             return "The failed replacement was not sent to Hive."
         case .authenticationRequired, .serviceUnavailable:
             return "Hive may or may not have applied the attempted write."
@@ -168,6 +169,13 @@ enum HiveScheduleErrorCopy {
 
     static func saveFailure(for error: Error) -> HiveScheduleSaveFailurePresentation {
         let description = String(describing: error).lowercased()
+        if error is HiveScheduleConflictError || description.contains("changed since editing began") {
+            return HiveScheduleSaveFailurePresentation(
+                kind: .conflict,
+                title: "Schedule changed in Hive",
+                message: "Hive changed this schedule after you started editing, so HOMEos did not send the replacement and did not overwrite the newer week. Reload the schedule from Hive, review your changes against the new week, and try again."
+            )
+        }
         if description.contains("verification did not match") || description.contains("accepted the schedule write") {
             return HiveScheduleSaveFailurePresentation(
                 kind: .verificationFailed,
@@ -571,6 +579,8 @@ final class HiveScheduleEditorCoordinator: ObservableObject {
               !state.isSaving,
               state.replacementConfirmation?.id == id,
               let draft = state.draft,
+              let originalSchedule = state.originalSchedule,
+              let normalizedOriginal = try? originalSchedule.validated(),
               let replacement = HiveScheduleEditingReducer.validatedSchedule(for: draft) else {
             return
         }
@@ -580,7 +590,13 @@ final class HiveScheduleEditorCoordinator: ObservableObject {
         state.replacementConfirmation = nil
         state.saveState = .saving
         do {
-            let refreshedDevice = try await backend.replaceSchedule(device: device, with: replacement)
+            // Carry the exact normalized week the edit began from so the
+            // backend can reject the write if Hive changed it meanwhile.
+            let refreshedDevice = try await backend.replaceSchedule(
+                device: device,
+                with: replacement,
+                original: normalizedOriginal
+            )
             guard generation == saveGeneration else { return }
             let refreshedEntry = HiveScheduleEntryPlanner.entry(
                 for: refreshedDevice,

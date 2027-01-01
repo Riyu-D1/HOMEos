@@ -10,7 +10,8 @@ struct SettingsView<DiagnosticsContent: View>: View {
     let startupMessage: String?
     let startupError: String?
     let isSampleMode: Bool
-    let aiProviderSettingsContent: AnyView?
+    var rooms: [Room] = []
+    var actions: ShellActions? = nil
     let diagnosticsContent: DiagnosticsContent
 
     var body: some View {
@@ -18,6 +19,17 @@ struct SettingsView<DiagnosticsContent: View>: View {
             VStack(alignment: .leading, spacing: Theme.Spacing.sectionSpacing) {
                 settingsSection(title: "Wallpaper") {
                     WallpaperPicker()
+                }
+
+                settingsSection(title: "Rooms") {
+                    if isSampleMode || actions == nil || actions?.isReadOnly == true {
+                        SettingsTextRow(
+                            title: "Rooms",
+                            detail: "Rooms can be added, renamed or removed in the live HOMEos app. Sample mode is read-only."
+                        )
+                    } else if let actions {
+                        RoomManagementSettingsSection(rooms: rooms, actions: actions)
+                    }
                 }
 
                 settingsSection(title: "This iPad") {
@@ -30,26 +42,6 @@ struct SettingsView<DiagnosticsContent: View>: View {
                             title: "Sample UI mode",
                             detail: "Devices are read-only samples. Diagnostics shows the actual app status."
                         )
-                    }
-                }
-
-                if let aiProviderSettingsContent {
-                    settingsSection(title: "Ask HOMEos") {
-                        SettingsNavigationRow(
-                            title: "AI provider",
-                            detail: "Choose which AI service Ask HOMEos may use to plan device commands. API keys are stored in Keychain and are never shown.",
-                            systemImage: "sparkles",
-                            destination: aiProviderSettingsContent
-                        )
-                        .accessibilityIdentifier("settings.aiProvider")
-                    }
-                } else if isSampleMode {
-                    settingsSection(title: "Ask HOMEos") {
-                        SettingsTextRow(
-                            title: "AI provider",
-                            detail: "AI provider settings are unavailable in sample UI mode."
-                        )
-                        .accessibilityIdentifier("settings.aiProvider.sampleNotice")
                     }
                 }
 
@@ -178,6 +170,157 @@ private struct SettingsTextRow: View {
                 .strokeBorder(Theme.Colors.separator.color, lineWidth: Theme.Border.hairlineWidth)
         )
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// Compact room management backed by the existing `HomeController` room APIs
+/// (through `ShellActions`). Creating, renaming and deleting are explicit
+/// confirmed writes; nothing is shown until the controller reports success.
+private struct RoomManagementSettingsSection: View {
+    let rooms: [Room]
+    let actions: ShellActions
+
+    @State private var newRoomName = ""
+    @State private var renamingRoom: Room?
+    @State private var renameText = ""
+    @State private var pendingDelete: Room?
+    @State private var isWorking = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.tileSpacing) {
+            HStack(spacing: Theme.Spacing.headerToContent) {
+                TextField("New room name", text: $newRoomName)
+                    .textInputAutocapitalization(.words)
+                    .disableAutocorrection(true)
+                    .padding(.horizontal, Theme.Spacing.tileInternalPadding)
+                    .frame(minHeight: Theme.HitTarget.minimum)
+                    .background(
+                        RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                            .fill(Theme.Colors.surface.color)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                            .strokeBorder(Theme.Colors.separator.color, lineWidth: Theme.Border.hairlineWidth)
+                    )
+                    .accessibilityIdentifier("settings.rooms.newName")
+                Button("Add") {
+                    let name = newRoomName
+                    newRoomName = ""
+                    run { try await actions.createRoom(named: name) }
+                }
+                .buttonStyle(.shellSecondary)
+                .disabled(isWorking || newRoomName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("settings.rooms.add")
+            }
+
+            if rooms.isEmpty {
+                SettingsTextRow(
+                    title: "No rooms yet",
+                    detail: "Add a room here, then assign devices from each device’s detail sheet."
+                )
+            } else {
+                ForEach(rooms) { room in
+                    Group {
+                        if renamingRoom?.id == room.id {
+                            HStack(spacing: Theme.Spacing.headerToContent) {
+                                TextField("Room name", text: $renameText)
+                                    .textInputAutocapitalization(.words)
+                                    .disableAutocorrection(true)
+                                    .padding(.horizontal, Theme.Spacing.tileInternalPadding)
+                                    .frame(minHeight: Theme.HitTarget.minimum)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                                            .fill(Theme.Colors.surface.color)
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: Theme.Radius.button, style: .continuous)
+                                            .strokeBorder(Theme.Colors.separator.color, lineWidth: Theme.Border.hairlineWidth)
+                                    )
+                                    .accessibilityIdentifier("settings.rooms.renameField")
+                                Button("Save") {
+                                    let name = renameText
+                                    renamingRoom = nil
+                                    run { try await actions.renameRoom(id: room.id, to: name) }
+                                }
+                                .buttonStyle(.shellSecondary)
+                                .disabled(isWorking || renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                .accessibilityIdentifier("settings.rooms.renameSave")
+                                Button("Cancel") {
+                                    renamingRoom = nil
+                                }
+                                .buttonStyle(.shellSecondary)
+                            }
+                        } else {
+                            HStack(spacing: Theme.Spacing.headerToContent) {
+                                Text(room.name)
+                                    .font(.body)
+                                    .foregroundColor(Theme.Colors.textPrimary.color)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: Theme.Spacing.headerToContent)
+                                Button("Rename") {
+                                    renamingRoom = room
+                                    renameText = room.name
+                                }
+                                .buttonStyle(.shellSecondary)
+                                .disabled(isWorking)
+                                .accessibilityIdentifier("settings.rooms.rename.\(room.id.rawValue)")
+                                Button("Delete", role: .destructive) {
+                                    pendingDelete = room
+                                }
+                                .buttonStyle(.shellSecondary)
+                                .disabled(isWorking)
+                                .accessibilityIdentifier("settings.rooms.delete.\(room.id.rawValue)")
+                            }
+                        }
+                    }
+                    .padding(Theme.Spacing.tileInternalPadding)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
+                            .fill(Theme.Colors.surface.color)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.Radius.tile, style: .continuous)
+                            .strokeBorder(Theme.Colors.separator.color, lineWidth: Theme.Border.hairlineWidth)
+                    )
+                }
+            }
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.footnote)
+                    .foregroundColor(Theme.StateColors.warning.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("settings.rooms.error")
+            }
+        }
+        .alert("Delete room?", isPresented: Binding(
+            get: { pendingDelete != nil },
+            set: { if !$0 { pendingDelete = nil } }
+        )) {
+            Button("Delete", role: .destructive) {
+                guard let room = pendingDelete else { return }
+                pendingDelete = nil
+                run { try await actions.deleteRoom(id: room.id) }
+            }
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+        } message: {
+            Text("Devices in this room stay in HOMEos and become unassigned. Nothing changes in the vendor app.")
+        }
+    }
+
+    private func run(_ operation: @escaping @MainActor () async throws -> Void) {
+        isWorking = true
+        errorMessage = nil
+        Task { @MainActor in
+            do {
+                try await operation()
+            } catch {
+                errorMessage = "HOMEos could not save that room change. The previous room list is still shown."
+            }
+            isWorking = false
+        }
     }
 }
 

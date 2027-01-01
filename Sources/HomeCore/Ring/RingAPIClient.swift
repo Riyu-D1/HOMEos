@@ -23,6 +23,10 @@ public struct RingAPIClient: Sendable {
         ]
         let response = try await oauthRequest(fields: fields, hardwareID: hardwareID, oneTimeCode: oneTimeCode)
         if response.statusCode == 412 {
+            // Only allowlisted protocol fields (tsv_state) are logged; the
+            // vendor phone number and challenge text stay transient in memory.
+            let state = (try? JSONValue.decode(data: response.body))?["tsv_state"]?.stringValue
+            RingDiagnostics.logAuthChallenge(state: state)
             return .needsOneTimeCode(prompt: twoFactorPrompt(responseBody: response.body))
         }
         if response.statusCode == 400 || response.statusCode == 401, let body = try? JSONValue.decode(data: response.body) {
@@ -274,9 +278,13 @@ public struct RingAPIClient: Sendable {
         if state == "totp" {
             return "Enter the Ring verification code from your authenticator app"
         }
-        if let phone = body["phone"]?.stringValue {
-            return "Enter the Ring verification code sent to \(phone) via \(state)"
+        switch state {
+        case "sms":
+            return "Enter the Ring verification code sent by text message"
+        case "email":
+            return "Enter the Ring verification code sent by email"
+        default:
+            return "Enter the Ring verification code sent by Ring"
         }
-        return "Enter the Ring verification code sent via \(state)"
     }
 }

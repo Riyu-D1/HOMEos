@@ -185,6 +185,16 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         try await replaceSchedule(deviceID: deviceID, schedule: schedule, kind: .hotWater, supportedProductTypes: ["hotwater"])
     }
 
+    @discardableResult
+    public func replaceHeatingSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule, expectedOriginal: HiveWeeklySchedule) async throws -> Device {
+        try await replaceSchedule(deviceID: deviceID, schedule: schedule, kind: .heating, supportedProductTypes: ["heating", "trvcontrol"], expectedOriginal: expectedOriginal)
+    }
+
+    @discardableResult
+    public func replaceHotWaterSchedule(deviceID: DeviceID, with schedule: HiveWeeklySchedule, expectedOriginal: HiveWeeklySchedule) async throws -> Device {
+        try await replaceSchedule(deviceID: deviceID, schedule: schedule, kind: .hotWater, supportedProductTypes: ["hotwater"], expectedOriginal: expectedOriginal)
+    }
+
     public func holidayMode() async throws -> HiveHolidayMode {
         try await ensureAccountTemperatureUnitLoaded()
         let response = try await authorizedHolidayRequest { client, idToken in
@@ -240,24 +250,39 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         }
         credentialEpoch += 1
         let epoch = credentialEpoch
+        // Any earlier pending attempt is superseded; clear its secrets first.
+        await clearPendingAuthenticationState(clearEpoch: false)
         authenticationEpoch = epoch
         let normalizedUsername = username.lowercased()
         publishHealth(AdapterHealth(state: .authenticating, message: "Authenticating with Hive"))
         pendingPassword = password
-        let service = try await makeAuthService(username: normalizedUsername, password: password, deviceCredentials: nil, accessToken: nil)
-        pendingAuthService = service
         do {
+            let service = try await makeAuthService(username: normalizedUsername, password: password, deviceCredentials: nil, accessToken: nil)
+            pendingAuthService = service
             let result = try await service.login()
             return try await handleLoginResult(result, username: normalizedUsername, password: password, epoch: epoch, service: service)
         } catch {
             let message = redactedErrorMessage(error).replacingOccurrences(of: password, with: "<redacted>")
             if authenticationEpoch == epoch {
-                authenticationEpoch = nil
-                pendingPassword = nil
-                pendingAuthService = nil
+                await clearPendingAuthenticationState()
                 publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
             }
             return .failed(message: message)
+        }
+    }
+
+    /// Clears pending Cognito/SRP challenge, password and cached auth-service
+    /// secrets so terminal failures, cancellation and sign-out leave nothing
+    /// sensitive in memory.
+    private func clearPendingAuthenticationState(clearEpoch: Bool = true) async {
+        pendingChallenge = nil
+        pendingPassword = nil
+        if let service = pendingAuthService {
+            await service.clearPendingSecrets()
+        }
+        pendingAuthService = nil
+        if clearEpoch {
+            authenticationEpoch = nil
         }
     }
 
@@ -266,6 +291,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             return .needsOneTimeCode(prompt: "Enter the Hive verification code")
         }
         guard let challenge = pendingChallenge, let service = pendingAuthService, let epoch = authenticationEpoch else {
+            await clearPendingAuthenticationState()
             return .failed(message: "Hive authentication session expired; start again")
         }
         do {
@@ -274,8 +300,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         } catch {
             let message = redactedErrorMessage(error).replacingOccurrences(of: code, with: "<redacted>")
             if authenticationEpoch == epoch {
-                authenticationEpoch = nil
-                pendingAuthService = nil
+                await clearPendingAuthenticationState()
                 publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
             }
             return .failed(message: message)
@@ -284,10 +309,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
 
     public func cancelAuthentication() async {
         credentialEpoch += 1
-        authenticationEpoch = nil
-        pendingChallenge = nil
-        pendingPassword = nil
-        pendingAuthService = nil
+        await clearPendingAuthenticationState()
         publishHealth(AdapterHealth(state: .needsAuthentication, message: "Hive authentication was cancelled"))
     }
 
@@ -314,9 +336,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             }
         }
         storedSession = nil
-        pendingChallenge = nil
-        pendingPassword = nil
-        pendingAuthService = nil
+        await clearPendingAuthenticationState()
         contexts = [:]
         accountTemperatureUnit = "C"
         lastWholeHomeFetchAt = nil
@@ -335,13 +355,8 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             } else if let existing = storedSession?.deviceCredentials {
                 session.deviceCredentials = existing
             }
-            pendingChallenge = nil
-            pendingPassword = nil
-            pendingAuthService = nil
             try await persist(session: session, expectedEpoch: epoch)
-            if authenticationEpoch == epoch {
-                authenticationEpoch = nil
-            }
+            await clearPendingAuthenticationState()
             publishHealth(AdapterHealth(state: .ready))
             if started {
                 startPollingIfNeeded()
@@ -359,16 +374,12 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             return try await handleLoginResult(final, username: username, password: password, epoch: epoch, service: service)
         case .some(let challenge):
             let message = "Unsupported Hive authentication challenge \(challenge)"
-            pendingChallenge = nil
-            pendingPassword = nil
-            pendingAuthService = nil
+            await clearPendingAuthenticationState()
             publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
             return .failed(message: message)
         case .none:
             let message = "Hive authentication did not return tokens or a supported challenge"
-            pendingChallenge = nil
-            pendingPassword = nil
-            pendingAuthService = nil
+            await clearPendingAuthenticationState()
             publishHealth(AdapterHealth(state: .needsAuthentication, message: message))
             return .failed(message: message)
         }
@@ -441,8 +452,15 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             }
             var device = item.device
             device.roomID = contexts[device.id]?.device.roomID
+            let observed = dateProvider()
+            // Observation time is recorded on every successful fetch; `updatedAt`
+            // remains the last-changed time so unchanged polls keep their age.
+            device.state.observedAt = observed
+            device.state.isStale = false
             if let previous = contexts[device.id]?.device, semanticallyEquivalent(device, previous) {
                 device.state.updatedAt = previous.state.updatedAt
+            } else {
+                device.state.updatedAt = observed
             }
             let context = HiveDeviceContext(
                 device: device,
@@ -487,8 +505,9 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
 
         await refreshSemaphore.wait()
         do {
+            // Exactly one release per acquisition: every throw below reaches
+            // the outer catch, which is the only signal on the error path.
             guard credentialEpoch == epoch else {
-                await refreshSemaphore.signal()
                 throw HiveError.reauthenticationRequired
             }
             var current = storedSession ?? session
@@ -587,7 +606,7 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         )
     }
 
-    private func replaceSchedule(deviceID: DeviceID, schedule: HiveWeeklySchedule, kind: HiveScheduleKind, supportedProductTypes: Set<String>) async throws -> Device {
+    private func replaceSchedule(deviceID: DeviceID, schedule: HiveWeeklySchedule, kind: HiveScheduleKind, supportedProductTypes: Set<String>, expectedOriginal: HiveWeeklySchedule? = nil) async throws -> Device {
         // A destructive whole-week replacement must validate against current
         // product context, not a recently coalesced poll snapshot. The write
         // path therefore performs its own forced cloud read before validation
@@ -605,6 +624,19 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         let normalized = try schedule.validated()
         guard normalized.kind == kind else {
             throw HiveScheduleValidationError.wrongScheduleKind(expected: kind, actual: normalized.kind)
+        }
+        if let expectedOriginal {
+            // Reject the whole-week replacement if Hive changed the schedule
+            // while the user was editing, so earlier edits elsewhere are never
+            // silently overwritten.
+            let original = try expectedOriginal.validated()
+            guard original.kind == kind else {
+                throw HiveScheduleValidationError.wrongScheduleKind(expected: kind, actual: original.kind)
+            }
+            let current = try self.schedule(deviceID: deviceID, kind: kind, supportedProductTypes: supportedProductTypes)
+            guard try current.validated() == original else {
+                throw HiveScheduleConflictError()
+            }
         }
         if kind == .heating {
             try validateHeatingScheduleTemperatures(normalized, context: context)
@@ -731,8 +763,13 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
             let previous = context.product["props"]?["previous"]
             let mode = previous?["mode"]?.stringValue ?? "SCHEDULE"
             if mode == "MANUAL" || mode == "OFF" {
-                let target = previous?["target"]?.doubleValue ?? 7
-                return ["mode": mode, "target": trimmedNumber(target)]
+                // Restore the previous target only when Hive actually reported
+                // one. Never invent a temperature to replace unknown state.
+                var fields = ["mode": mode]
+                if let target = previous?["target"]?.doubleValue {
+                    fields["target"] = trimmedNumber(target)
+                }
+                return fields
             }
             return ["mode": mode]
         case .setHeatOnDemand(let enabled):
@@ -834,16 +871,14 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
     }
 
     private func publishDeviceChanges(devices: [Device], previousContexts: [DeviceID: HiveDeviceContext]) {
-        let newIDs = Set(devices.map(\.id))
-        let oldIDs = Set(previousContexts.keys)
-        guard !previousContexts.isEmpty, newIDs == oldIDs else {
-            eventBroadcaster.publish(.devicesChanged(devices.sorted { $0.id.rawValue < $1.id.rawValue }))
-            return
-        }
-        for device in devices {
-            guard let previous = previousContexts[device.id]?.device, !semanticallyEquivalent(device, previous) else { continue }
-            eventBroadcaster.publish(.deviceStateChanged(device))
-        }
+        // Always publish the full authoritative list on a successful fetch,
+        // even when no value changed. The controller marks every cached device
+        // stale when the app returns to the foreground; only a full reconcile
+        // clears that flag for devices whose values happen to be unchanged.
+        // `previousContexts` is kept so callers can compare without re-reading
+        // the mutated `contexts`.
+        _ = previousContexts
+        eventBroadcaster.publish(.devicesChanged(devices.sorted { $0.id.rawValue < $1.id.rawValue }))
     }
 
     private func semanticallyEquivalent(_ lhs: Device, _ rhs: Device) -> Bool {
@@ -851,6 +886,8 @@ public actor HiveAdapter: IntegrationAdapter, InteractiveAuthenticatingAdapter, 
         var right = rhs
         left.state.updatedAt = .distantPast
         right.state.updatedAt = .distantPast
+        left.state.observedAt = nil
+        right.state.observedAt = nil
         return left == right
     }
 
