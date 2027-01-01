@@ -1,0 +1,585 @@
+{
+  "chassis: export integrity": {
+    "pass": true,
+    "triangles": 1676,
+    "watertight": true
+  },
+  "chassis: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "chassis: sampled wall": {
+    "pass": true,
+    "min_mm": 1.7,
+    "required_mm": 1.6
+  },
+  "front_baffle: export integrity": {
+    "pass": true,
+    "triangles": 8564,
+    "watertight": true
+  },
+  "front_baffle: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "front_baffle: sampled wall": {
+    "pass": true,
+    "min_mm": 1.6,
+    "required_mm": 1.6
+  },
+  "roof: export integrity": {
+    "pass": true,
+    "triangles": 1280,
+    "watertight": true
+  },
+  "roof: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "roof: sampled wall": {
+    "pass": true,
+    "min_mm": 2.0,
+    "required_mm": 1.6
+  },
+  "divider: export integrity": {
+    "pass": true,
+    "triangles": 516,
+    "watertight": true
+  },
+  "divider: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "divider: sampled wall": {
+    "pass": true,
+    "min_mm": 2.4,
+    "required_mm": 1.6
+  },
+  "clamp_ring: export integrity": {
+    "pass": true,
+    "triangles": 7268,
+    "watertight": true
+  },
+  "clamp_ring: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 410.8516,
+    "supports": "outer ear ledges only"
+  },
+  "clamp_ring: sampled wall": {
+    "pass": true,
+    "min_mm": 1.799,
+    "required_mm": 1.6
+  },
+  "clamp_test: export integrity": {
+    "pass": true,
+    "triangles": 1360,
+    "watertight": true
+  },
+  "clamp_test: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "clamp_test: sampled wall": {
+    "pass": true,
+    "min_mm": 0.6,
+    "required_mm": 0.6
+  },
+  "stopper_bridge: export integrity": {
+    "pass": true,
+    "triangles": 1936,
+    "watertight": true
+  },
+  "stopper_bridge: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "stopper_bridge: sampled wall": {
+    "pass": true,
+    "min_mm": 2.001,
+    "required_mm": 1.6
+  },
+  "stopper_pad: export integrity": {
+    "pass": true,
+    "triangles": 1264,
+    "watertight": true
+  },
+  "stopper_pad: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "stopper_pad: sampled wall": {
+    "pass": true,
+    "min_mm": 2.8,
+    "required_mm": 2.8
+  },
+  "gasket: export integrity": {
+    "pass": true,
+    "triangles": 1264,
+    "watertight": true
+  },
+  "gasket: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "gasket: sampled wall": {
+    "pass": true,
+    "min_mm": 1.5,
+    "required_mm": 1.5
+  },
+  "rear_rail_left: export integrity": {
+    "pass": true,
+    "triangles": 1276,
+    "watertight": true
+  },
+  "rear_rail_left: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "rear_rail_left: sampled wall": {
+    "pass": true,
+    "min_mm": 3.0,
+    "required_mm": 1.6
+  },
+  "rear_rail_right: export integrity": {
+    "pass": true,
+    "triangles": 1276,
+    "watertight": true
+  },
+  "rear_rail_right: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "rear_rail_right: sampled wall": {
+    "pass": true,
+    "min_mm": 3.0,
+    "required_mm": 1.6
+  },
+  "back_plate: export integrity": {
+    "pass": true,
+    "triangles": 7664,
+    "watertight": true
+  },
+  "back_plate: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "back_plate: sampled wall": {
+    "pass": true,
+    "min_mm": 1.6,
+    "required_mm": 1.6
+  },
+  "esp_sled: export integrity": {
+    "pass": true,
+    "triangles": 36,
+    "watertight": true
+  },
+  "esp_sled: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "esp_sled: sampled wall": {
+    "pass": true,
+    "min_mm": 1.6,
+    "required_mm": 1.6
+  },
+  "amp_pocket: export integrity": {
+    "pass": true,
+    "triangles": 28,
+    "watertight": true
+  },
+  "amp_pocket: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "amp_pocket: sampled wall": {
+    "pass": true,
+    "min_mm": 1.8,
+    "required_mm": 1.6
+  },
+  "mic_pocket: export integrity": {
+    "pass": true,
+    "triangles": 32,
+    "watertight": true
+  },
+  "mic_pocket: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "mic_pocket: sampled wall": {
+    "pass": true,
+    "min_mm": 1.8,
+    "required_mm": 1.6
+  },
+  "top_disc: export integrity": {
+    "pass": true,
+    "triangles": 628,
+    "watertight": true
+  },
+  "top_disc: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "top_disc: sampled wall": {
+    "pass": true,
+    "min_mm": 2.0,
+    "required_mm": 1.6
+  },
+  "plinth: export integrity": {
+    "pass": true,
+    "triangles": 44,
+    "watertight": true
+  },
+  "plinth: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "plinth: sampled wall": {
+    "pass": true,
+    "min_mm": 4.0,
+    "required_mm": 1.6
+  },
+  "driver_fit_test_ring: export integrity": {
+    "pass": true,
+    "triangles": 3524,
+    "watertight": true
+  },
+  "driver_fit_test_ring: overhangs in print pose": {
+    "pass": true,
+    "unsupported_mm2": 0.0,
+    "supports": "none"
+  },
+  "driver_fit_test_ring: sampled wall": {
+    "pass": true,
+    "min_mm": 2.75,
+    "required_mm": 1.6
+  },
+  "rigid assembly interference": {
+    "pass": true,
+    "overlaps_mm3": {}
+  },
+  "cube outside dimensions": {
+    "pass": true,
+    "dimensions_mm": [
+      106.0,
+      106.0,
+      106.0
+    ]
+  },
+  "driver gauge clears rigid parts": {
+    "pass": true,
+    "overlaps_mm3": {},
+    "collar_clearance_mm": 0.3,
+    "bridge_clearance_mm": 1.85
+  },
+  "collar sits on the straight drum": {
+    "pass": true,
+    "collar_y_mm": [
+      -48.9,
+      -41.9
+    ],
+    "drum_y_mm": [
+      -48.9,
+      -41.4
+    ],
+    "collar_back_to_drum_end_mm": 0.5,
+    "radial_clearance_mm": 0.3
+  },
+  "stopper depth from 25 mm driver": {
+    "pass": true,
+    "stopper_depth_mm": 19.85,
+    "bridge_gap_mm": 1.85,
+    "pad_mm": 2.8,
+    "pad_compression_pct": 33.9
+  },
+  "stopper preload tolerance sweep": {
+    "pass": true,
+    "cases": 15,
+    "pad_mm": 2.8,
+    "min_gap_mm": 1.15,
+    "max_gap_mm": 2.55,
+    "max_compression_pct": 58.9,
+    "min_compression_pct": 8.9
+  },
+  "M3 collar screw engagement and driver access": {
+    "pass": true,
+    "screw_mm": 10.0,
+    "ear_mm": 5.0,
+    "engagement_mm": 5.0,
+    "hole_depth_mm": 5.2,
+    "front_skin_mm": 1.6,
+    "max_overlap_mm3": 0
+  },
+  "ESP32 antenna distance from driver frame": {
+    "pass": true,
+    "distance_mm": 19.5,
+    "target_mm": 40.0,
+    "target_met": false,
+    "usb_mouth_y_mm": 51.6
+  },
+  "straight USB-C cable reaches the ESP32 mouth": {
+    "pass": true,
+    "plug_overlap_mm3": 0,
+    "approach_overlap_mm3": 0.0,
+    "overmold_mm": [
+      12.0,
+      6.5
+    ],
+    "recess_mm": [
+      18.0,
+      10.0
+    ],
+    "shell_insertion_mm": 6.6,
+    "mouth_y_mm": 51.6,
+    "recess_floor_y_mm": 51.6,
+    "board_to_back_plate_mm": 0.8
+  },
+  "ESP32: envelope fit": {
+    "pass": true,
+    "clearance_mm": 0.8,
+    "nearest": "back_plate",
+    "overlaps_mm3": {}
+  },
+  "MAX98357A: envelope fit": {
+    "pass": true,
+    "clearance_mm": 2.5,
+    "nearest": "chassis",
+    "overlaps_mm3": {}
+  },
+  "INMP441: envelope fit": {
+    "pass": true,
+    "clearance_mm": 0.5,
+    "nearest": "roof",
+    "overlaps_mm3": {}
+  },
+  "assembly path: divider lowered before lid": {
+    "pass": true,
+    "overlaps_mm3": {},
+    "bridge_back_y_mm": -14.05,
+    "divider_front_y_mm": 12.0
+  },
+  "assembly path: ESP32 slid in from the rear": {
+    "pass": true,
+    "overlaps_mm3": {}
+  },
+  "assembly path: collar over driver": {
+    "pass": true,
+    "overlap_mm3": 0.0
+  },
+  "sealed chamber volume": {
+    "pass": true,
+    "sealed_ml": 428.54,
+    "unsealed_ml": 1200.72,
+    "full_cylinder_bound_ml": 410.1,
+    "leaks_outside": false,
+    "leaks_to_bay": false,
+    "unsealed_connects_outside_or_bay": true,
+    "bound_leaks": false
+  },
+  "collar bore": {
+    "pass": true,
+    "bore_mm": 87.2,
+    "height_mm": 7.0,
+    "test_ring_height_mm": 0.6
+  },
+  "fastener holes line up with mating holes": {
+    "pass": true,
+    "blocked_mm3": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "bridge_reach_mm": 54.6,
+    "insert_radius_mm": 50.6
+  },
+  "screwdriver reaches every screw in assembly order": {
+    "pass": true,
+    "shaft_diameter_mm": 6.0,
+    "blocked_mm3": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "screws": {
+      "collar": "4 x M3x10",
+      "bridge": "2 x M3x10",
+      "rear": "4 x M3x6"
+    },
+    "collar_screws_before_bridge": true,
+    "bridge_clips_collar_shaft_mm3": [
+      0,
+      0.1292,
+      0.1292,
+      0
+    ]
+  },
+  "tab holes remeasured from the driver photo": {
+    "pass": true,
+    "drum_centre_px": [
+      991.44,
+      751.45
+    ],
+    "drum_radius_px": 487.11,
+    "hole_pixels": {
+      "upper": {
+        "x_px": 1123.09,
+        "y_px": 334.16,
+        "disc_radius_px": 12.02,
+        "radius_px": 437.56,
+        "angle_deg": 72.49
+      },
+      "left": {
+        "x_px": 573.79,
+        "y_px": 624.8,
+        "disc_radius_px": 13.53,
+        "radius_px": 436.44,
+        "angle_deg": 163.13
+      },
+      "lower": {
+        "x_px": 734.22,
+        "y_px": 1104.01,
+        "disc_radius_px": 14.36,
+        "radius_px": 436.42,
+        "angle_deg": 233.89
+      },
+      "right": {
+        "x_px": 1417.07,
+        "y_px": 879.08,
+        "disc_radius_px": 7.03,
+        "radius_px": 444.35,
+        "angle_deg": 343.31
+      }
+    },
+    "angles_deg": [
+      72.49,
+      163.13,
+      233.89,
+      343.31
+    ],
+    "gaps_deg": [
+      90.64,
+      70.76,
+      109.42,
+      89.18
+    ],
+    "neighbour_chords_mm": [
+      55.24,
+      44.92,
+      63.91,
+      55.04
+    ],
+    "diagonals_mm": [
+      76.67,
+      78.29
+    ],
+    "hole_circle_radius_mm": 39.0
+  },
+  "driver tab notches": {
+    "pass": true,
+    "notch_width_mm": 16.4,
+    "notch_depth_mm": 2.4,
+    "notch_angles_deg": [
+      187.49,
+      278.13,
+      348.89,
+      98.31
+    ],
+    "measured_angles_deg": [
+      72.49,
+      163.13,
+      233.89,
+      343.31
+    ],
+    "hole_pixels": {
+      "upper": [
+        1123.09,
+        334.16
+      ],
+      "left": [
+        573.79,
+        624.8
+      ],
+      "lower": [
+        734.22,
+        1104.01
+      ],
+      "right": [
+        1417.07,
+        879.08
+      ]
+    },
+    "hole_circle_radius_mm": 39.0,
+    "tab_width_mm": 7.0,
+    "angular_slack_deg": 6.06,
+    "pad_clearance_mm": 6.548,
+    "best_rotation_deg": 245.0,
+    "best_clearance_deg": 6.06,
+    "best_clearance_mm": 4.613,
+    "worst_fit_clearance_mm": 0.047,
+    "worst_clearance_across_rotations_mm": -36.936,
+    "radial_tab_clearance_mm": 0.9,
+    "clear_rotations": 13,
+    "notches": [
+      {
+        "angle_deg": 187.49,
+        "collar_clear": true,
+        "seat_clear": true
+      },
+      {
+        "angle_deg": 278.13,
+        "collar_clear": true,
+        "seat_clear": true
+      },
+      {
+        "angle_deg": 348.89,
+        "collar_clear": true,
+        "seat_clear": true
+      },
+      {
+        "angle_deg": 98.31,
+        "collar_clear": true,
+        "seat_clear": true
+      }
+    ],
+    "bore_wall_between_notches": true
+  },
+  "assembly order insertion sweeps": {
+    "pass": true,
+    "overlaps_mm3": {},
+    "paths": 13
+  },
+  "wire path from driver to amplifier": {
+    "pass": true,
+    "overlaps_mm3": {},
+    "wire_diameter_mm": 2.4
+  }
+}

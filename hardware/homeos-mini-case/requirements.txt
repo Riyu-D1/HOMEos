@@ -1,0 +1,7 @@
+cadquery==2.7.0
+numba<0.62
+trimesh>=4.5,<5
+rtree>=1.4,<2
+scipy
+numpy
+pillow
